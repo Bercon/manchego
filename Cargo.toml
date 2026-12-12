@@ -7,6 +7,8 @@ description = "A size-optimizing packer for WebGL and WebGPU intros: GLSL and WG
 license = "MIT"
 repository = "https://github.com/Bercon/manchego"
 readme = "README.md"
+# Not on crates.io: [patch.crates-io] (the vendored Brotli encoder) does not apply to a published crate
+publish = false
 
 [dependencies]
 num-bigint = "0.4"
