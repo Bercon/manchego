@@ -17,12 +17,14 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 13px/1.45 var(--sans); }
+/* the header, then the app in the rest of the height, however tall the header is */
+body { display: flex; flex-direction: column; height: 100dvh; }
 button, input { font: inherit; color: inherit; }
 kbd { font: 11px var(--mono); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 3px; padding: 0 4px; background: var(--panel2); }
 
-.top { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 16px; padding: 8px 14px;
+.top { position: sticky; top: 0; z-index: 7; flex: none; display: flex; align-items: center; gap: 16px; padding: 8px 14px;
   background: var(--panel); border-bottom: 1px solid var(--line); }
-.brand { font-weight: 650; white-space: nowrap; }
+.brand { font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .logo { color: var(--accent); }
 .stats { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; }
 .stat { display: inline-flex; align-items: baseline; gap: 6px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel2); white-space: nowrap; }
@@ -36,7 +38,16 @@ kbd { font: 11px var(--mono); border: 1px solid var(--line); border-bottom-width
 .actions button:hover, .seg button:hover { border-color: var(--muted); }
 .actions button.done { background: var(--button); color: var(--accent-fg); border-color: var(--accent); }
 
-.app { position: relative; display: grid; grid-template-columns: var(--side, 300px) minmax(0, 1fr); height: calc(100% - 45px); }
+.app { position: relative; display: grid; grid-template-columns: var(--side, 300px) minmax(0, 1fr); flex: 1; min-height: 0; }
+/* the side panel hidden (the menu button) */
+.app.noside { grid-template-columns: minmax(0, 1fr); }
+.app.noside .side, .app.noside .split-side { display: none; }
+.scrim { display: none; }
+/* the menu button: three lines */
+.menu { display: inline-grid; align-content: center; gap: 3px; width: 28px; height: 26px; padding: 0 6px; margin: 0 -4px 0 -6px; border: 1px solid transparent; border-radius: 6px; background: none; cursor: pointer; flex: none; }
+.menu span { display: block; height: 2px; border-radius: 1px; background: var(--fg); }
+.menu:hover { border-color: var(--line); background: var(--panel2); }
+.menu:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .side { overflow: auto; border-right: 1px solid var(--line); background: var(--panel); padding: 4px 12px 24px; }
 .side section { padding: 10px 0; border-bottom: 1px solid var(--line); }
 .side section:last-child { border-bottom: 0; }
@@ -91,7 +102,7 @@ body.dragging, body.dragging * { cursor: col-resize !important; user-select: non
 .pane-ctl { display: inline-flex; gap: 6px; }
 .pane-role { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; text-align: right; }
 .pane-body { flex: 1; overflow: auto; min-height: 0; }
-.sel-info { color: var(--accent); font-size: 12px; margin-right: 8px; white-space: nowrap; }
+.sel-info { color: var(--accent); font-size: 12px; margin-right: 8px; white-space: nowrap; cursor: pointer; }
 .file { display: grid; grid-template-columns: auto 1fr; gap: 8px; align-items: center; padding: 3px 6px; margin: 0 -6px; border-radius: 6px; cursor: pointer; font: 12px var(--mono); }
 .file:hover { background: var(--panel2); }
 .file { grid-template-columns: auto 1fr auto; }
@@ -199,3 +210,35 @@ body.dragging, body.dragging * { cursor: col-resize !important; user-select: non
 .keys tr:first-child td { border-top: 0; }
 .keys td:first-child { white-space: nowrap; width: 1%; padding-left: 0; }
 .keys .hint { margin-top: 10px; }
+
+/* a narrow screen (a phone): one pane, the side panel a drawer over it that the menu button opens,
+   the header only the menu, the title and the selection (the build's numbers and the buttons are
+   at the top of the drawer) */
+@media (max-width: 760px) {
+  .top { gap: 10px; padding: 6px 10px; }
+  .sel-info { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; text-align: right; }
+  .app { grid-template-columns: minmax(0, 1fr); }
+  .side { position: absolute; z-index: 6; top: 0; bottom: 0; left: 0; width: min(340px, 88vw); transform: translateX(-100%);
+    visibility: hidden; transition: transform .2s ease, visibility 0s .2s; box-shadow: 8px 0 24px rgba(0, 0, 0, .45); overscroll-behavior: contain; }
+  .app.drawer .side { transform: none; visibility: visible; transition: transform .2s ease; }
+  .app.drawer .scrim { display: block; position: absolute; inset: 0; z-index: 5; background: rgba(0, 0, 0, .5); }
+  .split-side { display: none; }
+  .side .row:has(#count) { display: none; }
+  .build-box .stats { gap: 6px; }
+  .build-box .stat { white-space: normal; flex-wrap: wrap; }
+  .build-box .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  #keys-open { display: none; }
+  /* finger-sized controls; 16px inputs, so a phone doesn't zoom in on focus */
+  .actions button, .pane-bar select { padding: 6px 12px; }
+  .seg button { padding: 5px 12px; }
+  .find-nav button { line-height: 30px; padding: 0 12px; }
+  .check { margin: 8px 0; }
+  .check input { width: 18px; height: 18px; }
+  #find, #dict { font-size: 16px; padding: 7px 10px; }
+  .region, .file { padding: 7px 6px; }
+  .pane-bar { padding: 5px 8px; }
+  .pane-bar select { max-width: 100%; }
+  .code { padding: 10px 10px 40vh; font-size: 12px; }
+  .tip { max-width: calc(100vw - 16px); }
+  .dict-l { max-height: none; }
+}

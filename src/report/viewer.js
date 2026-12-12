@@ -116,6 +116,10 @@ state.count = Math.max(1, Math.min(3, state.count | 0 || 3));
 if (!(state.side > 0)) state.side = SIDE;
 if (typeof state.widths !== 'object' || !state.widths) state.widths = {};
 const save = () => { try { localStorage.setItem(STORE, JSON.stringify(state)); } catch {} };
+// A narrow screen (a phone): one pane, whatever `count` says (kept for a wider screen), the side
+// panel a drawer over the panes and the header's build numbers and buttons in it.
+const MOBILE = matchMedia('(max-width: 760px)');
+const COUNT = () => (MOBILE.matches ? 1 : state.count);
 // per layer: { visible, ...the kind's own settings }
 const layerState = (l) => (state.layers[l.id] ??= Object.assign({ visible: l.visible }, LAYER_KINDS[l.kind].defaults || {}));
 
@@ -304,7 +308,7 @@ function reached() {
 function select(ranges, from, note) {
   SEL = { ranges: merged(ranges), from };
   // the following panes take the files the selection leads to that no other pane shows
-  const shown = PANES.slice(0, state.count);
+  const shown = PANES.slice(0, COUNT());
   const taken = new Set(shown.filter((p) => p.st.doc !== FOLLOW || p.k === from).map((p) => p.doc.id));
   const lead = reached();
   for (const p of shown) {
@@ -318,7 +322,7 @@ function select(ranges, from, note) {
   }
   for (const p of PANES) p.mark();
   const n = SEL.ranges.reduce((a, [s, e]) => a + e - s, 0);
-  $('sel').textContent = note || (n ? `selected: ${n} page byte${n === 1 ? '' : 's'}${SEL.ranges.length > 1 ? ` in ${SEL.ranges.length} places` : ''} · Esc clears` : '');
+  $('sel').textContent = note || (n ? `selected: ${n} page byte${n === 1 ? '' : 's'}${SEL.ranges.length > 1 ? ` in ${SEL.ranges.length} places` : ''} · ${MOBILE.matches ? 'tap to clear' : 'Esc clears'}` : '');
 }
 
 // ---------------------------------------------------------------- panes
@@ -340,6 +344,8 @@ class Pane {
     this.code.addEventListener('mousemove', (e) => this.tip(e));
     this.code.addEventListener('mouseleave', () => { tipEl.hidden = true; });
     this.code.addEventListener('mouseup', (e) => this.click(e));
+    // a touch has no hover: a tap shows the tooltip too
+    this.code.addEventListener('pointerup', (e) => { if (e.pointerType !== 'mouse') this.tip(e); });
     this.el.addEventListener('mousedown', () => { ACTIVE = this.k; });
   }
   get st() { return state.panes[this.k]; }
@@ -621,11 +627,11 @@ function lineCosts(d, h) {
 function layout() {
   const box = $('panes');
   while (PANES.length < 3) PANES.push(new Pane(PANES.length));
-  box.replaceChildren(...PANES.slice(0, state.count).map((p) => p.el));
-  box.append(...PANE_SPLITS.slice(0, state.count - 1));
+  box.replaceChildren(...PANES.slice(0, COUNT()).map((p) => p.el));
+  box.append(...PANE_SPLITS.slice(0, COUNT() - 1));
   paneWidths();
-  for (const p of PANES.slice(0, state.count)) { p.bar(); p.render(); }
-  ACTIVE = Math.min(ACTIVE, state.count - 1);
+  for (const p of PANES.slice(0, COUNT())) { p.bar(); p.render(); }
+  ACTIVE = Math.min(ACTIVE, COUNT() - 1);
 }
 
 // ---------------------------------------------------------------- splitters
@@ -637,8 +643,8 @@ const MIN_SIDE = 160, MIN_PANE = 120;
 // (2/5, 1/5, 2/5)
 const DEFAULT_SHARES = { 1: [1], 2: [1, 1], 3: [2, 1, 2] };
 const shares = () => {
-  const w = state.widths[state.count];
-  return Array.isArray(w) && w.length === state.count && w.every((x) => x > 0) ? w : DEFAULT_SHARES[state.count];
+  const w = state.widths[COUNT()];
+  return Array.isArray(w) && w.length === COUNT() && w.every((x) => x > 0) ? w : DEFAULT_SHARES[COUNT()];
 };
 function sideWidth() {
   const w = Math.max(MIN_SIDE, Math.min(state.side, innerWidth - MIN_PANE - 40));
@@ -648,7 +654,7 @@ function sideWidth() {
 function paneWidths() {
   const box = $('panes');
   box.style.gridTemplateColumns = shares().map((x) => `minmax(0, ${x}fr)`).join(' ');
-  PANE_SPLITS.slice(0, state.count - 1).forEach((s, k) => { s.style.left = PANES[k].el.offsetLeft + PANES[k].el.offsetWidth + 'px'; });
+  PANE_SPLITS.slice(0, COUNT() - 1).forEach((s, k) => { s.style.left = PANES[k].el.offsetLeft + PANES[k].el.offsetWidth + 'px'; });
 }
 // a drag: pointer capture, the cursor everywhere, no text selected on the way
 function dragging(el, start, move, end) {
@@ -683,27 +689,27 @@ SIDE_SPLIT.ondblclick = () => { state.side = SIDE; sideWidth(); paneWidths(); sa
 // between pane k and pane k + 1: the two share their width, the others keep theirs
 const PANE_SPLITS = [0, 1].map((k) => {
   const s = Object.assign(document.createElement('div'), { className: 'split split-pane', title: 'Drag to resize; double click for the default widths' });
-  dragging(s, () => PANES.slice(0, state.count).map((p) => p.el.offsetWidth), (px, dx) => {
+  dragging(s, () => PANES.slice(0, COUNT()).map((p) => p.el.offsetWidth), (px, dx) => {
     const pair = px[k] + px[k + 1];
     const a = Math.max(MIN_PANE, Math.min(pair - MIN_PANE, px[k] + dx));
     const w = px.slice();
     w[k] = a;
     w[k + 1] = pair - a;
     const total = w.reduce((x, y) => x + y, 0);
-    state.widths[state.count] = w.map((x) => +(x / total * state.count).toFixed(4));
+    state.widths[COUNT()] = w.map((x) => +(x / total * COUNT()).toFixed(4));
     paneWidths();
   }, () => {});
-  s.ondblclick = () => { delete state.widths[state.count]; paneWidths(); save(); };
+  s.ondblclick = () => { delete state.widths[COUNT()]; paneWidths(); save(); };
   return s;
 });
 addEventListener('resize', sideWidth);
 // the pane splitters follow the panes, whatever resized them (the window, the side panel)
-new ResizeObserver(() => PANE_SPLITS.slice(0, state.count - 1).forEach((s, k) => { s.style.left = PANES[k].el.offsetLeft + PANES[k].el.offsetWidth + 'px'; })).observe($('panes'));
+new ResizeObserver(() => PANE_SPLITS.slice(0, COUNT() - 1).forEach((s, k) => { s.style.left = PANES[k].el.offsetLeft + PANES[k].el.offsetWidth + 'px'; })).observe($('panes'));
 sideWidth();
 
-const renderAll = () => { save(); for (const p of PANES.slice(0, state.count)) p.render(); };
+const renderAll = () => { save(); for (const p of PANES.slice(0, COUNT())) p.render(); };
 // the page panes only (layers, find)
-const renderPages = () => { save(); for (const p of PANES.slice(0, state.count)) if (p.doc.page) p.render(); };
+const renderPages = () => { save(); for (const p of PANES.slice(0, COUNT())) if (p.doc.page) p.render(); };
 
 // A segment's text, with the page's own whitespace marked: whitespace tokens get a tint on every
 // character, and a line break shows as ↵ (in any token) before the real one.
@@ -792,7 +798,7 @@ function layerPanel() {
 
 // the first shown page pane (or the active one): where the side panel scrolls to
 const pagePane = () => {
-  const shown = PANES.slice(0, state.count);
+  const shown = PANES.slice(0, COUNT());
   return shown[ACTIVE]?.doc.page ? shown[ACTIVE] : shown.find((p) => p.doc.page);
 };
 
@@ -820,8 +826,8 @@ function regionPanel() {
     const f = e.target.closest('[data-doc]');
     if (!f) return;
     // the active pane, unless it shows the page and another doesn't
-    const shown = PANES.slice(0, state.count);
-    let p = shown[Math.min(ACTIVE, state.count - 1)];
+    const shown = PANES.slice(0, COUNT());
+    let p = shown[Math.min(ACTIVE, COUNT() - 1)];
     if (p.doc.page) p = shown.find((q) => !q.doc.page) || p;
     if (p.st.doc === FOLLOW) p.followed = f.dataset.doc;
     else p.st.doc = f.dataset.doc;
@@ -1070,16 +1076,49 @@ $('export').onclick = () => {
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 };
 
+// The menu button: on a wide screen it shows or hides the side panel (saved with the view), on a
+// narrow one it opens the side panel as a drawer, which a tap outside it, Esc or a pick in it
+// (a region, a file) closes.
+const app = document.querySelector('.app');
+const drawer = (open) => { app.classList.toggle('drawer', open); $('menu').setAttribute('aria-expanded', String(open)); };
+function sidePanel() {
+  app.classList.toggle('noside', !!state.sideHidden && !MOBILE.matches);
+  if (!MOBILE.matches) drawer(false);
+  $('menu').setAttribute('aria-expanded', String(MOBILE.matches ? app.classList.contains('drawer') : !state.sideHidden));
+}
+$('menu').onclick = () => {
+  if (MOBILE.matches) drawer(!app.classList.contains('drawer'));
+  else { state.sideHidden = !state.sideHidden; save(); sidePanel(); paneWidths(); }
+};
+$('scrim').onclick = () => drawer(false);
+// the selection's note clears it (a phone has no Esc)
+const clearSelection = () => { for (const q of PANES) q.local = null; select([], -1); tipEl.hidden = true; };
+$('sel').onclick = clearSelection;
+document.querySelector('.side').addEventListener('click', (e) => {
+  if (MOBILE.matches && e.target.closest('.region, .file')) drawer(false);
+});
+// the header's numbers and buttons: in the header, or on a narrow screen at the top of the drawer
+function placeBuild() {
+  const box = $('build-box');
+  box.hidden = !MOBILE.matches;
+  if (MOBILE.matches) box.append($('stats'), document.querySelector('.actions'));
+  else { $('sel').before($('stats')); $('sel').after(document.querySelector('.actions')); }
+}
+MOBILE.addEventListener('change', () => { placeBuild(); sidePanel(); layout(); });
+// a tooltip doesn't stay behind when the code under it scrolls away (a phone has no mouseleave)
+document.addEventListener('scroll', () => { tipEl.hidden = true; }, true);
+
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && app.classList.contains('drawer')) { drawer(false); return; }
   if (e.target.closest?.('input, select') || e.ctrlKey || e.metaKey || e.altKey) return;
   if (keysDialog.open) return;
   if (e.key === '?') { keysDialog.showModal(); return; }
-  const p = PANES[Math.min(ACTIVE, state.count - 1)];
+  const p = PANES[Math.min(ACTIVE, COUNT() - 1)];
   if (e.key === 'p' && p.doc.page) { p.st.view = p.st.view === 'pretty' ? 'raw' : 'pretty'; p.bar(); save(); p.render(); }
   else if (e.key === 'h' && HEAT) { p.st.colour = p.st.colour === 'heat' ? 'syntax' : 'heat'; p.bar(); save(); p.render(); }
   else if (e.key === 'w') { state.wrap = !state.wrap; viewControls(); renderAll(); }
   else if (['1', '2', '3'].includes(e.key)) { state.count = +e.key; viewControls(); save(); layout(); }
-  else if (e.key === 'Escape') { for (const q of PANES) q.local = null; select([], -1); }
+  else if (e.key === 'Escape') clearSelection();
   else if (e.key === 'n') {
     const l = known.find((x) => x.kind === 'names');
     if (!l) return;
@@ -1088,6 +1127,7 @@ document.addEventListener('keydown', (e) => {
     layerPanel();
     renderPages();
   } else if (e.key === '/') { e.preventDefault(); $('find').focus(); }
+  else if (e.key === 'm') $('menu').click();
 });
 
 header();
@@ -1097,4 +1137,6 @@ regionPanel();
 projectPanel();
 findInput();
 dictPanel();
+placeBuild();
+sidePanel();
 layout();
