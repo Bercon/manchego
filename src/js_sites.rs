@@ -1,0 +1,1029 @@
+//! The script's own sites: places in the (minified) script the size search may change, found by
+//! the build, the script's counterpart of the shader tree's statement runs,
+//! declaration order, choices, operands and comma bodies. They become annotation groups
+//! (annotations::Group with `auto` and `found`) whose markers go into the script, so the page
+//! template, the search, the merge and the polish treat them like the groups the author writes;
+//! each moves with its own MoveKind.
+//!
+//! Sites are found on the release script after Oxc and before the WebGL methods are renamed, the
+//! same text for every alias choice: where the alias loop goes, a script without the loop has a
+//! barrier (`/*@B@*/`) instead, so the statement runs end there either way. Markers already in the
+//! script (the author's groups, the barrier) are never inside a found site, and a statement that
+//! holds one is never a member.
+//!
+//! The kinds:
+//! - statements: runs of statements (and of a statement's comma-separated expressions, and of a
+//!   declaration's declarators) that are pairwise independent: what each reads and writes, by
+//!   variable, plus one location for everything else (the heap: properties, and the variables a
+//!   function captures). A call writes the heap, except Math's and the calls that only create or
+//!   look up (`create*`, `getUniformLocation`, ..., `js_pure_calls`), which read it; `await`,
+//!   `yield`, control flow, function declarations and classes end a run.
+//! - decls: runs of function declarations (hoisted: any order).
+//! - keys: an object literal's properties, when their values are independent and the script
+//!   never lists an object's keys (`Object`, `JSON`, `Reflect`, `for in`).
+//! - operands: `*`, `&`, `|`, `^`, `==`, `!=`, `===`, `!==` and comparisons (flipped), `+` of two
+//!   numbers; both operands write nothing.
+//! - commas: `a(),b()` / `a();b()`, and as the body of a loop or of an `if` without `else`
+//!   `a(),b()` / `{a();b()}`.
+//! - choices: a number with an exponent written without one (`1e3` / `1000`, literal_spellings),
+//!   a string in the other quotes (`'a'` / `"a"` / `` `a` ``).
+
+use crate::annotations::{marker, AutoSite, Group, GroupKind, SiteKind};
+use crate::glsl::parse::Result;
+use oxc::allocator::{Allocator, Vec as ArenaVec};
+use oxc::ast::ast::*;
+use oxc::ast_visit::{walk, Visit};
+use oxc::parser::Parser;
+use oxc::semantic::{ScopeFlags, ScopeId, Scoping, SemanticBuilder, SymbolId};
+use oxc::span::{GetSpan, SourceType, Span};
+use std::collections::HashSet;
+
+/// Where the alias loop goes when there is none (page::aliases::expand_alias_marker).
+pub const BARRIER: &str = "/*@B@*/";
+
+/// The alias loop's sentinel indices (page::aliases), in the loop until its letters are set.
+const ALIAS_SENTINELS: [&str; 3] = ["91191191", "92292292", "93393393"];
+
+/// What the finders look for.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SiteOptions {
+    pub kinds: Vec<SiteKind>,
+    /// functions and methods that only read (js_pure_calls), like the built-in `create*`
+    pub pure_calls: Vec<String>,
+    /// numbers with an exponent may print without one (literal_spellings)
+    pub literal_spellings: bool,
+}
+
+/// A site: its members' byte ranges in the script (in source order), separated there by what
+/// the AutoSite says (with only whitespace around it), and how it prints. With the AutoSite's
+/// `alts`: one member, whose text is alts[0], that prints as one of the alts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Site {
+    pub kind: GroupKind,
+    pub site: AutoSite,
+    pub members: Vec<(usize, usize)>,
+}
+
+impl Site {
+    fn start(&self) -> usize {
+        self.members[0].0
+    }
+    fn end(&self) -> usize {
+        self.members.last().unwrap().1
+    }
+    fn reorder(members: Vec<(usize, usize)>, site: AutoSite) -> Site {
+        Site { kind: GroupKind::Reorder, site, members }
+    }
+}
+
+/// The script with the found sites' markers, and their groups (numbered from `base`).
+#[derive(Clone, Debug, Default)]
+pub struct Found {
+    pub text: String,
+    pub groups: Vec<Group>,
+}
+
+/// The script's sites, marked (groups numbered from `base`), and the barrier gone.
+pub fn mark(js: &str, base: usize, opts: &SiteOptions) -> Result<Found> {
+    let sites = if opts.kinds.is_empty() { Vec::new() } else { find(js, opts)? };
+    let found = mark_sites(js, base, sites);
+    Ok(Found { text: found.text.replace(BARRIER, ""), groups: found.groups })
+}
+
+/// The sites of the kinds asked for.
+pub fn find(js: &str, opts: &SiteOptions) -> Result<Vec<Site>> {
+    let allocator = Allocator::default();
+    let parsed = Parser::new(&allocator, js, SourceType::script()).parse();
+    if parsed.diagnostics.has_errors() {
+        return Err(format!("the script's sites: the script doesn't parse: {:?}", parsed.diagnostics.first()));
+    }
+    let program = parsed.program;
+    let semantic = SemanticBuilder::new().build(&program).semantic;
+    let scoping = semantic.scoping();
+    let mut cx = Cx { scoping, js, captured: HashSet::new(), globals_heap: false, pure_calls: opts.pure_calls.iter().cloned().collect() };
+    let mut caps = Captures { cx: &cx, found: HashSet::new(), lists_keys: false, with: false };
+    caps.visit_program(&program);
+    let (captured, lists_keys, with) = (caps.found, caps.lists_keys, caps.with);
+    cx.captured = captured;
+    // inside `with` a global may be the object's property
+    cx.globals_heap = with;
+    let mut f = Finder { cx: &cx, opts, sites: Vec::new(), keys: !lists_keys };
+    f.visit_program(&program);
+    Ok(f.sites)
+}
+
+// ---- effects
+
+/// A variable: declared (its symbol) or a global (its name).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Key {
+    Sym(SymbolId),
+    Global(String),
+}
+
+/// What evaluating some code reads and writes. heap: properties, and the variables some function
+/// captures (any call may touch them). barrier: code nothing moves across.
+#[derive(Clone, Debug, Default)]
+struct Fx {
+    reads: HashSet<Key>,
+    writes: HashSet<Key>,
+    heap_r: bool,
+    heap_w: bool,
+    barrier: bool,
+}
+
+impl Fx {
+    fn barrier() -> Fx {
+        Fx { barrier: true, ..Fx::default() }
+    }
+
+    fn conflicts(&self, o: &Fx) -> bool {
+        self.barrier
+            || o.barrier
+            || self.writes.iter().any(|k| o.reads.contains(k) || o.writes.contains(k))
+            || o.writes.iter().any(|k| self.reads.contains(k))
+            || (self.heap_w && (o.heap_r || o.heap_w))
+            || (o.heap_w && self.heap_r)
+    }
+
+    /// Writes nothing (reads may move past each other).
+    fn pure(&self) -> bool {
+        !self.barrier && self.writes.is_empty() && !self.heap_w
+    }
+}
+
+struct Cx<'s> {
+    scoping: &'s Scoping,
+    js: &'s str,
+    /// variables some function other than their own reads or writes
+    captured: HashSet<Key>,
+    /// every global is on the heap (the script has a `with`)
+    globals_heap: bool,
+    pure_calls: HashSet<String>,
+}
+
+impl Cx<'_> {
+    /// The function (or the program) a scope belongs to.
+    fn function_of(&self, mut sc: ScopeId) -> ScopeId {
+        loop {
+            if self.scoping.scope_flags(sc).is_function() {
+                return sc;
+            }
+            match self.scoping.scope_parent_id(sc) {
+                Some(p) => sc = p,
+                None => return sc,
+            }
+        }
+    }
+
+    fn key(&self, it: &IdentifierReference) -> Option<(Key, ScopeId)> {
+        let r = self.scoping.get_reference(it.reference_id.get()?);
+        let key = match r.symbol_id() {
+            Some(s) => Key::Sym(s),
+            None => Key::Global(it.name.to_string()),
+        };
+        Some((key, r.scope_id()))
+    }
+
+    fn text(&self, span: Span) -> &str {
+        &self.js[span.start as usize..span.end as usize]
+    }
+
+    fn is_global(&self, id: &IdentifierReference) -> bool {
+        self.key(id).is_some_and(|(k, _)| matches!(k, Key::Global(_)))
+    }
+
+    /// What a call does to the heap: (reads, writes).
+    fn call(&self, callee: &Expression) -> (bool, bool) {
+        const PURE_FUNCTIONS: [&str; 7] = ["isNaN", "isFinite", "parseInt", "parseFloat", "Number", "String", "Boolean"];
+        match callee.without_parentheses() {
+            Expression::StaticMemberExpression(m) => {
+                let prop = m.property.name.as_str();
+                if let Expression::Identifier(o) = &m.object
+                    && self.is_global(o)
+                    && (o.name == "Math" || (o.name == "String" && prop == "fromCharCode"))
+                {
+                    return (false, false);
+                }
+                let reads = prop.starts_with("create")
+                    || matches!(prop, "getUniformLocation" | "getAttribLocation" | "getBindGroupLayout" | "getPreferredCanvasFormat" | "getContext" | "now")
+                    || self.pure_calls.contains(prop);
+                if reads { (true, false) } else { (true, true) }
+            }
+            Expression::Identifier(id) if self.is_global(id) && PURE_FUNCTIONS.contains(&id.name.as_str()) => (false, false),
+            Expression::Identifier(id) if self.pure_calls.contains(id.name.as_str()) => (true, false),
+            _ => (true, true),
+        }
+    }
+
+    /// What `new callee(..)` does to the heap: typed arrays and the plain constructors create.
+    fn new_call(&self, callee: &Expression) -> (bool, bool) {
+        match callee.without_parentheses() {
+            Expression::Identifier(id) if self.is_global(id) && (id.name.ends_with("Array") || matches!(id.name.as_str(), "Object" | "Map" | "Set")) => (false, false),
+            c => self.call(c),
+        }
+    }
+
+    fn fx_of(&self, span: Span, f: impl FnOnce(&mut FxVisitor)) -> Fx {
+        let mut v = FxVisitor { cx: self, fx: Fx::default() };
+        f(&mut v);
+        if self.marked(span) {
+            v.fx.barrier = true;
+        }
+        v.fx
+    }
+
+    fn fx_expr(&self, e: &Expression) -> Fx {
+        self.fx_of(e.span(), |v| v.visit_expression(e))
+    }
+
+    /// Text that stays where it is: a marker, the alias loop, the context's `with`.
+    fn marked(&self, span: Span) -> bool {
+        let t = self.text(span);
+        t.contains("/*@") || t.contains("WEBGL_WITH_CONTEXT") || ALIAS_SENTINELS.iter().any(|s| t.contains(s))
+    }
+}
+
+struct FxVisitor<'c, 's> {
+    cx: &'c Cx<'s>,
+    fx: Fx,
+}
+
+impl FxVisitor<'_, '_> {
+    fn access(&mut self, key: Key, read: bool, write: bool) {
+        let heap = self.cx.captured.contains(&key) || (self.cx.globals_heap && matches!(key, Key::Global(_)));
+        if read {
+            self.fx.heap_r |= heap;
+            self.fx.reads.insert(key.clone());
+        }
+        if write {
+            self.fx.heap_w |= heap;
+            self.fx.writes.insert(key);
+        }
+    }
+}
+
+impl<'a> Visit<'a> for FxVisitor<'_, '_> {
+    // a function made here runs later: making it reads and writes nothing
+    fn visit_function(&mut self, _: &Function<'a>, _: ScopeFlags) {}
+    fn visit_arrow_function_expression(&mut self, _: &ArrowFunctionExpression<'a>) {}
+    fn visit_class(&mut self, _: &Class<'a>) {
+        self.fx.barrier = true;
+    }
+
+    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+        let Some(r) = it.reference_id.get() else { return };
+        let r = self.cx.scoping.get_reference(r);
+        let (read, write) = (r.is_read(), r.is_write());
+        if let Some((key, _)) = self.cx.key(it) {
+            self.access(key, read, write);
+        }
+    }
+
+    fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
+        if let Some(s) = it.symbol_id.get() {
+            self.access(Key::Sym(s), false, true);
+        }
+    }
+
+    fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
+        self.fx.heap_r = true;
+        walk::walk_static_member_expression(self, it);
+    }
+    fn visit_computed_member_expression(&mut self, it: &ComputedMemberExpression<'a>) {
+        self.fx.heap_r = true;
+        walk::walk_computed_member_expression(self, it);
+    }
+    fn visit_private_field_expression(&mut self, it: &PrivateFieldExpression<'a>) {
+        self.fx.heap_r = true;
+        walk::walk_private_field_expression(self, it);
+    }
+
+    fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
+        if !matches!(it.left, AssignmentTarget::AssignmentTargetIdentifier(_)) {
+            self.fx.heap_w = true;
+        }
+        walk::walk_assignment_expression(self, it);
+    }
+
+    fn visit_update_expression(&mut self, it: &UpdateExpression<'a>) {
+        if !matches!(it.argument, SimpleAssignmentTarget::AssignmentTargetIdentifier(_)) {
+            self.fx.heap_w = true;
+        }
+        walk::walk_update_expression(self, it);
+    }
+
+    fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
+        if it.operator == UnaryOperator::Delete {
+            self.fx.heap_w = true;
+        }
+        walk::walk_unary_expression(self, it);
+    }
+
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        let (r, w) = self.cx.call(&it.callee);
+        self.fx.heap_r |= r;
+        self.fx.heap_w |= w;
+        walk::walk_call_expression(self, it);
+    }
+
+    fn visit_new_expression(&mut self, it: &NewExpression<'a>) {
+        let (r, w) = self.cx.new_call(&it.callee);
+        self.fx.heap_r |= r;
+        self.fx.heap_w |= w;
+        walk::walk_new_expression(self, it);
+    }
+
+    fn visit_tagged_template_expression(&mut self, it: &TaggedTemplateExpression<'a>) {
+        self.fx.heap_r = true;
+        self.fx.heap_w = true;
+        walk::walk_tagged_template_expression(self, it);
+    }
+
+    fn visit_await_expression(&mut self, _: &AwaitExpression<'a>) {
+        self.fx.barrier = true;
+    }
+    fn visit_yield_expression(&mut self, _: &YieldExpression<'a>) {
+        self.fx.barrier = true;
+    }
+    fn visit_import_expression(&mut self, _: &ImportExpression<'a>) {
+        self.fx.barrier = true;
+    }
+}
+
+/// The variables some function other than their own reads or writes; whether the script lists
+/// an object's keys anywhere, or has a `with`.
+struct Captures<'c, 's> {
+    cx: &'c Cx<'s>,
+    found: HashSet<Key>,
+    lists_keys: bool,
+    with: bool,
+}
+
+impl<'a> Visit<'a> for Captures<'_, '_> {
+    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+        let Some((key, scope)) = self.cx.key(it) else { return };
+        let here = self.cx.function_of(scope);
+        let captured = match &key {
+            Key::Sym(s) => self.cx.function_of(self.cx.scoping.symbol_scope_id(*s)) != here,
+            // a global some function names
+            Key::Global(_) => self.cx.scoping.scope_parent_id(here).is_some(),
+        };
+        if matches!(&key, Key::Global(n) if matches!(n.as_str(), "Object" | "JSON" | "Reflect")) {
+            self.lists_keys = true;
+        }
+        if captured {
+            self.found.insert(key);
+        }
+    }
+
+    fn visit_for_in_statement(&mut self, it: &ForInStatement<'a>) {
+        // the alias loop lists the WebGL context's keys, no object literal's
+        if !ALIAS_SENTINELS.iter().any(|s| self.cx.text(it.span).contains(s)) {
+            self.lists_keys = true;
+        }
+        walk::walk_for_in_statement(self, it);
+    }
+
+    fn visit_with_statement(&mut self, it: &WithStatement<'a>) {
+        self.with = true;
+        walk::walk_with_statement(self, it);
+    }
+}
+
+// ---- the finders
+
+struct Finder<'c, 's, 'o> {
+    cx: &'c Cx<'s>,
+    opts: &'o SiteOptions,
+    sites: Vec<Site>,
+    /// object key order may change (nothing lists keys)
+    keys: bool,
+}
+
+/// One statement of a run: its byte range (without a trailing `;`), its effects, whether it is an
+/// expression (it may stand between commas).
+struct Item {
+    span: (usize, usize),
+    fx: Fx,
+    expr: bool,
+}
+
+fn span_of(s: Span) -> (usize, usize) {
+    (s.start as usize, s.end as usize)
+}
+
+/// Code that, at the start of a statement, would read as something else.
+fn bad_statement_start(t: &str) -> bool {
+    t.starts_with('{') || ["function", "class", "async", "let"].iter().any(|w| t.starts_with(w))
+}
+
+impl Finder<'_, '_, '_> {
+    fn on(&self, k: SiteKind) -> bool {
+        self.opts.kinds.contains(&k)
+    }
+
+    fn gap(&self, a: (usize, usize), b: (usize, usize)) -> &str {
+        self.cx.js[a.1..b.0].trim()
+    }
+
+    /// A statement without its trailing `;`.
+    fn trimmed(&self, s: Span) -> (usize, usize) {
+        let (a, mut b) = span_of(s);
+        while b > a && matches!(self.cx.js.as_bytes()[b - 1], b';' | b' ' | b'\n' | b'\r' | b'\t') {
+            b -= 1;
+        }
+        (a, b)
+    }
+
+    /// The pairwise independent runs of neighbouring items. A run's items are separated by `;`
+    /// or `,` (only `,` when comma_only), and only expressions stand between commas.
+    fn runs(&mut self, items: &[Item], comma_only: bool) {
+        let mut run: Vec<usize> = Vec::new();
+        let mut done: Vec<Vec<usize>> = Vec::new();
+        for (i, it) in items.iter().enumerate() {
+            if let Some(&last) = run.last() {
+                let g = self.gap(items[last].span, it.span);
+                let commas = g == "," || run.windows(2).any(|w| self.gap(items[w[0]].span, items[w[1]].span) == ",");
+                let fits = !it.fx.barrier
+                    && (g == "," || (g == ";" && !comma_only))
+                    && !run.iter().any(|&j| items[j].fx.conflicts(&it.fx))
+                    && (!commas || (it.expr && run.iter().all(|&j| items[j].expr)));
+                if !fits {
+                    done.push(std::mem::take(&mut run));
+                }
+            }
+            if !it.fx.barrier {
+                run.push(i);
+            }
+        }
+        done.push(run);
+        for run in done.into_iter().filter(|r| r.len() >= 2) {
+            let members: Vec<(usize, usize)> = run.iter().map(|&i| items[i].span).collect();
+            let gaps: Vec<String> = members.windows(2).map(|w| self.gap(w[0], w[1]).to_string()).collect();
+            let site = AutoSite { gaps, ..AutoSite::new(SiteKind::Statements, if comma_only { "," } else { ";" }) };
+            self.sites.push(Site::reorder(members, site));
+        }
+    }
+
+    /// A statement list's runs: its statements and the comma-separated expressions of its
+    /// expression statements; its function declarations' runs (decls); its comma statements.
+    fn statement_runs(&mut self, stmts: &[Statement]) {
+        let mut items: Vec<Item> = Vec::new();
+        let mut funcs: Vec<(usize, usize, String)> = Vec::new();
+        let mut func_runs: Vec<Vec<(usize, usize, String)>> = Vec::new();
+        for st in stmts {
+            if let Statement::FunctionDeclaration(f) = st
+                && !self.cx.marked(f.span)
+                && let Some(id) = &f.id
+            {
+                funcs.push((f.span.start as usize, f.span.end as usize, id.name.to_string()));
+                // hoisted: nothing moves past it, but the declarations trade places
+                items.push(Item { span: span_of(f.span), fx: Fx::barrier(), expr: false });
+                continue;
+            }
+            if !funcs.is_empty() {
+                func_runs.push(std::mem::take(&mut funcs));
+            }
+            match st {
+                Statement::ExpressionStatement(e) => match &e.expression {
+                    Expression::SequenceExpression(seq) => {
+                        for (n, x) in seq.expressions.iter().enumerate() {
+                            let mut fx = self.cx.fx_expr(x);
+                            fx.barrier |= n > 0 && bad_statement_start(self.cx.text(x.span()));
+                            items.push(Item { span: span_of(x.span()), fx, expr: true });
+                        }
+                    }
+                    x => items.push(Item { span: span_of(x.span()), fx: self.cx.fx_expr(x), expr: true }),
+                },
+                Statement::VariableDeclaration(d) if matches!(d.kind, VariableDeclarationKind::Var | VariableDeclarationKind::Let | VariableDeclarationKind::Const) => {
+                    let fx = self.cx.fx_of(d.span, |v| v.visit_variable_declaration(d));
+                    items.push(Item { span: self.trimmed(d.span), fx, expr: false });
+                }
+                _ => items.push(Item { span: self.trimmed(st.span()), fx: Fx::barrier(), expr: false }),
+            }
+        }
+        if !funcs.is_empty() {
+            func_runs.push(funcs);
+        }
+        if self.on(SiteKind::Statements) {
+            self.runs(&items, false);
+        }
+        if self.on(SiteKind::Decls) {
+            for run in func_runs {
+                let names: HashSet<&String> = run.iter().map(|f| &f.2).collect();
+                let members: Vec<(usize, usize)> = run.iter().map(|f| (f.0, f.1)).collect();
+                if members.len() >= 2 && names.len() == members.len() && members.windows(2).all(|w| self.gap(w[0], w[1]).is_empty()) {
+                    self.sites.push(Site::reorder(members, AutoSite::new(SiteKind::Decls, "")));
+                }
+            }
+        }
+        if self.on(SiteKind::Commas) {
+            for st in stmts {
+                if let Statement::ExpressionStatement(e) = st
+                    && let Expression::SequenceExpression(seq) = &e.expression
+                {
+                    self.comma_form(seq, ("", ";", ""));
+                }
+            }
+        }
+    }
+
+    /// A comma expression's other form (pre, sep, post): its expressions become statements.
+    fn comma_form(&mut self, seq: &SequenceExpression, other: (&str, &str, &str)) {
+        if self.cx.marked(seq.span) || seq.expressions.iter().skip(1).any(|x| bad_statement_start(self.cx.text(x.span()))) {
+            return;
+        }
+        let members: Vec<(usize, usize)> = seq.expressions.iter().map(|x| span_of(x.span())).collect();
+        let forms = vec![(String::new(), ",".to_string(), String::new()), (other.0.to_string(), other.1.to_string(), other.2.to_string())];
+        let site = AutoSite { forms, ..AutoSite::new(SiteKind::Commas, ",") };
+        self.sites.push(Site { kind: GroupKind::Alternative, site, members });
+    }
+
+    /// A loop's or an `if`'s body that is a comma expression: it may be a block. Not when an
+    /// `else` follows the body's `;` (an outer `if`'s, as in `if(a)for(;;)b(),c();else d()`).
+    fn body_form(&mut self, body: &Statement) {
+        if !self.on(SiteKind::Commas) {
+            return;
+        }
+        if let Statement::ExpressionStatement(e) = body
+            && let Expression::SequenceExpression(seq) = &e.expression
+        {
+            let rest = self.cx.js[seq.span.end as usize..].trim_start();
+            let rest = rest.strip_prefix(';').unwrap_or(rest).trim_start();
+            if !rest.starts_with("else") {
+                self.comma_form(seq, ("{", ";", "}"));
+            }
+        }
+    }
+
+    fn operands(&mut self, it: &BinaryExpression) {
+        use BinaryOperator as B;
+        let (sep, flipped) = match it.operator {
+            B::Multiplication | B::BitwiseAnd | B::BitwiseOR | B::BitwiseXOR | B::Equality | B::Inequality | B::StrictEquality | B::StrictInequality => (it.operator.as_str(), None),
+            B::Addition if numeric(&it.left) && numeric(&it.right) => ("+", None),
+            B::LessThan => ("<", Some(">")),
+            B::GreaterThan => (">", Some("<")),
+            B::LessEqualThan => ("<=", Some(">=")),
+            B::GreaterEqualThan => (">=", Some("<=")),
+            _ => return,
+        };
+        // `a*b*c` is `(a*b)*c`: its left operand, moved right, would group the other way
+        if let Expression::BinaryExpression(l) = &it.left
+            && precedence(l.operator) == precedence(it.operator)
+        {
+            return;
+        }
+        if !self.cx.fx_expr(&it.left).pure() || !self.cx.fx_expr(&it.right).pure() {
+            return;
+        }
+        let site = AutoSite { flipped: flipped.map(str::to_string), ..AutoSite::new(SiteKind::Operands, sep) };
+        self.sites.push(Site::reorder(vec![span_of(it.left.span()), span_of(it.right.span())], site));
+    }
+
+    fn keys(&mut self, it: &ObjectExpression) {
+        if it.properties.len() < 2 || self.cx.marked(it.span) {
+            return;
+        }
+        let mut names: HashSet<String> = HashSet::new();
+        let mut members = Vec::new();
+        let mut fxs: Vec<Fx> = Vec::new();
+        for p in &it.properties {
+            let (key, span, fx) = match p {
+                ObjectPropertyKind::ObjectProperty(p) => (&p.key, p.span, self.cx.fx_expr(&p.value)),
+                ObjectPropertyKind::MethodProperty(m) if m.kind == ObjectMethodKind::Method => (&m.key, m.span, Fx::default()),
+                _ => return,
+            };
+            let name = match key {
+                PropertyKey::StaticIdentifier(id) => id.name.to_string(),
+                PropertyKey::StaticStringLiteral(s) => self.cx.text(s.span).trim_matches(['\'', '"']).to_string(),
+                PropertyKey::StaticNumericLiteral(n) => n.value.to_string(),
+                _ => return,
+            };
+            if name == "__proto__" || !names.insert(name) || fx.barrier || fxs.iter().any(|f| f.conflicts(&fx)) {
+                return;
+            }
+            fxs.push(fx);
+            members.push(span_of(span));
+        }
+        self.sites.push(Site::reorder(members, AutoSite::new(SiteKind::Keys, ",")));
+    }
+
+    fn literal(&mut self, e: &Expression) {
+        let (span, alts) = match e {
+            Expression::NumericLiteral(n) if self.opts.literal_spellings => {
+                let raw = self.cx.text(n.span);
+                // `1000.x` would read the dot as the number's
+                let next = self.cx.js.as_bytes().get(n.span.end as usize).copied();
+                match decimal_spelling(raw) {
+                    Some(d) if next != Some(b'.') => (n.span, vec![raw.to_string(), d]),
+                    _ => return,
+                }
+            }
+            Expression::StringLiteral(s) => {
+                let raw = self.cx.text(s.span);
+                if raw.len() < 2 {
+                    return;
+                }
+                let body = &raw[1..raw.len() - 1];
+                if body.contains(['\'', '"', '`', '\\', '\n', '\r', '$']) {
+                    return;
+                }
+                let q = raw.as_bytes()[0];
+                // a template right after an expression (or a word) would be a tagged template
+                let before = self.cx.js[..s.span.start as usize].trim_end().bytes().last();
+                let tag = before.is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$' | b')' | b']' | b'}' | b'\'' | b'"' | b'`'));
+                let mut alts = vec![raw.to_string()];
+                for o in [b'"', b'\'', b'`'] {
+                    if o != q && !(o == b'`' && tag) {
+                        alts.push(format!("{}{body}{}", o as char, o as char));
+                    }
+                }
+                (s.span, alts)
+            }
+            _ => return,
+        };
+        if alts.len() >= 2 {
+            let site = AutoSite { alts, ..AutoSite::new(SiteKind::Choices, "") };
+            self.sites.push(Site { kind: GroupKind::Alternative, site, members: vec![span_of(span)] });
+        }
+    }
+}
+
+impl<'a> Visit<'a> for Finder<'_, '_, '_> {
+    fn visit_statements(&mut self, it: &ArenaVec<'a, Statement<'a>>) {
+        self.statement_runs(it);
+        walk::walk_statements(self, it);
+    }
+
+    fn visit_variable_declaration(&mut self, it: &VariableDeclaration<'a>) {
+        if self.on(SiteKind::Statements) && it.declarations.len() >= 2 && !self.cx.marked(it.span) {
+            let items: Vec<Item> = it
+                .declarations
+                .iter()
+                .map(|d| Item { span: span_of(d.span), fx: self.cx.fx_of(d.span, |v| v.visit_variable_declarator(d)), expr: true })
+                .collect();
+            self.runs(&items, true);
+        }
+        walk::walk_variable_declaration(self, it);
+    }
+
+    fn visit_if_statement(&mut self, it: &IfStatement<'a>) {
+        // `if(c)a(),b();else` can't take a block and its `;`
+        if it.alternate.is_none() {
+            self.body_form(&it.consequent);
+        }
+        walk::walk_if_statement(self, it);
+    }
+    fn visit_for_statement(&mut self, it: &ForStatement<'a>) {
+        self.body_form(&it.body);
+        walk::walk_for_statement(self, it);
+    }
+    fn visit_for_in_statement(&mut self, it: &ForInStatement<'a>) {
+        self.body_form(&it.body);
+        walk::walk_for_in_statement(self, it);
+    }
+    fn visit_for_of_statement(&mut self, it: &ForOfStatement<'a>) {
+        self.body_form(&it.body);
+        walk::walk_for_of_statement(self, it);
+    }
+    fn visit_while_statement(&mut self, it: &WhileStatement<'a>) {
+        self.body_form(&it.body);
+        walk::walk_while_statement(self, it);
+    }
+
+    fn visit_binary_expression(&mut self, it: &BinaryExpression<'a>) {
+        if self.on(SiteKind::Operands) && !self.cx.marked(it.span) {
+            self.operands(it);
+        }
+        walk::walk_binary_expression(self, it);
+    }
+
+    fn visit_object_expression(&mut self, it: &ObjectExpression<'a>) {
+        if self.on(SiteKind::Keys) && self.keys {
+            self.keys(it);
+        }
+        walk::walk_object_expression(self, it);
+    }
+
+    fn visit_expression(&mut self, it: &Expression<'a>) {
+        if self.on(SiteKind::Choices) && !self.cx.marked(it.span()) {
+            self.literal(it);
+        }
+        walk::walk_expression(self, it);
+    }
+}
+
+/// A number's spelling without its exponent (`1e3` -> `1000`, `2.5e-4` -> `.00025`), when it has
+/// one and the other is at most 6 characters longer.
+fn decimal_spelling(raw: &str) -> Option<String> {
+    let lower = raw.to_ascii_lowercase();
+    if lower.starts_with("0x") || lower.starts_with("0b") || lower.starts_with("0o") || raw.contains('_') || raw.ends_with('n') {
+        return None;
+    }
+    let (mant, exp) = lower.split_once('e')?;
+    let exp: i32 = exp.parse().ok()?;
+    let (int, frac) = mant.split_once('.').unwrap_or((mant, ""));
+    let digits = format!("{int}{frac}");
+    // the decimal point after `point` digits
+    let point = int.len() as i32 + exp;
+    if !(-12..=24).contains(&point) {
+        return None;
+    }
+    let s = if point <= 0 {
+        format!(".{}{}", "0".repeat((-point) as usize), digits)
+    } else if point as usize >= digits.len() {
+        format!("{digits}{}", "0".repeat(point as usize - digits.len()))
+    } else {
+        format!("{}.{}", &digits[..point as usize], &digits[point as usize..])
+    };
+    let s = s.trim_start_matches('0');
+    let s = if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.') } else { s };
+    let s = if s.is_empty() || s == "." { "0".to_string() } else { s.to_string() };
+    (s.len() <= raw.len() + 6 && s.parse::<f64>().ok()? == raw.parse::<f64>().ok()?).then_some(s)
+}
+
+/// Whether an expression is always a number (or NaN): `+` of two of them is commutative.
+fn numeric(e: &Expression) -> bool {
+    use BinaryOperator as B;
+    match e {
+        Expression::NumericLiteral(_) => true,
+        Expression::ParenthesizedExpression(p) => numeric(&p.expression),
+        Expression::UnaryExpression(u) => matches!(u.operator, UnaryOperator::UnaryNegation | UnaryOperator::UnaryPlus | UnaryOperator::BitwiseNot),
+        Expression::BinaryExpression(b) => match b.operator {
+            B::Addition => numeric(&b.left) && numeric(&b.right),
+            B::Subtraction | B::Multiplication | B::Division | B::Remainder | B::Exponential | B::BitwiseAnd | B::BitwiseOR | B::BitwiseXOR | B::ShiftLeft | B::ShiftRight
+            | B::ShiftRightZeroFill => true,
+            _ => false,
+        },
+        Expression::ConditionalExpression(c) => numeric(&c.consequent) && numeric(&c.alternate),
+        Expression::StaticMemberExpression(m) => matches!(&m.object, Expression::Identifier(o) if o.name == "Math"),
+        Expression::CallExpression(c) => matches!(&c.callee, Expression::StaticMemberExpression(m) if matches!(&m.object, Expression::Identifier(o) if o.name == "Math")),
+        _ => false,
+    }
+}
+
+/// The binary operators' precedence (higher binds tighter).
+fn precedence(op: BinaryOperator) -> u8 {
+    use BinaryOperator as B;
+    match op {
+        B::BitwiseOR => 1,
+        B::BitwiseXOR => 2,
+        B::BitwiseAnd => 3,
+        B::Equality | B::Inequality | B::StrictEquality | B::StrictInequality => 4,
+        B::LessThan | B::GreaterThan | B::LessEqualThan | B::GreaterEqualThan | B::In | B::Instanceof => 5,
+        B::ShiftLeft | B::ShiftRight | B::ShiftRightZeroFill => 6,
+        B::Addition | B::Subtraction => 7,
+        B::Multiplication | B::Division | B::Remainder => 8,
+        B::Exponential => 9,
+    }
+}
+
+/// The markers already in the script: (start, end) of each `/*@...@*/` and the barrier.
+fn existing_marks(js: &str) -> Vec<(usize, usize)> {
+    let mut v = Vec::new();
+    let mut from = 0;
+    while let Some(k) = js[from..].find("/*@") {
+        let at = from + k;
+        let Some(e) = js[at..].find("@*/") else { break };
+        v.push((at, at + e + 3));
+        from = at + e + 3;
+    }
+    v
+}
+
+/// The sites that fit (members in order, apart, separated by what the site says alone; no marker
+/// inside; nested in one member of any site they overlap), marked.
+pub(crate) fn mark_sites(js: &str, base: usize, mut sites: Vec<Site>) -> Found {
+    let marks = existing_marks(js);
+    let fits = |s: &Site| -> bool {
+        if s.members.is_empty() || s.members.iter().any(|&(a, b)| a >= b || b > js.len()) {
+            return false;
+        }
+        let alts = &s.site.alts;
+        if alts.is_empty() {
+            if s.members.len() < 2 || s.members.windows(2).enumerate().any(|(i, w)| w[0].1 > w[1].0 || js[w[0].1..w[1].0].trim() != s.site.gap(i)) {
+                return false;
+            }
+        } else if s.members.len() != 1 || alts.len() < 2 || js[s.start()..s.end()] != alts[0] {
+            return false;
+        }
+        !marks.iter().any(|&(a, b)| a < s.end() && b > s.start())
+    };
+    sites.retain(fits);
+    // outer sites first, then in source order: the numbering doesn't depend on the finders' order
+    sites.sort_by(|a, b| (a.start(), std::cmp::Reverse(a.end())).cmp(&(b.start(), std::cmp::Reverse(b.end()))).then(format!("{a:?}").cmp(&format!("{b:?}"))));
+    sites.dedup_by(|a, b| a.members == b.members);
+    // properly nested: a site inside another lies within one of its members
+    let mut kept: Vec<Site> = Vec::new();
+    for s in sites {
+        let ok = kept.iter().all(|o| s.start() >= o.end() || s.end() <= o.start() || o.members.iter().any(|&(a, b)| s.start() >= a && s.end() <= b));
+        if ok {
+            kept.push(s);
+        }
+    }
+    // the markers: (position, order, text). The text keeps what separates the members, at the end
+    // of the member before (the marked script parses as the script did; resolve drops it). At one
+    // position closes come first (the inner one first), then the boundaries, then the opens (the
+    // outer one first).
+    let mut events: Vec<(usize, (u8, usize), String)> = Vec::new();
+    for (k, s) in kept.iter().enumerate() {
+        let g = base + k;
+        let n = s.members.len();
+        events.push((s.start(), (2, k), marker(g, 0)));
+        for i in 1..n {
+            events.push((s.members[i].0, (1, k), marker(g, i)));
+        }
+        events.push((s.end(), (0, usize::MAX - k), marker(g, n)));
+    }
+    events.sort_by_key(|e| (e.0, e.1));
+    let mut text = String::with_capacity(js.len() + events.len() * 10);
+    let mut at = 0;
+    for (pos, _, m) in events {
+        text.push_str(&js[at..pos]);
+        text.push_str(&m);
+        at = pos;
+    }
+    text.push_str(&js[at..]);
+    let groups = kept.into_iter().map(|s| Group::auto(s.kind, s.members.len(), s.site)).collect();
+    Found { text, groups }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::annotations::Annotations;
+
+    fn site(kind: SiteKind, sep: &str, flipped: Option<&str>, members: &[(usize, usize)]) -> Site {
+        Site::reorder(members.to_vec(), AutoSite { flipped: flipped.map(Into::into), ..AutoSite::new(kind, sep) })
+    }
+
+    fn span(js: &str, part: &str) -> (usize, usize) {
+        let a = js.find(part).unwrap();
+        (a, a + part.len())
+    }
+
+    #[test]
+    fn marks_nested_sites_and_resolves_them_as_chosen() {
+        let js = "f(a*b);g(c<d)";
+        let sites = vec![
+            site(SiteKind::Operands, "*", None, &[span(js, "a"), span(js, "b")]),
+            site(SiteKind::Statements, ";", None, &[span(js, "f(a*b)"), span(js, "g(c<d)")]),
+            site(SiteKind::Operands, "<", Some(">"), &[span(js, "c"), span(js, "d")]),
+        ];
+        let found = mark_sites(js, 3, sites);
+        assert_eq!(found.groups.len(), 3);
+        let mut ann = Annotations::default();
+        // three groups of the author's before them
+        for _ in 0..3 {
+            ann.groups.push(Group { kind: GroupKind::Reorder, members: 2, js: true, at: String::new(), auto: None, found: false });
+        }
+        ann.groups.extend(found.groups.clone());
+        let mut choices = ann.identity();
+        assert_eq!(ann.resolve(&found.text, &choices).unwrap(), js);
+        // the statements trade places, both operand pairs too
+        for g in 3..6 {
+            choices[g] = vec![1, 0];
+        }
+        assert_eq!(ann.resolve(&found.text, &choices).unwrap(), "g(d>c);f(b*a)");
+    }
+
+    #[test]
+    fn glues_words_and_operators_back() {
+        // `return a+ +b` with the operands swapped: `return +b+a`; words kept apart
+        let js = "return a+ +b";
+        let found = mark_sites(js, 0, vec![site(SiteKind::Operands, "+", None, &[span(js, "a"), span(js, "+b")])]);
+        let mut ann = Annotations::default();
+        ann.groups.extend(found.groups);
+        assert_eq!(ann.resolve(&found.text, &ann.identity()).unwrap(), "return a+ +b");
+        assert_eq!(ann.resolve(&found.text, &[vec![1, 0]]).unwrap(), "return +b+a");
+        let js = "typeof a*b";
+        let found = mark_sites(js, 0, vec![site(SiteKind::Operands, "*", None, &[span(js, "a"), span(js, "b")])]);
+        let mut ann = Annotations::default();
+        ann.groups.extend(found.groups);
+        assert_eq!(ann.resolve(&found.text, &[vec![1, 0]]).unwrap(), "typeof b*a");
+    }
+
+    #[test]
+    fn drops_sites_that_cross_or_hold_markers() {
+        let js = "a;/*@0.1@*/b;c";
+        // across the author's marker
+        let found = mark_sites(js, 1, vec![site(SiteKind::Statements, ";", None, &[span(js, "a"), (js.find('b').unwrap(), js.find('b').unwrap() + 1)])]);
+        assert!(found.groups.is_empty() && found.text == js);
+        // a separator that isn't the site's
+        let js = "a,b";
+        let found = mark_sites(js, 0, vec![site(SiteKind::Operands, "*", None, &[(0, 1), (2, 3)])]);
+        assert!(found.groups.is_empty());
+        // overlapping without nesting: the outer one wins
+        let js = "a*b*c";
+        let found = mark_sites(js, 0, vec![
+            site(SiteKind::Operands, "*", None, &[(0, 3), (4, 5)]),
+            site(SiteKind::Operands, "*", None, &[(2, 3), (4, 5)]),
+        ]);
+        assert_eq!(found.groups.len(), 1);
+    }
+
+    fn all() -> SiteOptions {
+        SiteOptions {
+            kinds: vec![SiteKind::Statements, SiteKind::Decls, SiteKind::Operands, SiteKind::Commas, SiteKind::Choices, SiteKind::Keys],
+            pure_calls: Vec::new(),
+            literal_spellings: true,
+        }
+    }
+
+    /// Every print of the script's sites (each group's choices one by one, the others as written)
+    /// and whether each parses.
+    fn variants(js: &str, opts: &SiteOptions) -> (Found, Vec<String>) {
+        let found = mark(js, 0, opts).unwrap();
+        let mut ann = Annotations::default();
+        ann.groups.extend(found.groups.clone());
+        let mut out = Vec::new();
+        for g in 0..ann.groups.len() {
+            let n = ann.groups[g].options();
+            let orders: Vec<Vec<usize>> = match ann.groups[g].kind {
+                GroupKind::Reorder => vec![(0..n).rev().collect()],
+                GroupKind::Alternative => (1..n).map(|k| vec![k]).collect(),
+            };
+            for o in orders {
+                let mut c = ann.identity();
+                c[g] = o;
+                out.push(ann.resolve(&found.text, &c).unwrap());
+            }
+        }
+        for v in out.iter().chain([&found.text]) {
+            let allocator = Allocator::default();
+            let p = Parser::new(&allocator, v, SourceType::script()).parse();
+            assert!(!p.diagnostics.has_errors(), "doesn't parse: {v}");
+        }
+        assert_eq!(ann.resolve(&found.text, &ann.identity()).unwrap(), js);
+        (found, out)
+    }
+
+    fn kinds(found: &Found) -> Vec<SiteKind> {
+        found.groups.iter().map(|g| g.auto.as_ref().unwrap().kind).collect()
+    }
+
+    #[test]
+    fn independent_statements_reorder() {
+        let only = |k: SiteKind| SiteOptions { kinds: vec![k], ..all() };
+        let (found, v) = variants("let a=1,b=2;c.x=a;d(b)", &only(SiteKind::Statements));
+        // the declarators trade places; `c.x=a` and `d(b)` don't (d may read c.x), nor the
+        // declaration and its readers
+        assert_eq!(found.groups.len(), 1);
+        assert_eq!(v, vec!["let b=2,a=1;c.x=a;d(b)"]);
+        // reads move past each other; a `;` and a `,` keep their places
+        let (_, v) = variants("x=Math.sin(t),y=Math.cos(t);z=t*2", &only(SiteKind::Statements));
+        assert_eq!(v, vec!["z=t*2,y=Math.cos(t);x=Math.sin(t)"]);
+        // creating is reading: buffers in any order; a call that may write stays
+        let (_, v) = variants("a=g.createBuffer();b=g.createBuffer();g.bindBuffer(a)", &only(SiteKind::Statements));
+        assert_eq!(v, vec!["b=g.createBuffer();a=g.createBuffer();g.bindBuffer(a)"]);
+        // a variable a function reads is the heap's
+        let (found, _) = variants("let a=1;function f(){return a}x=f();a=2", &only(SiteKind::Statements));
+        assert!(found.groups.is_empty());
+        // control flow ends a run
+        let (found, _) = variants("a=1;if(q)b=2;c=3", &only(SiteKind::Statements));
+        assert!(found.groups.is_empty());
+    }
+
+    #[test]
+    fn functions_keys_operands_commas_choices() {
+        let only = |k: SiteKind| SiteOptions { kinds: vec![k], ..all() };
+        let (_, v) = variants("function a(){}function b(){}x()", &only(SiteKind::Decls));
+        assert_eq!(v, vec!["function b(){}function a(){}x()"]);
+        let (_, v) = variants("f({a:1,b:x,c(){}})", &only(SiteKind::Keys));
+        assert_eq!(v, vec!["f({c(){},b:x,a:1})"]);
+        // a script that lists keys keeps them in order
+        let (found, _) = variants("f({a:1,b:2});Object.keys(o)", &only(SiteKind::Keys));
+        assert!(found.groups.is_empty());
+        let (_, v) = variants("x=a*b+(c<d)+(e+f)", &only(SiteKind::Operands));
+        // `+` of what may be strings stays; `a*b` and `c<d` swap
+        assert_eq!(v, vec!["x=b*a+(c<d)+(e+f)", "x=a*b+(d>c)+(e+f)"]);
+        let (found, _) = variants("x=f()*b", &only(SiteKind::Operands));
+        assert!(found.groups.is_empty());
+        let (_, v) = variants("a(),b();for(;;)c(),d();if(q)for(;;)e(),f();else g()", &only(SiteKind::Commas));
+        assert_eq!(v, vec!["a();b();for(;;)c(),d();if(q)for(;;)e(),f();else g()", "a(),b();for(;;){c();d()};if(q)for(;;)e(),f();else g()"]);
+        let (found, v) = variants("x=1e3;y='a';z=f`b`+o[\"c\"]", &only(SiteKind::Choices));
+        assert_eq!(kinds(&found).len(), 3);
+        assert!(v.contains(&"x=1000;y='a';z=f`b`+o[\"c\"]".to_string()));
+        assert!(v.contains(&"x=1e3;y=`a`;z=f`b`+o[\"c\"]".to_string()));
+        assert!(v.contains(&"x=1e3;y='a';z=f`b`+o['c']".to_string()));
+        // never a template after a tag
+        assert!(!v.iter().any(|s| s.contains("f``")));
+    }
+
+    #[test]
+    fn decimal_spellings() {
+        assert_eq!(decimal_spelling("1e3").as_deref(), Some("1000"));
+        assert_eq!(decimal_spelling("2.5e-4").as_deref(), Some(".00025"));
+        assert_eq!(decimal_spelling("15e-1").as_deref(), Some("1.5"));
+        assert_eq!(decimal_spelling("1e21"), None);
+        assert_eq!(decimal_spelling("123"), None);
+    }
+
+    #[test]
+    fn all_kinds_together_parse() {
+        let js = "let a=1,b=2;function f(){}function g(){}c.x=a*b,d({p:1,q:'s'});for(;;)e(),h();y=1e3";
+        let (found, _) = variants(js, &all());
+        assert!(found.groups.len() >= 6, "{:?}", kinds(&found));
+    }
+}

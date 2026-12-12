@@ -1,0 +1,23 @@
+# parameters.yaml: the values that go into the intro, kept apart from how it is built
+# (manchego.yaml's parameters key names this file). Paths are relative to this file. Every section
+# is optional; a key commented out with no space after the # is an example: remove the # to use it.
+# (Tests: this file loads, and with the keys uncommented it loads too.)
+
+# Named numbers for the token expressions. Each is a number, an expression of earlier constants,
+# or a value read from a shader file: its #define, else a const with a number literal (GLSL
+# const float N = 3.;, WGSL const N = 3;). define names it and defaults to the constant's name.
+# Each constant must be used.
+#constants:
+    #INTRO_LEN: {file: "intro.glsl", define: INTRO_LEN}
+    #W: 1920
+    #H: W * 9 / 16
+
+# Replaced by their values in the shaders and the script, wherever they occur. A number is written
+# as the language writes it: a GLSL float (1920.) in GLSL, as JavaScript writes it (1920, .5) in
+# WGSL and in the script. Each is an expression, {expr, integer: true} (a fraction is then an
+# error) or {text} put in as written.
+#tokens:
+    #P_W: W
+    #P_H: {expr: H, integer: true}
+    #P_ROWS: {expr: INTRO_LEN * 48000 / W, integer: true}
+    #P_FORMAT: {text: rgba8unorm}

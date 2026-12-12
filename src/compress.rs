@@ -1,0 +1,535 @@
+//! The page as a Brotli stream (rust-brotli, quality 11, window 16 bits, both encoder modes, the
+//! smaller wins) behind a cmd / PowerShell bootstrap hidden in the stream's leading metadata block:
+//! the empty block (byte 0x0C) becomes ',' + c + 2 * c + 1 bytes of command line. The layout, the
+//! scripts' history and the cuts in them: docs/BOOTSTRAP.md.
+
+use crate::glsl::parse::Result;
+use brotli::enc::backward_references::BrotliEncoderMode;
+use brotli::enc::BrotliEncoderParams;
+use std::io::Write;
+
+pub const META: &str = ",f 2>nul&powershell($h=[Net.HttpListener]@{}).Prefixes.Add(($u='http://[::1]:9999/'));\
+$h.Start();saps $u;($r=$h.GetContext().Response).Headers.Add('Content-Encoding:br');\
+$r.Close((gc '%~f0' -En 3),1)&exit/b";
+pub const META_IF: &str = ",if 1==1 powershell ($h=[Net.HttpListener]@{}).Prefixes.Add(($u='http://localhost:9999/'));\
+$h.Start();start $u;($r=$h.GetContext().Response).AddHeader('Content-Encoding','br');\
+$r.Close((gc '%~f0' -En 3),1)&exit/b";
+pub const META_EXPLORER: &str = ",cd.&powershell($h=[Net.HttpListener]@{}).Prefixes.Add(($u='http://[::1]:9999/'));\
+$h.Start();saps $u;($r=$h.GetContext().Response).Headers.Add('Content-Encoding:br');\
+$r.Close((gc '%~f0' -En 3),1)&exit";
+
+/// The default `.cmd` header: `cd.&` instead of `f 2>nul&` and `exit` instead of `exit/b`, 6 bytes
+/// smaller. Double-clicked it works the same; started from a console it closes that console.
+/// `output.bootstrap: cmd_safe` (`cmd_safe_if`) also writes `<name>_safe.cmd` with META (or META_IF).
+pub const DEFAULT: &str = META_EXPLORER;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Generic,
+    Font,
+}
+
+/// How hard quality 11 searches: three limits that are constants in stock rust-brotli, made
+/// parameters in its fork in vendor/brotli. The defaults are stock's, and give its streams byte
+/// for byte. One setting at a time (set_encoder): the search's costs, the polish and the written
+/// file all use it, so the search fits the page to the encoder that writes it (docs/BROTLI.md).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Encoder {
+    /// the optimal parse's passes, each with costs from the one before
+    pub zopfli_passes: usize,
+    /// the match candidates per position the optimal parse weighs
+    pub zopfli_candidates: usize,
+    /// the block splitter's minimum iterations refining its starting histograms
+    pub refine_iterations: usize,
+}
+
+/// The default: 3 passes and 1000 refining iterations, which won the settings race on most
+/// examples (docs/BROTLI.md); slower per step than stock.
+impl Default for Encoder {
+    fn default() -> Encoder {
+        Encoder { zopfli_passes: 3, zopfli_candidates: 5, refine_iterations: 1000 }
+    }
+}
+
+impl Encoder {
+    /// Stock rust-brotli's limits: its streams byte for byte.
+    pub const STOCK: Encoder = Encoder { zopfli_passes: 2, zopfli_candidates: 5, refine_iterations: 100 };
+
+    pub fn check(&self) -> Result<()> {
+        if self.zopfli_passes == 0 || self.zopfli_candidates == 0 {
+            return Err("brotli: zopfli_passes and zopfli_candidates must be 1 or more".into());
+        }
+        Ok(())
+    }
+}
+
+impl std::fmt::Display for Encoder {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "zopfli_passes {}, zopfli_candidates {}, refine_iterations {}", self.zopfli_passes, self.zopfli_candidates, self.refine_iterations)
+    }
+}
+
+static ENCODER: std::sync::RwLock<Option<Encoder>> = std::sync::RwLock::new(None);
+
+/// The process's encoder setting (main sets it from the project file and the command line before
+/// the build). Every stream of one search must come from one setting.
+pub fn set_encoder(e: Encoder) -> Result<()> {
+    e.check()?;
+    *ENCODER.write().unwrap() = Some(e);
+    Ok(())
+}
+
+/// The encoder setting in use: the default unless set_encoder set another.
+pub fn encoder() -> Encoder {
+    ENCODER.read().unwrap().unwrap_or_default()
+}
+
+fn params(mode: Mode, lgblock: i32) -> BrotliEncoderParams {
+    params_with(mode, lgblock, encoder())
+}
+
+fn params_with(mode: Mode, lgblock: i32, e: Encoder) -> BrotliEncoderParams {
+    let mut p = BrotliEncoderParams::default();
+    p.quality = 11;
+    p.lgwin = 16;
+    p.lgblock = lgblock;
+    p.zopfli_passes = e.zopfli_passes;
+    p.zopfli_candidates = e.zopfli_candidates;
+    p.refine_iterations = e.refine_iterations;
+    p.mode = match mode {
+        Mode::Font => BrotliEncoderMode::BROTLI_MODE_FONT,
+        Mode::Generic => BrotliEncoderMode::BROTLI_MODE_GENERIC,
+    };
+    p
+}
+
+/// One stream through rust-brotli's stock writer and allocator: the empty metadata block (flush)
+/// first, then the data. `stream` gives the same bytes faster.
+pub fn stream_stock(data: &[u8], mode: Mode, lgblock: i32) -> Vec<u8> {
+    let mut w = brotli::CompressorWriter::with_params(Vec::with_capacity(data.len() / 2), 4096, &params(mode, lgblock));
+    w.flush().unwrap();
+    w.write_all(data).unwrap();
+    w.into_inner()
+}
+
+/// One stream, as `stream_stock` makes it (the same encoder calls, so the same bytes), with the
+/// encoder's tables from this thread's pool: no fresh megabyte of zeroed memory, and its page
+/// faults, per call.
+pub fn stream(data: &[u8], mode: Mode, lgblock: i32) -> Vec<u8> {
+    let mut nop = |_: &mut brotli::interface::PredictionModeContextMap<brotli::InputReferenceMut>,
+                   _: &mut [brotli::interface::StaticCommand],
+                   _: brotli::InputPair,
+                   _: &mut Pool| ();
+    drive(data, params(mode, lgblock), &mut nop)
+}
+
+/// One stream, as `stream` makes it, with a given encoder setting instead of the process's.
+pub fn stream_with(data: &[u8], mode: Mode, lgblock: i32, e: Encoder) -> Vec<u8> {
+    let mut nop = |_: &mut brotli::interface::PredictionModeContextMap<brotli::InputReferenceMut>,
+                   _: &mut [brotli::interface::StaticCommand],
+                   _: brotli::InputPair,
+                   _: &mut Pool| ();
+    drive(data, params_with(mode, lgblock, e), &mut nop)
+}
+
+/// One metablock's parse as the encoder reported it (heat.rs): its commands in order and its
+/// literal context modelling.
+#[derive(Clone, Debug, Default)]
+pub struct Metablock {
+    /// the first page byte it covers
+    pub start: usize,
+    pub commands: Vec<brotli::interface::StaticCommand>,
+    /// the literal context mode (brotli::enc::histogram::ContextType as u8)
+    pub context_mode: u8,
+    /// per literal block type, 64 entries: the literal histogram cluster of each context
+    pub literal_context_map: Vec<u8>,
+}
+
+/// The stream `stream` gives (the encoder's metablock logging doesn't change it) and the parse of
+/// each metablock, from the encoder's metablock callback.
+pub fn stream_logged(data: &[u8], mode: Mode, lgblock: i32) -> (Vec<u8>, Vec<Metablock>) {
+    let mut p = params(mode, lgblock);
+    p.log_meta_block = true;
+    let mut blocks: Vec<Metablock> = Vec::new();
+    let mut at = 0;
+    let mut log = |pm: &mut brotli::interface::PredictionModeContextMap<brotli::InputReferenceMut>,
+                   cmds: &mut [brotli::interface::StaticCommand],
+                   input: brotli::InputPair,
+                   _: &mut Pool| {
+        let len = input.0.data.len() + input.1.data.len();
+        if len == 0 {
+            return;
+        }
+        blocks.push(Metablock {
+            start: at,
+            commands: cmds.to_vec(),
+            context_mode: pm.literal_prediction_mode().0,
+            literal_context_map: pm.literal_context_map.data.to_vec(),
+        });
+        at += len;
+    };
+    let out = drive(data, p, &mut log);
+    (out, blocks)
+}
+
+/// The writer's calls on a fresh encoder: flush on no input, the data, then finish.
+fn drive<Cb>(data: &[u8], params: BrotliEncoderParams, callback: &mut Cb) -> Vec<u8>
+where
+    Cb: FnMut(
+        &mut brotli::interface::PredictionModeContextMap<brotli::InputReferenceMut>,
+        &mut [brotli::interface::StaticCommand],
+        brotli::InputPair,
+        &mut Pool,
+    ),
+{
+    use brotli::enc::encode::{BrotliEncoderDestroyInstance, BrotliEncoderOperation as Op, BrotliEncoderStateStruct};
+    let mut state = BrotliEncoderStateStruct::new(Pool);
+    state.params = params;
+    let mut out = Vec::with_capacity(data.len() / 2);
+    let mut buf = [0u8; 4096];
+    let mut total = Some(0);
+    for (op, input) in [(Op::BROTLI_OPERATION_FLUSH, &[][..]), (Op::BROTLI_OPERATION_PROCESS, data), (Op::BROTLI_OPERATION_FINISH, &[][..])] {
+        let (mut avail_in, mut in_off) = (input.len(), 0);
+        loop {
+            let (mut avail_out, mut out_off) = (buf.len(), 0);
+            let ok = state.compress_stream(op, &mut avail_in, input, &mut in_off, &mut avail_out, &mut buf, &mut out_off, &mut total, callback);
+            assert!(ok, "brotli: compress_stream failed");
+            out.extend_from_slice(&buf[..out_off]);
+            let done = match op {
+                Op::BROTLI_OPERATION_PROCESS => avail_in == 0,
+                Op::BROTLI_OPERATION_FLUSH => !state.has_more_output(),
+                _ => state.is_finished(),
+            };
+            if done {
+                break;
+            }
+        }
+    }
+    BrotliEncoderDestroyInstance(&mut state);
+    out
+}
+
+/// The encoder's memory: every buffer it frees is kept in a pool of this thread, by element type
+/// and length, and handed back reset to `T::default()` (the encoder expects zeroed memory, as the
+/// stock allocator's `vec![T::default(); len]` gives it).
+#[derive(Default)]
+pub struct Pool;
+
+/// An encoder buffer.
+pub struct PoolMem<T>(Box<[T]>);
+
+impl<T> Default for PoolMem<T> {
+    fn default() -> Self {
+        PoolMem(Vec::new().into_boxed_slice())
+    }
+}
+impl<T> brotli::SliceWrapper<T> for PoolMem<T> {
+    fn slice(&self) -> &[T] {
+        &self.0
+    }
+}
+impl<T> brotli::SliceWrapperMut<T> for PoolMem<T> {
+    fn slice_mut(&mut self) -> &mut [T] {
+        &mut self.0
+    }
+}
+
+/// Buffers kept per (type, length); more than this many of one kind are dropped.
+const POOL_DEPTH: usize = 4;
+
+thread_local! {
+    static POOL: std::cell::RefCell<std::collections::HashMap<(std::any::TypeId, usize), Vec<Box<dyn std::any::Any>>>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+impl<T: Clone + Default + 'static> brotli::Allocator<T> for Pool {
+    type AllocatedMemory = PoolMem<T>;
+    fn alloc_cell(&mut self, len: usize) -> PoolMem<T> {
+        if len == 0 {
+            return PoolMem::default();
+        }
+        let kept = POOL.with(|p| p.borrow_mut().get_mut(&(std::any::TypeId::of::<T>(), len)).and_then(|v| v.pop()));
+        match kept.and_then(|b| b.downcast::<Box<[T]>>().ok()) {
+            Some(mut b) => {
+                b.fill(T::default());
+                PoolMem(*b)
+            }
+            None => PoolMem(vec![T::default(); len].into_boxed_slice()),
+        }
+    }
+    fn free_cell(&mut self, mem: PoolMem<T>) {
+        if mem.0.is_empty() {
+            return;
+        }
+        POOL.with(|p| {
+            let mut p = p.borrow_mut();
+            let kept = p.entry((std::any::TypeId::of::<T>(), mem.0.len())).or_default();
+            if kept.len() < POOL_DEPTH {
+                kept.push(Box::new(mem.0));
+            }
+        });
+    }
+}
+
+impl brotli::enc::BrotliAlloc for Pool {}
+
+/// The bytes compressed: `<html>` gets a line break (`<html>\n` is a static dictionary word).
+pub fn page_bytes(html: &str) -> Vec<u8> {
+    html.replace("<html>", "<html>\n").into_bytes()
+}
+
+/// The smallest stream over both modes and the block sizes (the encoder's own choice, 0, and
+/// 16 to 24): the written file's, so a couple of dozen streams of one page.
+pub fn compress_page(html: &str) -> Result<Vec<u8>> {
+    let data = page_bytes(html);
+    if data.len() > 1 << 16 {
+        return Err("meta bootstrap: the page is over the 64 KB Brotli window it uses".into());
+    }
+    let lgblocks: Vec<i32> = std::iter::once(0).chain(16..=24).collect();
+    let mut best: Option<Vec<u8>> = None;
+    for mode in MODES {
+        for &lb in &lgblocks {
+            let s = stream(&data, mode, lb);
+            if best.as_ref().is_none_or(|b| s.len() < b.len()) {
+                best = Some(s);
+            }
+        }
+    }
+    Ok(best.unwrap())
+}
+
+/// The .cmd file: the script in the metadata block, then the rest of the stream.
+pub fn bootstrap(stream: &[u8], script: &str) -> Result<Vec<u8>> {
+    if stream[0] != 0x0C {
+        return Err("meta bootstrap: the stream doesn't start with WBITS 16 and an empty metadata block".into());
+    }
+    let line = script.as_bytes();
+    if line[0] != 0x2C || line[1] >= 0x80 {
+        return Err("meta bootstrap: the script must start with ',' and an ASCII character".into());
+    }
+    let meta_len = ((line[1] as usize) << 1) + 1;
+    let body = &line[2..];
+    if body.len() + 1 > meta_len {
+        return Err(format!("meta bootstrap: the script is {} bytes too long", body.len() + 1 - meta_len));
+    }
+    let mut out = Vec::with_capacity(2 + meta_len + stream.len());
+    out.extend_from_slice(line);
+    out.resize(2 + meta_len - 1, b' ');
+    out.push(b'\n');
+    out.extend_from_slice(&stream[1..]);
+    Ok(out)
+}
+
+/// The stream as a plain `.br` file, for a compo that takes the compressed page with no bootstrap:
+/// the empty metadata block left out. That block takes the first byte's last 7 bits (and the
+/// byte boundary after it), so what follows moves 7 bits down: the WBITS bit stays, the rest
+/// shifts in after it. That saves the last byte when its padding has a spare bit (7 times in 8).
+/// The shift is checked by decoding; a stream it doesn't fit (a byte-aligned block further on)
+/// is kept whole, metadata block and all.
+pub fn plain_stream(stream: &[u8]) -> Vec<u8> {
+    if stream.first() != Some(&0x0C) {
+        return stream.to_vec();
+    }
+    // bit k of the output is bit k + 7 of the input, but bit 0 (WBITS 16: a 0) stays
+    let bits = stream.len() * 8;
+    let get = |k: usize| k < bits && stream[k >> 3] >> (k & 7) & 1 == 1;
+    let n = (bits - 7).div_ceil(8);
+    let mut out = vec![0u8; n];
+    for k in 1..bits - 7 {
+        if get(k + 7) {
+            out[k >> 3] |= 1 << (k & 7);
+        }
+    }
+    // the last byte holds only the input's last bit: a 0 there is padding (the decode checks it)
+    if out.len() > 1 && out.last() == Some(&0) {
+        out.pop();
+    }
+    let decode = |s: &[u8]| {
+        let mut v = Vec::new();
+        brotli::BrotliDecompress(&mut &s[..], &mut v).ok().map(|_| v)
+    };
+    match (decode(&out), decode(stream)) {
+        (Some(a), Some(b)) if a == b && out.len() < stream.len() => out,
+        _ => stream.to_vec(),
+    }
+}
+
+/// `<name>_launch.cmd`, written beside a `<name>.html.br`: META's command line as a plain batch
+/// file that serves the `.br` next to it (not itself) with Content-Encoding: br and Content-Type: text/html, so the stream can
+/// be watched without a web server. Not part of the entry and not counted against the budget.
+pub fn launcher(br_name: &str) -> String {
+    let file = format!("%~dp0{}", br_name.replace('\'', "''"));
+    let line = META.strip_prefix(",f 2>nul&").expect("META starts with its prefix");
+    let line = line.replace("'%~f0'", &format!("'{file}'"));
+    // the .cmd leaves the type to the browser's sniffing; a launcher has bytes to spare
+    let line = line.replace("Headers.Add('Content-Encoding:br');", "Headers.Add('Content-Encoding:br');$r.ContentType='text/html';");
+    assert!(line.contains("ContentType"), "META sets Content-Encoding");
+    assert!(line.contains(&file), "META reads '%~f0'");
+    format!("@echo off
+rem Serves {br_name} on http://[::1]:9999/ with Content-Encoding: br and opens the browser there.
+{line}
+")
+}
+
+/// The bootstrapped size of a stream (the search's cost).
+pub fn bootstrapped_size(stream_len: usize, script: &str) -> usize {
+    let meta_len = ((script.as_bytes()[1] as usize) << 1) + 1;
+    2 + meta_len + stream_len - 1
+}
+
+/// Both encoder modes.
+pub const MODES: [Mode; 2] = [Mode::Generic, Mode::Font];
+
+/// The cost of a page: the size of the default .cmd, the smallest over the modes.
+pub fn cost(html: &str, modes: &[Mode]) -> usize {
+    bytes_cost(&page_bytes(html), modes)
+}
+
+/// The cost of page bytes (page_bytes): the size of the default .cmd, the smallest over the modes.
+pub fn bytes_cost(data: &[u8], modes: &[Mode]) -> usize {
+    bootstrapped_size(modes.iter().map(|&m| stream(data, m, 0).len()).min().unwrap(), DEFAULT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The example pages (tests/snapshots: a size line, then the page).
+    fn pages() -> Vec<Vec<u8>> {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots");
+        let mut out: Vec<Vec<u8>> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| {
+                let b = std::fs::read(e.unwrap().path()).unwrap();
+                b[b.iter().position(|&c| c == b'\n').unwrap() + 1..].to_vec()
+            })
+            .collect();
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn launcher_serves_the_br_beside_it() {
+        let l = launcher("it's.html.br");
+        assert!(l.starts_with("@echo off
+"));
+        assert!(l.contains("powershell($h=[Net.HttpListener]"));
+        assert!(l.contains("(gc '%~dp0it''s.html.br' -En 3)"));
+        assert!(!l.contains("%~f0") && !l.contains(",f 2>nul"));
+        assert!(l.contains("$r.ContentType='text/html'"));
+        assert!(l.trim_end().ends_with("exit/b"));
+    }
+
+    #[test]
+    fn pooled_streams_are_the_stock_ones() {
+        let pages = pages();
+        assert!(pages.len() >= 9);
+        // twice: the second round on the pooled (reused) buffers
+        for _ in 0..2 {
+            for p in &pages {
+                for mode in MODES {
+                    assert!(stream(p, mode, 0) == stream_stock(p, mode, 0), "{mode:?}");
+                }
+            }
+        }
+        // the block sizes compress_page tries
+        for lb in [16, 24] {
+            assert!(stream(&pages[0], Mode::Font, lb) == stream_stock(&pages[0], Mode::Font, lb), "{lb}");
+        }
+        assert!(stream(b"", Mode::Generic, 0) == stream_stock(b"", Mode::Generic, 0));
+    }
+
+    /// The encoder settings: STOCK is stock's stream; the measured ones decode back to the
+    /// page and change the stream of some page (docs/BROTLI.md).
+    #[test]
+    fn encoder_settings() {
+        // the crate's own writer with its own limits
+        let crate_stock = |data: &[u8], mode: Mode| {
+            let mut w = brotli::CompressorWriter::with_params(Vec::new(), 4096, &params_with(mode, 0, Encoder::STOCK));
+            w.flush().unwrap();
+            w.write_all(data).unwrap();
+            w.into_inner()
+        };
+        let pages = pages();
+        for p in &pages {
+            for mode in MODES {
+                assert!(stream_with(p, mode, 0, Encoder::STOCK) == crate_stock(p, mode), "{mode:?}");
+            }
+        }
+        for e in [
+            Encoder { zopfli_passes: 3, zopfli_candidates: 5, refine_iterations: 1000 },
+            Encoder { zopfli_passes: 3, zopfli_candidates: 8, refine_iterations: 1000 },
+            Encoder { zopfli_passes: 3, zopfli_candidates: 8, refine_iterations: 2000 },
+        ] {
+            let mut changed = 0;
+            for p in &pages {
+                let s = stream_with(p, Mode::Generic, 0, e);
+                let mut out = Vec::new();
+                brotli::BrotliDecompress(&mut &s[..], &mut out).unwrap();
+                assert!(out == *p, "{e}");
+                changed += (s != crate_stock(p, Mode::Generic)) as usize;
+            }
+            assert!(changed > 0, "{e} changes no stream");
+        }
+        assert!(Encoder { zopfli_passes: 0, ..Encoder::default() }.check().is_err());
+    }
+
+    /// The plain .br: decodes to the page, at most the stream's size, mostly a byte smaller.
+    #[test]
+    fn plain_streams_decode_to_the_page() {
+        let mut smaller = 0;
+        let pages = pages();
+        for p in &pages {
+            let s = stream(p, Mode::Generic, 0);
+            let plain = plain_stream(&s);
+            let mut out = Vec::new();
+            brotli::BrotliDecompress(&mut &plain[..], &mut out).unwrap();
+            assert!(out == *p);
+            assert!(plain.len() <= s.len());
+            smaller += (plain.len() < s.len()) as usize;
+        }
+        assert!(smaller > 0, "no page's plain stream is smaller");
+    }
+
+    #[test]
+    fn logged_streams_are_the_same_and_cover_the_page() {
+        for p in pages() {
+            for mode in MODES {
+                let (s, blocks) = stream_logged(&p, mode, 0);
+                assert!(s == stream(&p, mode, 0), "{mode:?}");
+                assert!(!blocks.is_empty());
+                let covered: usize = blocks.iter().flat_map(|b| &b.commands).map(crate::heat::command_len).sum();
+                assert_eq!(covered, p.len(), "{mode:?}");
+            }
+        }
+    }
+
+    /// `cargo test --release --lib brotli_timing -- --ignored --nocapture`: ms per stream, stock
+    /// and pooled, on one thread and on every thread at once.
+    #[test]
+    #[ignore]
+    fn brotli_timing() {
+        let pages = pages();
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+        for (name, f) in [("stock", stream_stock as fn(&[u8], Mode, i32) -> Vec<u8>), ("pooled", stream)] {
+            for t in [1, threads] {
+                let began = std::time::Instant::now();
+                let rounds = 6;
+                std::thread::scope(|s| {
+                    for _ in 0..t {
+                        s.spawn(|| {
+                            for _ in 0..rounds {
+                                for p in &pages {
+                                    std::hint::black_box(f(p, Mode::Generic, 0));
+                                }
+                            }
+                        });
+                    }
+                });
+                let calls = (rounds * pages.len()) as f64;
+                println!("{name} {t} threads: {:.2} ms per stream (per thread)", began.elapsed().as_secs_f64() * 1e3 / calls);
+            }
+        }
+    }
+}

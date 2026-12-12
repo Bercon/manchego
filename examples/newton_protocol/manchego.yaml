@@ -1,0 +1,18 @@
+api: webgl2
+html: "src/intro.html"
+js:
+    main: "src/intro.js"
+shaders:
+    common: "src/common.glsl"
+    particles: "src/particles.glsl"
+    scene: "src/scene.glsl"
+    blur: "src/blur.glsl"
+    post: "src/post.glsl"
+output: {dir: "build", name: "newton_protocol"}
+source:
+    webgl_context: gl
+opt:
+    js:
+        minify: true
+    webgl_aliases: {mode: chrome_firefox_safari}
+budget: 4096

@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>WebGL for-in order</title>
+<p>The for-in order of a WebGL 1 and a WebGL 2 context's methods and properties (constants left out), as the
+alias loop <code>for(j in g)g[j[0]+j[K]]=g[j]</code> sees it. Paste the lists into Manchego's <code>src/page.rs</code>.</p>
+<p><button id="copy">Copy</button> <span id="info"></span></p>
+<textarea id="out" rows="40" cols="120" readonly></textarea>
+<script>
+const lists = [];
+const counts = [];
+for (const api of ['webgl', 'webgl2']) {
+  const g = document.createElement('canvas').getContext(api);
+  const names = [];
+  if (g) for (const j in g) if (!/^[A-Z]/.test(j)) names.push(j);
+  const lines = [];
+  let line = '   ';
+  for (const n of names) {
+    const s = ` "${n}",`;
+    if (line.length + s.length > 120) { lines.push(line); line = '   '; }
+    line += s;
+  }
+  lines.push(line);
+  lists.push(`// ${api}: ${names.length} names\n` + (g ? lines.join('\n') : '// no context'));
+  counts.push(`${api}: ${g ? names.length + ' names' : 'no context'}`);
+}
+out.value = `// ${navigator.userAgent}\n` + lists.join('\n');
+info.textContent = counts.join(', ');
+copy.onclick = () => { out.select(); navigator.clipboard ? navigator.clipboard.writeText(out.value) : document.execCommand('copy'); };
+</script>

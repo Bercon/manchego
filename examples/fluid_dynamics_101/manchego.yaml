@@ -1,0 +1,14 @@
+html: "src/intro.html"
+js:
+    main: "src/intro.js"
+shaders:
+    scene: "src/scene.glsl"
+output: {dir: "build", name: "fluid_dynamics_101"}
+source:
+    webgl_context: p
+opt:
+    js:
+        minify: true
+    webgl_aliases: {mode: chrome_firefox_safari, letters: auto}
+budget: 1024
+export: {start: click, duration: 150}  # its audio is speech synthesis, which an export can't record: the clock starts with the page

@@ -1,0 +1,309 @@
+//! The examples built end to end. Each `--no-search` build (and one short search) must give the
+//! page in tests/snapshots/ byte for byte, and its .cmd size. After a change that is meant to
+//! change the output, `MANCHEGO_BLESS=1 cargo test --release --test examples` rewrites them.
+
+use manchego::build::{build, Options};
+use manchego::project::Project;
+use manchego::search::optimizer::Options as SearchOptions;
+use std::path::PathBuf;
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+/// Builds the example and compares it with its snapshot (`<snapshot>.html`: a line with the
+/// .cmd size, then the page).
+fn check(example: &str, snapshot: &str, o: &Options) {
+    check_with(example, snapshot, o, &[]);
+}
+
+/// check, with the command line's overrides of the project file (`output.bootstrap`, ...).
+fn check_with(example: &str, snapshot: &str, o: &Options, overrides: &[(&str, &str)]) {
+    let overrides: Vec<(String, String)> = overrides.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    let project = Project::load_with(&root().join("examples").join(example).join("manchego.yaml"), &overrides).unwrap();
+    let out = build(&project, o).unwrap_or_else(|e| panic!("{example}: {e}"));
+    assert!(out.ref_debug_page.contains("<script>") && out.debug_page.len() >= out.page.len() - 1);
+    assert!(!out.templated.is_empty());
+    // report.html's links to the source files: most of the page's code has one (93% to 100% when
+    // this was written)
+    let (bytes, mapped) = out.coverage.iter().fold((0, 0), |a, c| (a.0 + c.1, a.1 + c.2));
+    let regions: Vec<String> = out.coverage.iter().map(|c| format!("{} {:.0}%", c.0, 100.0 * c.2 as f64 / c.1 as f64)).collect();
+    assert!(mapped as f64 >= 0.9 * bytes as f64, "{example}: {mapped} of {bytes} code bytes link to a source file: {regions:?}");
+    let mut got = format!("cmd {}\n", out.entry.len()).into_bytes();
+    got.extend_from_slice(&out.page);
+    let path = root().join("tests/snapshots").join(format!("{snapshot}.html"));
+    if std::env::var_os("MANCHEGO_BLESS").is_some() {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, &got).unwrap();
+        return;
+    }
+    let want = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e} (MANCHEGO_BLESS=1 writes it)", path.display()));
+    if got != want {
+        let i = got.iter().zip(&want).take_while(|(a, b)| a == b).count();
+        let show = |v: &[u8]| String::from_utf8_lossy(&v[i.saturating_sub(60)..(i + 60).min(v.len())]).into_owned();
+        panic!("{snapshot}: differs at byte {i}\n--- got\n{}\n--- want\n{}", show(&got), show(&want));
+    }
+}
+
+fn no_search() -> Options {
+    Options { no_search: true, log_passes: false, search: SearchOptions { threads: 4, ..SearchOptions::default() }, ..Options::default() }
+}
+
+macro_rules! examples {
+    ($($name:ident),*) => {$(
+        #[test]
+        fn $name() {
+            check(stringify!($name), stringify!($name), &no_search());
+        }
+    )*};
+}
+
+examples!(core_critical, feenikslintu, fluid_dynamics_101, highway_4k, incendium, knits_n_sips, kornell_box, minimal, newton_protocol, virgo_1302);
+
+/// The search, the polish and the compression: deterministic for a seed
+/// at a fixed step count.
+#[test]
+fn minimal_search() {
+    let mut o = no_search();
+    o.no_search = false;
+    o.search.steps = 60;
+    o.search.queue_length = 4;
+    o.search.progress = false;
+    let safe = [("output.bootstrap", "cmd_safe_if")];
+    check_with("minimal", "minimal_search", &o, &safe);
+    // the cost cache gives exactly Brotli's sizes: the same search without it
+    o.cost_cache = false;
+    check_with("minimal", "minimal_search", &o, &safe);
+}
+
+/// Walks: the build with three walks writes the winning walk's page, which that walk alone
+/// (`walks: 1`, its seed) gives again, and the report's rebuild command is that walk alone.
+#[test]
+fn minimal_walks() {
+    let project = Project::load(&root().join("examples/minimal/manchego.yaml")).unwrap();
+    let mut o = no_search();
+    o.no_search = false;
+    o.search.steps = 40;
+    o.search.queue_length = 2;
+    o.search.seed = 5;
+    o.search.walks = 3;
+    o.search.progress = false;
+    let all = build(&project, &o).unwrap();
+    let alone: Vec<_> = (5..8)
+        .map(|seed| {
+            let mut one = o.clone();
+            one.search.seed = seed;
+            one.search.walks = 1;
+            build(&project, &one).unwrap().page
+        })
+        .collect();
+    let k = alone.iter().position(|p| *p == all.page).expect("the walks' page is one walk's alone");
+    assert!(all.report_page.contains(&format!("--seed {} --walks 1", 5 + k)));
+}
+
+/// Without re-drawn moves (`--remutate 0`): still one search per seed.
+#[test]
+fn minimal_remutate() {
+    let project = Project::load(&root().join("examples/minimal/manchego.yaml")).unwrap();
+    let mut o = no_search();
+    o.no_search = false;
+    o.search.steps = 40;
+    o.search.queue_length = 4;
+    o.search.remutate = 0;
+    o.search.progress = false;
+    let a = build(&project, &o).unwrap();
+    assert_eq!(build(&project, &o).unwrap().page, a.page);
+}
+
+/// `minimal` with annotations added (script and page groups, shader statement and term
+/// groups, a shader alternative), searched with some moves off
+/// and other alias settings.
+#[test]
+fn minimal_annotated_search() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("minimal_annotated");
+    std::fs::create_dir_all(&dir).unwrap();
+    let ex = root().join("examples/minimal");
+    let edit = |file: &str, edits: &[(&str, &str)]| {
+        let mut text = std::fs::read_to_string(ex.join(file)).unwrap().replace("\r\n", "\n");
+        for (from, to) in edits {
+            assert!(text.contains(from), "{file}: {from}");
+            text = text.replace(from, to);
+        }
+        let path = dir.join(file);
+        std::fs::write(&path, text).unwrap();
+        path
+    };
+    let mut project = Project::load(&ex.join("manchego.yaml")).unwrap();
+    project.js = edit(
+        "intro.js",
+        &[
+            ("c.width = P_W;\nc.height = P_H;", "/*@REORDER*/c.width = P_W; /*@AND*/c.height = P_H; /*@END_REORDER*/"),
+            ("g.enableVertexAttribArray(0);", "/*@ALTERNATIVE*/g.enableVertexAttribArray(0); /*@OR*/g.enableVertexAttribArray(!1); /*@END_ALTERNATIVE*/"),
+        ],
+    );
+    project.html = edit("intro.html", &[("<html>Click", "<html>/*@ALTERNATIVE*/Click/*@OR*/click/*@END_ALTERNATIVE*/")]);
+    project.parts[1].file = Some(edit(
+        "scene.glsl",
+        &[
+            ("    vec2 uv", "    /*@REORDER*/vec2 uv"),
+            ("    float c = 0.0;", "    /*@AND*/float c = 0.0; /*@END_REORDER*/"),
+            ("u_time * 0.2", "u_time * (0.2 /*| 1.0 / 5.0 */)"),
+            ("vec3(c) * vec3(1.0, 0.8, 0.6)", "vec3(c) /*@REORDER*/ * vec3(1.0, 0.8, 0.6) /*@AND*/ * u_time /*@END_REORDER*/"),
+        ],
+    ));
+    project.search_off = vec!["fields".into(), "commas".into()];
+    project.group_local_names = false;
+    project.keep_short_names = true;
+    project.aliases.mode = manchego::page::AliasMode::Unique;
+    project.aliases.letters = manchego::page::AliasLetters::Three;
+    let mut o = no_search();
+    o.no_search = false;
+    o.search.steps = 80;
+    o.search.queue_length = 4;
+    o.search.progress = false;
+    let out = build(&project, &o).unwrap();
+    let page = String::from_utf8(out.page.clone()).unwrap();
+    assert!(page.contains("lick") && !page.contains("#reorder") && !page.contains("/*@") && !page.contains(";;"), "{page}");
+    // the same build again: deterministic
+    assert_eq!(build(&project, &o).unwrap().page, out.page);
+}
+
+/// A short search on two more examples (conditions, operands, more functions): the moves the
+/// minimal one lacks; never bigger than the `--no-search` build.
+#[test]
+fn short_searches() {
+    for example in ["kornell_box", "fluid_dynamics_101", "feenikslintu"] {
+        let project = Project::load(&root().join("examples").join(example).join("manchego.yaml")).unwrap();
+        let mut o = no_search();
+        o.no_search = false;
+        o.search.steps = 40;
+        o.search.queue_length = 4;
+        o.search.progress = false;
+        let out = build(&project, &o).unwrap_or_else(|e| panic!("{example}: {e}"));
+        let base = build(&project, &no_search()).unwrap();
+        assert!(out.entry.len() <= base.entry.len() + 4, "{example}: {} > {}", out.entry.len(), base.entry.len());
+    }
+}
+
+/// The shader names kept (the `rename` pass skipped) and the name moves with it.
+#[test]
+fn minimal_keeps_names() {
+    let mut project = Project::load(&root().join("examples/minimal/manchego.yaml")).unwrap();
+    project.skip.push("rename".into());
+    let mut o = no_search();
+    o.no_search = false;
+    o.search.steps = 20;
+    o.search.progress = false;
+    let out = build(&project, &o).unwrap();
+    assert!(String::from_utf8_lossy(&out.page).contains("u_time"));
+}
+
+/// A copy of minimal in a folder of its own, its script and shader changed by `edit`.
+fn minimal_variant(dir: &str, edit: impl Fn(&str, String) -> String) -> Project {
+    let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(dir);
+    std::fs::create_dir_all(&out).unwrap();
+    for f in ["intro.html", "intro.js", "manchego.yaml", "parameters.yaml", "common.glsl", "scene.glsl"] {
+        let text = std::fs::read_to_string(root().join("examples/minimal").join(f)).unwrap();
+        std::fs::write(out.join(f), edit(f, text)).unwrap();
+    }
+    Project::load(&out.join("manchego.yaml")).unwrap()
+}
+
+/// `/*@INCLUDE "file"*/` in the script: minimal with its shader setup (a `/*@DEBUG*/` block in it)
+/// in an included file gives minimal's page, and the report links the included code to that file.
+#[test]
+fn script_include() {
+    let cut = |text: &str| (text.find("p = g.createProgram();").unwrap(), text.find("g.linkProgram(p);").unwrap());
+    let project = minimal_variant("script_include", |f, text| match f {
+        "intro.js" => {
+            let (from, to) = cut(&text);
+            format!("{}/*@INCLUDE \"lib/setup.js\"*/{}", &text[..from], &text[to..])
+        }
+        _ => text,
+    });
+    let text = std::fs::read_to_string(root().join("examples/minimal/intro.js")).unwrap();
+    let (from, to) = cut(&text);
+    let lib = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("script_include/lib");
+    std::fs::create_dir_all(&lib).unwrap();
+    std::fs::write(lib.join("setup.js"), &text[from..to]).unwrap();
+    let plain = build(&Project::load(&root().join("examples/minimal/manchego.yaml")).unwrap(), &no_search()).unwrap();
+    let out = build(&project, &no_search()).unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.page), String::from_utf8_lossy(&plain.page));
+    let roles: Vec<String> = project.files().unwrap().into_iter().map(|(f, r)| format!("{}: {r}", f.file_name().unwrap().to_string_lossy())).collect();
+    assert!(roles.contains(&"setup.js: script".to_string()), "{roles:?}");
+    let script = out.coverage.iter().find(|c| c.0 == "script").unwrap();
+    let before = plain.coverage.iter().find(|c| c.0 == "script").unwrap();
+    // as many linked as without the include, but a byte at each seam
+    assert!(script.2 + 2 >= before.2, "the script's bytes linked to a source file: {} with the include, {} without", script.2, before.2);
+}
+
+/// `with (g)` and `/*@WEBGL*/.name`: minimal's calls written bare inside `with`. The page has them
+/// bare, aliased or by their full name, no alias is a keyword or a script name, and an unknown
+/// method is an error that names the marker.
+#[test]
+fn webgl_with_calls() {
+    let with_g = |t: String| {
+        let t = t.replace("CODE_WEBGL_ALIASES;\n", "CODE_WEBGL_ALIASES;\nwith (g) {\n").replace("requestAnimationFrame(f)\n})()\n}", "requestAnimationFrame(f)\n})()\n}}");
+        t.replace("g.", "/*@WEBGL*/.")
+    };
+    let project = minimal_variant("webgl_with", |f, t| if f == "intro.js" { with_g(t) } else { t });
+    let mut o = no_search();
+    o.no_search = false;
+    o.search.steps = 200;
+    o.search.progress = false;
+    let out = build(&project, &o).unwrap();
+    let page = String::from_utf8_lossy(&out.page).into_owned();
+    assert!(!page.contains("WEBGL_WITH") && !page.contains("/*@"), "{page}");
+    // the loop `for(L in X)X[L[a]+L[b]]=X[L]` and `with(X)`, whatever the search named X and L
+    let lp = page.find("for(").unwrap() + 4;
+    let (l, rest) = page[lp..].split_once(" in ").unwrap();
+    let x = &rest[..rest.find(')').unwrap()];
+    assert!(page.contains(&format!("with({x})")) && !page.contains(&format!("{x}.d")), "{page}");
+    let keys = &rest[rest.find('[').unwrap() + 1..rest.find("]=").unwrap()];
+    let at: Vec<usize> = keys.split('+').map(|k| k.trim_start_matches(&format!("{l}[")).trim_end_matches(']').parse().unwrap()).collect();
+    assert!(at.len() >= 2, "{page}");
+    for m in ["drawArrays", "useProgram", "linkProgram", "createProgram"] {
+        let key = manchego::page::alias_key(m, &at);
+        assert!(page.contains(&format!("{key}(")) || page.contains(&format!("{m}(")), "{m} ({key}): {page}");
+        assert!(!manchego::page::RESERVED_ALIASES.contains(&key.as_str()) || page.contains(&format!("{m}(")), "{m}");
+    }
+    let bad = minimal_variant("webgl_with_unknown", |f, t| if f == "intro.js" { with_g(t).replace("/*@WEBGL*/.drawArrays", "/*@WEBGL*/.drawArray") } else { t });
+    let e = build(&bad, &no_search()).err().unwrap();
+    assert!(e.contains("/*@WEBGL*/") && e.contains("drawArray"), "{e}");
+}
+
+/// GLSL substituted_letters and `$name`s: the script fills `Q` in the shader text with the uniform it
+/// names as `$u_time`, and also looks the uniform up as `` `u_time` ``. Both get its new name, no
+/// generated name has a Q, and with the names kept `$u_time` becomes `u_time`.
+#[test]
+fn glsl_substituted_letters_and_script_names() {
+    let project = minimal_variant("glsl_substituted_letters", |f, t| match f {
+        "manchego.yaml" => t + "source: {substituted_letters: Q}\n",
+        "intro.js" => t.replace("`CODE_COMMON` + `CODE_SCENE`", "(`CODE_COMMON` + `CODE_SCENE`).replaceAll(`Q`, `$u_time`)"),
+        "scene.glsl" => t.replace("fract(u_time * 0.2", "fract(Q * 0.2"),
+        _ => t,
+    });
+    assert_eq!(project.script_names().unwrap(), ["u_time"]);
+    for rename in [true, false] {
+        let mut project = project.clone();
+        if !rename {
+            project.skip.push("rename".into());
+        }
+        let mut o = no_search();
+        o.no_search = false;
+        o.search.steps = 50;
+        o.search.progress = false;
+        let out = build(&project, &o).unwrap();
+        let page = String::from_utf8_lossy(&out.page).into_owned();
+        assert!(!page.contains('$'), "{page}");
+        let at = page.find(".replaceAll(`Q`,`").unwrap_or_else(|| panic!("{page}")) + 17;
+        let name = &page[at..at + page[at..].find('`').unwrap()];
+        assert_eq!(name == "u_time", !rename, "{page}");
+        // the lookup `getUniformLocation(program, name)`, whatever the search named the program
+        assert!(page.contains(&format!(",`{name}`)")), "{page}");
+        assert!(page.contains(&format!("uniform float {name};")), "{page}");
+        // Q only as a name of its own
+        assert!(page.contains("fract(Q*"), "{page}");
+        assert!(!page.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').any(|w| w.len() > 1 && w.contains('Q')), "{page}");
+    }
+}

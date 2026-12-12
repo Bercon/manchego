@@ -1,0 +1,32 @@
+[package]
+name = "manchego"
+version = "1.0.0"
+edition = "2024"
+description = "A size-optimizing packer for WebGL intros: GLSL minifier, compression-driven size search, self-extracting Brotli .cmd"
+
+[dependencies]
+num-bigint = "0.4"
+num-traits = "0.2"
+num-integer = "0.1"
+brotli = "9.1.5"  # patched below: vendor/brotli (three more encoder params, vendor/brotli/MANCHEGO.md)
+brotli-decompressor = "6.4.2"  # the dictionary and its transforms (report.html)
+serde_json = { version = "1", features = ["preserve_order"] }
+serde = { version = "1", features = ["derive"] }
+serde_yaml_ng = "0.10"
+oxc = { version = "0.161", features = ["minifier", "mangler", "codegen", "semantic", "ast_visit"] }
+ctrlc = "3.5.4"
+tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
+base64 = "0.23.1"
+
+[patch.crates-io]
+brotli = { path = "vendor/brotli" }
+
+[profile.release]
+opt-level = 3
+# thin LTO, 16 codegen units: a rebuild in ~14 s instead of ~62 s with fat LTO and one unit,
+# at the same search speed (docs/BROTLI.md)
+lto = "thin"
+debug = 1
+
+[dev-dependencies]
+naga = { version = "31.0.1", features = ["wgsl-in"] }

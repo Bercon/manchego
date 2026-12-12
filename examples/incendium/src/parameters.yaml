@@ -1,0 +1,34 @@
+# The values that go into the intro (manchego.yaml's parameters: file)
+constants: {W: 1920, H: 1080, GRID: 256, LEVELS: 6}
+tokens:
+    P_CANVAS_WIDTH: W
+    P_CANVAS_HEIGHT: H
+    P_GRID_RES_X: GRID
+    P_GRID_RES: GRID
+    P_GRID_RES_MINUS_ONE: GRID-1
+    P_GRID_RES_BY_2: GRID/2
+    P_RDX: GRID
+    P_VELOCITY_DECAY: .01
+    P_TEMPERATURE_DECAY: .5
+    P_BURN_RATE: .8
+    P_BURN_HEAT_EMIT: 12
+    P_BURN_SMOKE_EMIT: .5
+    P_BOYANCY: .7
+    P_GLOW_RADIUS: 160
+    P_STEP_LENGTH: .008
+    P_BLACKBODY_BRIGHTNESS: 3
+    P_OPTICAL_DENSITY: 200
+    P_PRESENTATION_FORMAT: {text: rgba8unorm}
+    P_SAMPLE_RATE: 48000
+    P_MELODY_NOTES_LENGTH: 1013
+    P_BASS_NOTES_LENGTH: 66
+    P_MELODY_START: 32
+    # the script's own
+    P_PRESSURE_ITERATIONS: 2  # only in a comment, which the unminified script keeps
+    P_GRID_RES_BY_4: GRID/4
+    P_GRID_RES_BY_8: GRID/8
+    P_MULTIGRID_LEVELS: LEVELS
+    P_MULTIGRID_LEVELS_MINUS_ONE: LEVELS-1
+    P_MUSIC_CHAR_OFFSET: 97
+    P_MUSIC_DATA:
+        text: "naaanaaaaaaaaaaabaaabaaaaaaaaaaanaaanaaaaaaaaaaaxaaauaaaaaaaaaaananananaaaaaaaaazauaxauaaaaaaaaanaaanaaaaaaaaaaaxaaauaaaaaaaaaaananananaaaaaaaaaxauasauaaaaaaaaanaaanaaaaaaaaaaaxaaauaaaaaaaaaaananananaaaaaaaaaxa}axazaaaaaaaaanaaanaaaaaaaaaaaxaaauaaaaaaaaaaamamamamaaaaaaaaaya|a}|za|zyanamanaaanaaaaaaaaaaabaaabaaaaaaaaaaanaaauauaaaaaaaaaaaaavaxavaaasaaauaaananaaaaaaaaaaaaaaaaaaaaaaaaanaaauauaaaaaaaaaaaaavaxazaaasaaauaaananaaaaaaaaaaaaaaaaaqaaapaaaqaaaxaxaaaaaaaaaqsuxzxuqsauaxasauaaananaaaaaaaaaaaaaaaaaqaaapaaaqaaaxaxaaaaaaaaaqsuxzxuqsauaxasauaaananaaaaaaaaaaaaaaaaaaaaaaaaanaaanaaaaaaaaaaabaaabaaaaaaaaaaanuquzuqunuquzuqunvsvzvsvnvsvzvsvnuquxuqunuquxuqupusuyusupusuyusunuquzuqunuquzuqunvsvzvsvnvsvzvsvnuquxuqunuquxuqupusuyusupusuyusunuquzuqunuquzuqunvsvzvsvnvsvzvsvnuquxuqunuquxuqupusuyusupusuyusunuquzuqunuquzuqunvsvzvsvnvsvzvsvnuquxuqunuquxuqupusuyusupusuyusunuruxurunuruxurunuruzurunuruytqtlspsxspslspsxspsksnswsnsknswxwsnnuruxurunuruxurunuruzurunuruytqtlspsxspslspsxspsksnswsnsknswxwsnnaaanaaaaaaaaaaabaaabbabanalajalanalajaianbninininiqlniqlninbnsqinsqinsqinsqinnlsnnlsnb"

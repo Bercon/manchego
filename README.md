@@ -1,2 +1,107 @@
-# manchego
-Manchego is demoscene Brotli encoded website packer made for 1KB &amp; 4KB productions
+# Manchego
+
+A size-optimizing packer for WebGL 1, WebGL 2 and WebGPU intros. It takes an intro's HTML page, its JavaScript and its shaders (GLSL fragment shaders, or WGSL for WebGPU) and writes the smallest self-extracting file it can find: a Brotli-compressed page behind a one-line Windows `.cmd` bootstrap. Made for 1 and 4 KB intros, where every byte counts and a few minutes (or hours) of search are well spent. This works in three stages:
+
+1. **Minification.** Comments, whitespace and dead code are removed: unused functions and variables, branches that can never run, code after `return`. Constants are folded, functions called once are inlined, and the HTML, JavaScript and shaders are minified.
+2. **Search the whole page against Brotli.** Shorter source isn't always smaller once compressed: a repeated pattern can cost less than a unique shorter one. So the remaining choices are made together across the HTML, the script and every shader, each measured by compressing the entire page:
+   - The names of variables, functions and fields, shared between the script and the shaders
+   - The order of declarations and of independent statements
+   - Which functions and variables to inline when they're used more than once
+   - Alternative ways to write an expression, swizzle letters and WebGL method aliases
+3. **Report.** Each build writes `<name>_report.html`, which shows where the bytes go: the packed page coloured by the bits Brotli spends on each byte, its copies and dictionary words, each piece linked back to your source files. It shows what compresses well and what is worth rewriting.
+
+
+## Getting started
+
+You need [Rust](https://rustup.rs). Exporting video also needs Chrome or Edge, and [ffmpeg](https://ffmpeg.org) on the PATH.
+
+Build Manchego and then the minimal example:
+```
+cargo run --release -- examples/minimal
+```
+
+This produces four main outputs to `examples/minimal/build/`:
+* `minimal.cmd` - The final entry, double-click it on Windows and the intro opens in the default browser.
+* `minimal_uncompressed.html` - The page without brotli compression and bootsrap. Drag'n'drop to browser.
+* `minimal_report.html` - The uncompressed page with interactive visualizations showing how it is compressed.
+* `data/*` - Debug pages, the intermediate files, the heat map as text, etc.
+
+How the `.cmd` file works (details in [docs/BOOTSTRAP.md](docs/BOOTSTRAP.md)):
+* double-clicking it runs its first line in cmd, which starts PowerShell,
+* PowerShell starts a local web server, opens the default browser on it, serves the `.cmd` file itself as a Brotli-compressed page
+* the command is crafted to also be a Brotli metadata, so the browser's Brotli decoder skips it,
+* then decodes the rest of the file as the web page.
+
+Optionally you can skip the bootstraping and just get the `.html.br` file that can be served via web server or bundled launcher.
+
+The `<name>_report.html` is an interactive view into how the compression works. You can see how many **bits** each characters takes after Brotli compression, pretty print the minified sources, map everything back to original source code, search the Brotli dictionary, and more! This is your number one tool when trying to find out what is eating all the bytes.
+
+In addition to your source files containing html, javascript and shader code, you need one more file, `manchego.yaml`, that tells Manchego how to build your intro. [manchego.template.yaml](manchego.template.yaml) has most options explained. The `minimal` exmaple has a simpler one that's enough to get started: [examples/minimal/manchego.yaml](examples/minimal/manchego.yaml).
+
+Values you want to change in one place, such as the resolution, go in `parameters.yaml`: Manchego replaces them in your sources at build time. See [parameters.template.yaml](parameters.template.yaml).
+
+The search takes as long as you want:
+* `--no-search`: seconds, while you work on the intro.
+* `--steps 20k` (the default): a good build in a minute or two.
+* `--steps 200k` and up: the last bytes, for the release.
+
+Manchego runs several searches in parallel and keeps the smallest. Ctrl+C stops it and writes the best so far. Put your release settings in the project file's `search:` section, and `manchego` alone rebuilds the same file. See [docs/SETTINGS.md](docs/SETTINGS.md) for more details.
+
+Annotations, comments such as `/*@REORDER*/` or `/*@NAME x*/` (other tools call them magic comments, markers, tags or pragmas), tell Manchego what it may change: statements that may come in any order, alternatives to choose between, names to pick or keep. [docs/ANNOTATIONS.md](docs/ANNOTATIONS.md) lists every one.
+
+
+## Compression
+
+The page is compressed with Brotli, which browsers decode natively. Quality 11 is Brotli's maximum, and Manchego goes past it: its patched encoder makes more optimal-parse passes and refines the block splits longer than stock quality 11 does (`brotli:` in the project file). Details in [docs/BROTLI.md](docs/BROTLI.md).
+
+
+## Export
+
+`--video intro.mp4` records the built intro in Chrome or Edge and encodes it with ffmpeg. `--export DIR` writes PNG frames and a WAV instead. Resolution, fps and duration are in the project's `export:` section ([docs/SETTINGS.md](docs/SETTINGS.md#export)).
+
+The export doesn't run in real time. Each frame is rendered on a virtual clock, so the same build gives the same video every time, even when the intro is too heavy for real time. The clock is rounded as Chrome rounds it, but real playback still differs: frame pacing, audio latency, and speech synthesis, which isn't recorded at all. Use the export for previews. For the release video, capture the intro running in real time using tools such as [OBS Studio](https://obsproject.com).
+
+
+## Results
+
+The original productions¹ used various different compression techniques. Manchego beats them all even with modest sub 2 minute processing time on Ryzen 9950X3D CPU. Running longer helps: on a 4 KB intro, a 20-minute search typically saves another 15–25 bytes.
+
+| Intro | Year | What it is | Original | Manchego | Time |
+|---|---|---|---:|---:|---:|
+| [Kornell Box](examples/kornell_box/) | 2013 | 1 KB WebGL 1 raytracer | 1024 | 920 | 14 s |
+| [Highway 4k](examples/highway_4k/) | 2013 | 4 KB WebGL 1 motorcycle race | 4096 | 3616 | 73 s |
+| [Core Critical](examples/core_critical/) | 2018 | 4 KB WebGL 1 space expedition | 4096 | 3732 | 108 s |
+| [Newton Protocol](examples/newton_protocol/) | 2019 | 4 KB WebGL 2 shiny spheres | 4096 | 3762 | 76 s |
+| [Fluid Dynamics 101](examples/fluid_dynamics_101/) | 2019 | 1 KB WebGL 1 fluid simulation | 1024 | 996 | 16 s |
+| [VIRGO 1302](examples/virgo_1302/) | 2020 | 4 KB WebGL 2 twin black holes | 4096 | 3888 | 84 s |
+| [Knits & Sips](examples/knits_n_sips/) | 2023 | 4 KB WebGL 1 path traced teapot still | 4095 | 3757 | 76 s |
+| [Feenikslintu](examples/feenikslintu/) | 2025 | 4 KB WebGPU phoenix still | 4095 | 3909 | 104 s |
+| [INCENDIUM](examples/incendium/) | 2025 | 4 KB WebGPU smoke and fire simulation | 4093 | 3951 | 117 s |
+
+¹ Many of the original productions no longer function, they've been fixed to run on modern browsers.
+
+
+## Limits
+
+- Fragment shaders only (GLSL ES 1.00 or 3.00), with the part model above: no vertex shaders beyond the script's own one-liner. GLSL ES 3.00's `layout` takes only `location`. Not parsed: uniform blocks, arrays of structs, array sizes other than integer literals (`float a[N]` with a `const int N`; a `#define N` works), structs declared inside functions, `invariant`, `#extension`.
+- With matrices in a shader, the search swaps the operands of `*` only where it knows both aren't matrices.
+- A `for` condition keeps its operand order (`i<8`, never `8>i`): GLSL ES 1.00 allows only `index op constant` there, and Firefox rejects the swapped form ("'for' : Invalid condition") while Chrome accepts it.
+- WebGPU: extension syntax isn't parsed (directives such as `enable f16;` are kept as written, and `f16` types and `1h` literals parse), no `entryPoint` names in the script (all entry points share one generated name), no type inference (so no typed folds, and `var x = e;` without a type doesn't merge in `reuse`), no type-spelling choice (`vec3f` / `vec3<f32>` print as written), no JS or CSS reordering. The build doesn't validate the WGSL; test the page in a browser with WebGPU.
+- The `.cmd` bootstrap is for Windows (cmd and PowerShell). `<name>_uncompressed.html` is the plain page for other platforms.
+- The page must fit the 64 KB Brotli window (`window bits 16`, which the bootstrap needs).
+
+
+## Documentation
+
+* [docs/SETTINGS.md](docs/SETTINGS.md): every setting and command-line option.
+* [docs/ANNOTATIONS.md](docs/ANNOTATIONS.md): the annotations in the sources.
+* [docs/WRITING_INTROS.md](docs/WRITING_INTROS.md): what the sources may contain, per API, and the conventions Manchego relies on.
+* [docs/INTERNALS.md](docs/INTERNALS.md): the build step by step, its outputs, the report, the code and the tests.
+* [docs/BOOTSTRAP.md](docs/BOOTSTRAP.md) and [docs/BROTLI.md](docs/BROTLI.md): the `.cmd` file and the compression.
+* [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md): what was measured and didn't pan out. [docs/FUTURE.md](docs/FUTURE.md): what's left to try.
+* [docs/REFERENCES.md](docs/REFERENCES.md): the papers and specifications behind it.
+
+
+## AI disclosure
+
+AI has been used while developing Manchego.

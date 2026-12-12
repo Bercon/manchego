@@ -1,0 +1,17 @@
+html: "src/intro.html"
+js:
+    main: "src/intro.js"
+parameters: "src/parameters.yaml"
+shaders:
+    common: "src/common.glsl"
+    scene: "src/scene.glsl"
+    blur: "src/blur.glsl"
+    combine: "src/combine.glsl"
+    post: "src/post.glsl"
+output: {dir: "build", name: "core_critical"}
+source:
+    webgl_context: gl
+opt:
+    js:
+        minify: true
+budget: 4096

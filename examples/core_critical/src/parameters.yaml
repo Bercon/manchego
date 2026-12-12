@@ -1,0 +1,3 @@
+# The values that go into the intro (manchego.yaml's parameters: file)
+constants: {W: 1920, H: 1080}
+tokens: {P_W: W, P_H: H}

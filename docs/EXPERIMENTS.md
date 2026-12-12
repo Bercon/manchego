@@ -1,0 +1,140 @@
+# Experiments
+
+What was measured, what didn't pan out, and why the current design is what it is. Each entry has
+enough to try it again. Sizes are `.cmd` bytes. Most search experiments ran on INCENDIUM, whose search
+varies by about ±10 bytes with the seed, so a difference under that needs many seeds.
+
+Ideas not tried yet are in [FUTURE.md](FUTURE.md).
+
+## What the measurements established
+
+These shaped the current search: independent walks, a short queue, depth over breadth.
+
+- **Brotli is 90–94% of a candidate's time.** Printing, cloning and the rest are under 10%. Inside
+  Brotli quality 11, the Zopfli shortest path is two thirds of a call and match finding at most
+  18%; writing the bitstream and (pooled) allocation are 1% each. The C encoder isn't faster.
+- **Cheaper Brotli can't stand in for the real cost.** Quality 9 or 10, or one mode at quality 11,
+  rank candidates badly against the real cost (rank correlation 0.36–0.88).
+- **Costing only the generic mode in the search** doubles the steps per second and gave smaller
+  results. The polish and the written file try both modes.
+- **A quarter to a third of the candidates are pages already costed,** mostly the parent's own
+  page. A cache answers those, and a move that changes nothing is drawn again up to 3 times:
+  16–25% more distinct pages per second, 8–11 bytes smaller on short builds.
+- **The landscape is multi-funnel.** Ten independent searches end as far from each other as from
+  the start, and a better one is no closer to the best. Along random walks, the cost's
+  autocorrelation is 0.65 after one move, falling below 1/e after 20–30 moves. So independent
+  searches pay and recombining them shouldn't.
+- **Stale candidates cost about 22 bytes.** At 80k steps, a queue of 32 averaged 3988 on INCENDIUM,
+  a queue of 8 3974 and a queue of 4 3966. Queues of 1, 2 and 4 are even per step.
+- **Depth beats breadth.** At queue 4, a walk's mean by steps: 10k 3985, 20k 3977, 40k 3971, 80k
+  3966, still improving. At the same machine time, one 80k walk (mean 3966) beat the best of eight
+  10k walks (3976–3979), and 8 walks of 40k (3971) beat 16 of 20k (3977).
+- **The search fits the page to the encoder that costs it.** A stronger encoder run only on the
+  final file gains 0–1 byte on a searched page ([BROTLI.md](BROTLI.md)).
+
+## Search algorithms
+
+| Experiment | Result |
+|---|---|
+| **Late acceptance hill climbing** (history 500) | Never beat DLAS. |
+| **Simulated annealing** (temperature falling geometrically from 1 to 0.1 bytes) | Lost to DLAS. |
+| **Longer DLAS histories** (15, 30 instead of 5) | 2–13 bytes worse on short builds. The history stays at 5, the paper's and pakettic's value. |
+| **Several chains sharing one queue**, with the worse half **migrating** to the best now and then, or with **path-relinking merges** of the parts another chain differs in | 3–5 bytes worse on short builds: the chains split the steps. At 200k steps, 11 bytes better than one chain at queue 32, but that gain was the shorter queue per chain, which walks at queue 4 give directly. |
+| **Parallel tempering**: chains from tight to loose acceptance that swap states | DLAS ladders 10 bytes worse. Two annealing chains 3.5 better on short INCENDIUM builds, but worse on a slower-improving intro. Didn't stack with kicks. Needs chains that talk to each other, so it doesn't fit walks. |
+| **Adaptive move weights** (scaled by recent acceptance) | Worse than fixed weights. |
+| **Uniform moves** (pakettic's rule: every swap and option equally likely, no name moves) | Even on INCENDIUM, much worse where names matter. |
+| **Elite archive** (keep the K best distinct pages, polish each) | Even at best, worse at equal time: the elites sit in separate funnels of similar depth. |
+| **Polishing the best walk** (in rounds: walk 0 continues the best, the others start from partly randomized copies of it) | The copies fell 40–240 bytes behind and didn't recover. The 2–3 byte gain came from walk 0 continuing. Can't be rebuilt as one walk. |
+| **Restarts and strains** (`experimental.restart`, `strains`, `strain_share`): a stalled search restarts from scratch, or from the best with a share of it randomized | Best on short INCENDIUM builds with the old packer's limited moves (−4). With every pass and move on, they stall after the first episode: 8–10 bytes worse on INCENDIUM at 500k steps, 8–17 on the 4 KB examples at 300k. Within 40k-step walks they rarely fire. Kept as an experimental setting. |
+| **Kicks** (`experimental.kick_after`, `kick_moves`): a stalled search continues from its best after a few random moves | 3 bytes better on short INCENDIUM builds, harmful when kicking often. Even with plain search at 500k steps, at 1.6× the time. Kept as an experimental setting. |
+| **Heat-targeted moves** (`experimental.heat_target`): a statement or name move is the one of K whose changed bytes are most expensive in Brotli's parse | Costs 35–45% of the steps; 26–30 bytes worse on short builds of a still-improving intro. 10 bytes better on INCENDIUM at 1M steps (4 of 5 seeds) at twice the time per step. Kept as an experimental setting. |
+| **Copy-linked moves** (`experimental.link_moves`): a second move where the first one's bytes are copied from or to | Roughly even at equal time (two seeds). Large K costs 3–5× per step. Kept as an experimental setting. |
+| **One search with a shorter queue** (`search.queue: 12` at 32 threads, one walk) | Intro-dependent (9 bytes better on newton_protocol, 8 worse on virgo_1302) at twice the time: it leaves cores idle. Walks replaced it. |
+| **Racing search configurations** (10 configurations, 8 examples, 300k steps, successive halving) | The plain search won and was the fastest. |
+
+## Rejected without measuring
+
+- **A persistent archive between builds:** start a build from the last build's best state, so a long
+  search continues across edits of the intro. Rejected to keep builds repeatable and predictable: a
+  build depends only on its sources and settings, and its rebuild command gives the same file.
+
+## Tuning settings per intro
+
+A tuner raced setting values over paired seeds and stored the winners for later builds; a portfolio
+mode ran many searches and continued the best. Both were removed:
+
+- Builds with the tuned values gained 43 bytes over nine intros against plain builds, 33 of them on
+  core_critical, within the seed spread elsewhere.
+- Values raced alone didn't add up: on knits_n_sips the chosen values together lost 16 of the bytes
+  they gained separately.
+- The portfolio alone gained nothing over one long search.
+- The one consistent finding, Zopfli passes 3 with refining 1000, became the default encoder.
+
+## Names
+
+| Experiment | Result |
+|---|---|
+| **Freeing every kept one-letter name** (`opt.keep_short_names: false`) on INCENDIUM | 40 bytes worse at 1M steps. Releasing one now and then (`opt.short_name_release: 0.01`) was 11 better, on 5 of 5 seeds. |
+| **Clone-guided release**: a released name's locals join their clone partner's group | ±5 against a spread of 10, about what releasing more often gives alone. |
+| **Regrouping clones at restarts** (a seeded clustering per episode) | No measurable effect: the gain from clone naming is in the start. |
+| **`opt.local_group_moves`** 0, 0.05, 0.15 and 0.3 on INCENDIUM | All worse than 0.5. Fixed groups (0) 12 bytes worse. |
+| **`opt.group_local_names` on by default** | highway_4k 12–16 bytes worse at every share. Stays per intro. |
+| **Splittable clone groups** (`opt.local_group_moves` with `opt.clone_names`) | core_critical 9–12 bytes better, newton_protocol 5–7 worse. Off by default. |
+| **Restoring scrambled names without the compressor** (INCENDIUM's 80 one-letter locals scrambled: 100–125 bytes worse) | Names in order of first use: 28 bytes worse than the hand naming after a search. A distinct k-gram count as the cost: as good as clones from a lucky start, but depends on the start. **Clones** (masked 6-token runs, agglomerative clustering) beat the hand naming by 13 bytes unsearched and 7 searched: this became `opt.clone_names`. Runs of 4, 8 and 10 tokens were worse than 6. |
+| **Leaving the script's names out of the search state** | The same page as `opt.skip_moves: [js_names]`. |
+| **WebGL aliases: 100 letter candidates** (`opt.webgl_aliases.candidates: 100`) instead of 6 | Up to 18 bytes smaller unsearched (knits_n_sips), nothing searched: switching the whole alias set is always rejected. |
+| **Three-letter aliases** (`opt.webgl_aliases.letters: 3` or `auto`) | Never won: core_critical 25 bytes worse, highway_4k 8. |
+| **Only aliases no other property has** (`opt.webgl_aliases.mode: unique`) | core_critical about 55 bytes worse than `chrome_firefox`. |
+
+## Shader and script passes
+
+Measured and left out:
+
+- Nesting `x=f(x,a);x=f(x,b);` into `x=f(f(x,a),b)`: 5 bytes worse.
+- Reassociating `x-(y-z)`: no gain.
+- `#define` aliases for builtins (GLSL Shader Shrinker): 18–37 bytes worse each. Repeated names are
+  nearly free already.
+- Inlining a shared hash function: 7 bytes worse.
+- Operand flips in the random search: the polish does them better.
+- Folding `PI*2` into a new literal: one long literal repeated compresses better than several.
+- On INCENDIUM's hand-written shaders, the simplify, inline-locals and float-loops passes each take
+  about 70 bytes off the page and land within the seed spread: the shorter code compresses worse.
+  Inlining, reuse and comma bodies change nothing there.
+- Dropping the script's top-level `var`/`let`/`const` keywords (`opt.js.drop_top_level_vars`) cost highway_4k about 15 bytes (its
+  minified script's declarations are cheap after Brotli), so highway_4k keeps them.
+- The context's name in front of every WebGL call against bare calls inside `with`: the prefix costs
+  1–20 bytes, so six examples use `with`.
+
+## Brotli encoder
+
+- **Parameters:** block size, NPOSTFIX/NDIRECT, a size hint, literal context modelling off, every
+  window from 16 bits up: none gives a smaller stream for our pages.
+- **15 quality-11 limits raised, 465 settings per page:** 2 bytes on 11 searched pages, 94 on 10
+  unsearched ones. Tree depth, compare length, splitter iterations and histogram limits change no
+  stream at all.
+- **Zopfli candidates 8** (`brotli.zopfli_candidates`): no better per step than passes 3 with refining 1000, and 20% fewer steps.
+- **More Zopfli passes** (4, 8): no better than 3, at 1.5–3.6× the time.
+- **A fork reusing matches over the unchanged prefix:** not done. Match finding is at most 18% of a
+  call, so it would save 5–9%.
+
+## Packaging
+
+- **A separate script line before the stream**, with the payload offset and length baked in: 323
+  bytes. The metadata-block bootstrap is 201 ([BOOTSTRAP.md](BOOTSTRAP.md)).
+- **lifthrasiir's WOFF2 polyglot:** about 250 bytes bigger.
+- **A self-fetching deflate page:** Chrome blocks `fetch` of `file://`, and deflate is 500+ bytes
+  bigger.
+- **A drag'n'drop HTML page decompressing itself.** A loader reads the page's own text after a
+  `<plaintext>` tag back as bytes and decompresses them with `DecompressionStream`. It needs a
+  `latin1` charset with a 32-byte table for the windows-1252 remaps, and escapes for NUL and CR
+  (8–40 bytes). With `deflate-raw` it works in Chrome, but costs 550–675 bytes more than the `.cmd`
+  on the 4 KB intros (kornell_box 1166 against 929, core_critical 4295 against 3736). Chrome 156 has
+  no Brotli in `DecompressionStream`. With Brotli it would still cost about 190 bytes more, maybe
+  100 with the loader golfed. It would run on any OS.
+
+## Diagnostics
+
+- **Random walks and independent elites:** established the multi-funnel landscape above.
+- **The heat study:** random moves scored by how expensive their changed bytes are in Brotli's parse.
+  Statement and local name moves on expensive bytes are 2–4× more often harmless (within 2 bytes),
+  but not more often improving. Led to heat-targeted moves.

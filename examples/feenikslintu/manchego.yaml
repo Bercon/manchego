@@ -1,0 +1,31 @@
+api: webgpu
+html: "src/index.html"
+js:
+    main: "src/main.js"
+parameters: "src/parameters.yaml"
+shaders:
+    common: "src/wgsl/common.wgsl"
+    divergence: "src/wgsl/divergence.wgsl"
+    gradient_subtract: "src/wgsl/gradient_subtract.wgsl"
+    lighting: "src/wgsl/lighting.wgsl"
+    advect: "src/wgsl/advect.wgsl"
+    render: "src/wgsl/render.wgsl"
+    blur: "src/wgsl/blur.wgsl"
+    composite: "src/wgsl/composite.wgsl"
+    restrict: "src/wgsl/restrict.wgsl"
+    solve: "src/wgsl/solve.wgsl"
+    interpolate: "src/wgsl/interpolate.wgsl"
+output: {dir: "build", name: "feenikslintu"}
+source:
+    substituted_letters: ZWXYQ
+opt:
+    js:
+        minify: true
+    html:
+        minify: true
+    group_local_names: true
+    keep_short_names: true
+    short_name_release: 0.01
+    skip_moves: [fields, aliases]
+budget: 4096
+export: {type: executable_graphics, duration: 20}  # 721 frames, then one PNG

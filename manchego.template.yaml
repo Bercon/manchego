@@ -1,0 +1,236 @@
+# manchego.yaml: how the intro is built. Every key is listed with its default, and paths are
+# relative to this file. A key commented out with no space after the # (#parameters: ...) has no
+# default: remove the # to use it. The command line overrides any key for one run by its path:
+# --opt.js.minify true, --output.dir build2, --opt.skip_passes rename,dce.
+
+# The graphics API: webgl1 (GLSL ES 1.00), webgl2 (GLSL ES 3.00) or webgpu (WGSL).
+api: webgl1
+
+# The size in bytes the entry (.cmd or .html.br) is checked against.
+budget: 4096
+
+# The values that go into the intro: constants and tokens (see parameters.template.yaml).
+# report.html links a value in the page to its entry there.
+#parameters: "src/parameters.yaml"
+
+# Required. The page: the intro's entry point. CODE_<PART> marks where the script part goes
+# (<script>CODE_MAIN</script>).
+html: "src/intro.html"
+
+# Required. The script, as part name: its file (one part for now). CODE_<PART> (CODE_SCENE) in
+# the script marks where each shader part goes, inside a template literal. A $name inside a
+# template literal names a shader declaration and is renamed with it. /*@INCLUDE "file"*/ is
+# replaced with that file's text, as in a shader.
+js:
+    main: "src/intro.js"
+
+# The shader parts, in this order, as part name: its file. common is optional and goes in front
+# of every other part; each other part is a fragment shader (WGSL: a module). In a shader file,
+# /*@INCLUDE "file"*/ is replaced with that file's text (the path relative to the including
+# file).
+shaders:
+    common: "src/common.glsl"
+    scene: "src/scene.glsl"
+
+# Where the build writes.
+output:
+    # The output folder.
+    dir: "build"
+
+    # The file name, without .cmd (or .html.br).
+    name: "intro"
+
+    # The entry: cmd, the self-extracting <name>.cmd (the Brotli page behind a one-line Windows
+    # bootstrap); cmd_safe and cmd_safe_if, also <name>_safe.cmd, whose header returns to the
+    # console it was started from (6 bytes bigger; two variants of the header); none, the Brotli
+    # stream alone as <name>.html.br, for a compo that takes the compressed page as the entry and
+    # serves it with Content-Encoding: br.
+    bootstrap: "cmd"
+
+# What the build may assume about the intro's code: getting one wrong breaks the intro.
+source:
+    # Single letters the script replaces in the shader text before compiling it. INCENDIUM uses
+    # ZWXYQ: code.replaceAll(`ZWXYQ`[k], value) fills in buffer names, sizes and the music data.
+    # Each letter may stand undeclared in the shaders as a name of its own, no generated name
+    # contains one, and the build stops if one ends up inside a longer word.
+    substituted_letters: ""
+
+    # Shader and script names picked by hand, as source name: name. A name is picked here or
+    # with /*@NAME x*/ in the sources, not both.
+    #names: {pressure: A, global_id: g}
+
+    # The variable holding the WebGL context: its method calls get the aliases.
+    webgl_context: g
+
+    # Functions and methods that only read, like the built-in create* and getUniformLocation: the
+    # search may move the script's statements past their calls (any other call may write
+    # anything).
+    js_pure_calls: []
+
+# What the build may change to make the intro smaller; none of it can break the intro.
+opt:
+    # The script.
+    js:
+        # Minify the script with Oxc (false: the script is minified by hand).
+        minify: false
+
+        # With minify: try Oxc's option sets (join_vars, sequences on and off) and keep the one
+        # whose script compresses smallest.
+        compress_variants: true
+
+        # The search renames the undeclared globals the script assigns (`u = ...` at the top),
+        # except those the page's event handlers name (onclick="go()") or a shorthand property
+        # needs ({u}). window's own properties (onclick = start, name, location) keep theirs.
+        rename_globals: true
+
+        # The script's top-level var, let and const lose their keyword: the variables become
+        # globals the search can rename, and the keywords' bytes are saved. A function's locals
+        # keep theirs (globals are slower in hot code).
+        drop_top_level_vars: true
+
+    # The markup outside the script.
+    html:
+        # Squeeze its spaces.
+        minify: false
+
+    # Shader passes not run: dce, inline, simplify, inline-multi, inline-locals, reuse,
+    # float-loops and rename (without rename the names stay as written).
+    skip_passes: []
+
+    # Moves the search doesn't make: decls, module_names, local_names, fields, statements,
+    # choices, operands, commas, swizzles, js_names, aliases, page, keys and short_names; in
+    # every language, or in one with glsl.kind, wgsl.kind or js.kind (js.statements: the shaders'
+    # statements still move).
+    skip_moves: []
+
+    # Shader and script names that are one letter long as written keep their letter.
+    keep_short_names: false
+
+    # With keep_short_names: the share of the search's moves that release one of those names to
+    # the search, or give a released one its letter back. 0: they stay; 0.01 is one move in a
+    # hundred.
+    short_name_release: 0
+
+    # The k-th local of a source name shares one name in every function.
+    group_local_names: false
+
+    # The share of the local name moves (0 to 1) that split a local group or move a local to
+    # another group; the others trade two groups' names. Unset: 0.5 with group_local_names, else
+    # 0. Low values favour the groups the build starts from (by source name, by clones) and break
+    # them only now and then (here: one move in ten).
+    #local_group_moves: 0.1
+
+    # Locals grouped by where the code repeats: the shaders are printed with the searched locals
+    # masked, equal runs of tokens link the locals at the same places, and linked locals share a
+    # name (docs/EXPERIMENTS.md). The search starts from whichever grouping is smallest, and its
+    # restarts try other random clusterings.
+    clone_names: true
+
+    # Float literals with an exponent may also print without it, as a choice for the search.
+    literal_spellings: true
+
+    # WebGL method aliases, for(j in g)g[j[0]+j[6]]=g[j]. Not for WebGPU, whose methods are spread
+    # over many objects, each of which would need a loop of its own.
+    webgl_aliases:
+        # Whose property order the aliases rely on: off, unique (none), chrome, chrome_firefox
+        # or chrome_firefox_safari.
+        mode: chrome_firefox
+
+        # Letters in an alias: 2, 3 or auto.
+        letters: 2
+
+        # The alias loop's variable.
+        loop_var: j
+
+        # Letter choices kept per group (2 or 3 letters, from the first letter or not), best by
+        # an estimate of the bytes saved. The build compresses each, and the search switches
+        # between them.
+        candidates: 6
+
+# How hard Brotli's quality 11 searches, for the search's costs and the written file alike (the
+# fork in vendor/brotli). Stock rust-brotli is 2, 5, 100; the defaults search harder and are
+# slower per step.
+brotli:
+    # The optimal parse's passes, each with costs from the one before.
+    zopfli_passes: 3
+
+    # The match candidates per position the optimal parse weighs.
+    zopfli_candidates: 5
+
+    # The block splitter's minimum iterations refining its starting histograms.
+    refine_iterations: 1000
+
+# The size search: independent walks run at once, the smallest kept. Each key is also a
+# command-line option (--steps, --seed, --walks, --queue, --threads); manchego with no options
+# builds as these say.
+search:
+    # A walk's steps: 20000, 20k, 1.5m, or inf (until Ctrl+C). 0: no search (--no-search).
+    steps: 20k
+
+    # The base seed: walk i searches on seed + i.
+    seed: 0
+
+    # Walks run at once. Unset: threads / queue.
+    #walks: 8
+
+    # A walk's candidates in flight. Longer queues keep more threads busy but mutate staler
+    # states and do worse per step.
+    queue: 4
+
+    # Worker threads, shared out among the walks. Unset: all the hardware threads. Changes the
+    # speed; through the walks' default, the result too.
+    #threads: 16
+
+# Search features off by default, promising but unproven (docs/EXPERIMENTS.md).
+experimental:
+    # Restarts within a walk: an episode ends when its best hasn't improved for this many steps,
+    # and the next starts afresh (or from a strain). 0: off.
+    restart: 0
+
+    # With restart: each round after the first searches this many strains of the best so far,
+    # each with a share of its linked parts randomized. 0: fresh restarts.
+    strains: 0
+
+    # The share randomized in a strain, above 0 and at most 1. 0: 1 / strains.
+    strain_share: 0
+
+    # A walk whose best hasn't improved for this many steps restarts from its best after
+    # kick_moves random moves. 0: off.
+    kick_after: 0
+
+    # The random moves of a kick.
+    kick_moves: 20
+
+    # A statement, local name or field move is the one of this many whose changed bytes Brotli
+    # codes with the most bits. 0: off.
+    heat_target: 0
+
+    # Half of the statement, local name and field moves get a second move, the one of this many
+    # that changes the bytes at the other end of a Brotli copy the first move touched. 0: off.
+    link_moves: 0
+
+# manchego --export DIR or --video FILE: record the built intro in Chrome, a frame at a time on a
+# virtual clock.
+export:
+    # intro (frames and audio) or executable_graphics (one PNG, once the page stops asking for
+    # frames or after duration).
+    type: intro
+
+    # Frames per second of virtual time; the intro is not paced to it.
+    fps: 60
+
+    # Seconds recorded (default: the audio's length); the audio stays whole.
+    #duration: 180
+
+    # The viewport's width in CSS pixels, at device scale 1.
+    width: 1920
+
+    # The viewport's height in CSS pixels.
+    height: 1080
+
+    # When the clock starts: audio (when the audio does) or click (at the click).
+    start: audio
+
+    # Whose clock steps the intro sees: chrome, firefox or exact. performance.now steps 0.1 / 1
+    # ms, an <audio>'s time 1 us / 40 ms, an AudioContext's 10 ms in 128-frame blocks.
+    clock: chrome

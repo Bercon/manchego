@@ -1,0 +1,14 @@
+html: "src/intro.html"
+js:
+    main: "src/intro.js"
+shaders:
+    scene: "src/scene.glsl"
+    post: "src/post.glsl"
+output: {dir: "build", name: "highway_4k"}
+source:
+    webgl_context: gl
+opt:
+    js:
+        minify: true
+        drop_top_level_vars: false
+budget: 4096

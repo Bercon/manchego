@@ -1,0 +1,15 @@
+html: "src/intro.html"
+js:
+    main: "src/intro.js"
+shaders:
+    common: "src/common.glsl"
+    scene: "src/scene.glsl"
+    post: "src/post.glsl"
+output: {dir: "build", name: "knits_n_sips"}
+source:
+    webgl_context: gl
+opt:
+    js:
+        minify: true
+budget: 4096
+export: {type: executable_graphics, duration: 10}  # renders until it stops asking for frames; one PNG

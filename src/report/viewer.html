@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>/*TITLE*/ · manchego report</title>
+<style>
+/*CSS*/
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo">◆</span> <span id="title"></span></div>
+  <div id="stats" class="stats"></div>
+  <div class="actions">
+    <span id="sel" class="sel-info"></span>
+    <button id="keys-open" title="Keyboard shortcuts (?)">Shortcuts</button>
+    <button id="reset" title="Back to the default view: panes, their settings, the checkboxes and layers (forgets what this report saved)">Reset view</button>
+    <button id="export" title="Download the project's files as a zip: manchego.yaml, parameters.yaml, the sources and REBUILD.txt with the command">Export project</button>
+  </div>
+</header>
+<div class="app">
+  <aside class="side">
+    <section>
+      <h2>View</h2>
+      <div class="row"><span class="lbl">Panes</span><div class="seg" id="count"></div></div>
+      <label class="check"><input type="checkbox" id="wrap"> Wrap long lines</label>
+      <label class="check"><input type="checkbox" id="hard"> Mark the page's own whitespace</label>
+      <label class="check"><input type="checkbox" id="tint"> Tint regions by language</label>
+    </section>
+    <section id="names-box">
+      <h2>Variable and function names</h2>
+      <div id="names"></div>
+    </section>
+    <section>
+      <h2>Find</h2>
+      <input id="find" type="search" placeholder="text in the page" spellcheck="false" autocomplete="off">
+      <div class="find-nav">
+        <button id="find-prev" title="Previous match (Shift+Enter)" disabled>▲</button><button id="find-next" title="Next match (Enter)" disabled>▼</button>
+        <span id="find-count" class="hint"></span>
+      </div>
+    </section>
+    <section id="dict-box">
+      <h2>Brotli dictionary <span class="info" id="dict-info" tabindex="0">i</span></h2>
+      <input id="dict" type="search" placeholder="text: is it a dictionary word?" spellcheck="false" autocomplete="off">
+      <div id="dict-out"></div>
+    </section>
+    <section>
+      <div id="layers"></div>
+    </section>
+    <section>
+      <h2>Regions</h2>
+      <div id="regions"></div>
+    </section>
+    <section>
+      <h2>Project</h2>
+      <div id="project"></div>
+      <div id="files"></div>
+    </section>
+    <section id="notes-box" hidden>
+      <h2>Notes</h2>
+      <ul id="notes"></ul>
+    </section>
+  </aside>
+  <main class="main" id="panes"></main>
+</div>
+<div id="tip" class="tip" hidden></div>
+<dialog id="keys" class="keys">
+  <div class="keys-head"><h2>Keyboard shortcuts</h2><button id="keys-close" title="Close (Esc)">✕</button></div>
+  <table>
+    <tr><td><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></td><td>show 1, 2 or 3 panes</td></tr>
+    <tr><td><kbd>p</kbd></td><td>pretty or raw page, in the active pane</td></tr>
+    <tr><td><kbd>h</kbd></td><td>heat colouring on or off, in the active pane</td></tr>
+    <tr><td><kbd>w</kbd></td><td>wrap long lines</td></tr>
+    <tr><td><kbd>n</kbd></td><td>variable and function names: short, both, original</td></tr>
+    <tr><td><kbd>/</kbd></td><td>find in the page</td></tr>
+    <tr><td><kbd>Enter</kbd> <kbd>Shift</kbd>+<kbd>Enter</kbd></td><td>in the find box: next or previous match</td></tr>
+    <tr><td><kbd>Esc</kbd></td><td>clear the selection</td></tr>
+    <tr><td><kbd>?</kbd></td><td>this list</td></tr>
+  </table>
+  <p class="hint">The active pane is the one last clicked. A click selects a token, a drag a range; every pane shows the selection.</p>
+</dialog>
+<script type="application/json" id="data">/*DATA*/</script>
+<script>
+/*JS*/
+</script>
+</body>
+</html>
