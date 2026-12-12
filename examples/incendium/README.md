@@ -67,6 +67,11 @@ the alternatives it was given, with no WGSL parser. For Manchego:
   (`render.wgsl`, `advect.wgsl`, `composite.wgsl`), `add_smoke`'s `if`/`return` or `select`, and
   `divergence`'s three whole versions, an alternative between declarations.
 
+## Credits
+
+* Bercon (HBC): code, visuals
+* pestis (Brainlez Coders!): music
+
 ## Third-party code
 
 * `src/wgsl/common.wgsl`: `D`, [Hash without Sine](https://www.shadertoy.com/view/4djSRW) by David Hoskins (MIT)

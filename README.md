@@ -103,7 +103,7 @@ The original productions¹ used various different compression techniques. Manche
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The vendored Brotli encoder in `vendor/brotli/` keeps its own BSD-3-Clause and MIT licenses. Some examples include code by others (hash functions, a distance function and music players) under the MIT or zlib/libpng license: each example's README lists it, and [examples/THIRD_PARTY.md](examples/THIRD_PARTY.md) has the full license texts.
+MIT, see [LICENSE](LICENSE). The vendored Brotli encoder in `vendor/brotli/` keeps its own BSD-3-Clause and MIT licenses. Some examples include code by others (hash functions, a distance function and music players) under the MIT or zlib/libpng license: each example's README lists it, and [examples/THIRD_PARTY.md](examples/THIRD_PARTY.md) has the full license texts. The music in Core Critical and Highway 4k is not under any license: all rights are reserved by its authors.
 
 
 ## AI disclosure

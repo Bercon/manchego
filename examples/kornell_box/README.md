@@ -21,3 +21,7 @@ The 2013 version was packed with jsexe and hand-minified with Shader Minifier tr
 * **Method aliases use Manchego's alias loop, written at `CODE_WEBGL_ALIASES`,** and the build picks the letter index. The 2013 regex renamer hardcoded the short names. The calls are bare inside `with (g)` as in 2013, each marked `/*@WEBGL*/.method(...)`, which the build writes as its alias or full name: a byte or two smaller than `g.` in front of every call (100k-step searches, seeds 0-2: 923, 924, 921 against 923, 926, 923).
 * **The GLSL keeps the 2013 assignments inside expressions** (`sphere=walls=-walls.zxy`, `fract(sin(seed += .7)*seed)`, `.0001 < (d=b-sqrt(det))`, the diffuse bounce `?:` with `walls=normalize(...)` inside it).
 * `experimental-webgl` became `webgl`.
+
+## Credits
+
+* Bercon (HBC): code, visuals

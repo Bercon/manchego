@@ -1,6 +1,6 @@
 # Core Critical
 
-4k intro by ½-bit Cheese (HBC-00016). It placed 1st in the Assembly 2018 4k intro competition.
+4k intro by Half-Bit Cheese (HBC-00016). It placed 1st in the Assembly 2018 4k intro competition.
 
 Pouet: https://www.pouet.net/prod.php?which=77372
 
@@ -28,6 +28,13 @@ Manchego does all of that now. Changes:
 * **The resolution comes from the project file** (`P_W`, `P_H`) instead of replacing every `1280` and `720` in the code.
 * **The music starts on the first click** (`onclick = () => mMixBuf.play()`). In 2018 it started when the page opened, but browsers now block sound until the user interacts with the page.
 * **New color mapping in `post.glsl`.** Fixed original not using proper linear to gamma mapping
+
+## Credits
+
+* Bercon (HBC): code, visuals
+* Valtteri (HBC): music
+
+The music, the song data in `src/intro.js`, is by Valtteri and all rights to it are reserved: it is not under the MIT license. See [../THIRD_PARTY.md](../THIRD_PARTY.md).
 
 ## Third-party code
 

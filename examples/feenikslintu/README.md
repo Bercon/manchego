@@ -1,6 +1,6 @@
 # Feenikslintu
 
-A 4 KB executable graphics entry by Bercon (½-bit Cheese), shown in the Revision 2025 4K
+A 4 KB executable graphics entry by Bercon (Half-Bit Cheese), shown in the Revision 2025 4K
 executable graphics competition. A phoenix ("feenikslintu" in Finnish) made of fire and smoke. It
 uses the INCENDIUM engine (`examples/incendium/`): the 3D fluid simulation, the baked lighting and
 the ray march, all in WebGPU compute shaders. Here it runs six simulations one after another (the
@@ -30,6 +30,10 @@ cargo run --release -- examples/feenikslintu
   can't match anything in the script by accident.
 - **`device` and `layout` are `/*@KEEP*/`**, as in INCENDIUM: the script writes `{device, ...}`
   and `{layout, ...}` as shorthand properties.
+
+## Credits
+
+* Bercon (HBC): code, visuals
 
 ## Third-party code
 

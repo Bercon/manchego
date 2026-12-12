@@ -49,6 +49,11 @@ for Manchego:
   framebuffers of their own (9-14), each with only one frame's lighting texture attached. That
   also leaves no draw buffer without a shader output. It costs about 20 bytes.
 
+## Credits
+
+* Bercon (HBC): code, graphics
+* dixan (MFX + SK): music
+
 ## Third-party code
 
 * `src/intro.js`: the [SoundBox](https://github.com/mbitsnbites/soundbox) player by Marcus Geelnard (zlib/libpng), heavily minimized

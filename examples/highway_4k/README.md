@@ -1,6 +1,6 @@
 # Highway 4k
 
-4k intro by ½-bit Cheese. It placed 1st in the Assembly 2013 4k intro competition.
+4k intro by Half-Bit Cheese. It placed 1st in the Assembly 2013 4k intro competition.
 
 Source: https://ylilammi.com/posts/2013-10-03-highway-4k/
 
@@ -28,6 +28,13 @@ Manchego does all of that now. Changes:
 * **The shading function `S()` is now `shade()`**, because the post shader's uniform is also called `S` and Manchego minifies both shaders as one program. The build renames both anyway.
 * **`var c1 = c2 = 0`** made `c2` a global by accident; both are declared now.
 * `experimental-webgl` became `webgl`.
+
+## Credits
+
+* Bercon (HBC): code, visuals
+* King Thrill (Tekotuotanto): music
+
+The music, the song data in `src/intro.js`, is by King Thrill and all rights to it are reserved: it is not under the MIT license. See [../THIRD_PARTY.md](../THIRD_PARTY.md).
 
 ## Third-party code
 

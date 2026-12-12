@@ -34,6 +34,11 @@ header off all but one, and glued them together in the script. Changes for Manch
 * **The music starts on the first click** (`onclick = () => audio.play()`). The release played it
   at once, which browsers now block until the user interacts with the page.
 
+## Credits
+
+* Bercon (HBC): code, graphics
+* dixan (MFX + SK): music
+
 ## Third-party code
 
 * `src/intro.js`: the [SoundBox](https://github.com/mbitsnbites/soundbox) player by Marcus Geelnard (zlib/libpng), heavily minimized

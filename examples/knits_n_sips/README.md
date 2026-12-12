@@ -42,6 +42,10 @@ Minifier, Closure Compiler and a PNG bootstrap. Changes for Manchego:
   0.0005 per channel (the tracer is deterministic per pixel, so it's practically the same picture).
 * Firefox (headless): no shader or link errors, all 440 draws, and the picture is not black.
 
+## Credits
+
+* Bercon (HBC): code, graphics
+
 ## Third-party code
 
 * `src/common.glsl`: `D`, [Hash without Sine](https://www.shadertoy.com/view/4djSRW) by David Hoskins (MIT)

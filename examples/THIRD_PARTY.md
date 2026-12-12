@@ -1,7 +1,8 @@
 # Third-party code in the examples
 
 Manchego and the examples are under the MIT license in [LICENSE](../LICENSE), except for the code
-below. Each piece keeps its own license, given in full here. Most of it is heavily minimized and
+below and the music listed under [Music, all rights reserved](#music-all-rights-reserved). Each
+piece of code keeps its own license, given in full here. Most of it is heavily minimized and
 changed from the original.
 
 | Code | Author | License | Used in |
@@ -13,6 +14,19 @@ changed from the original.
 
 The music players in these intros are altered versions of the originals: minimized, with
 everything the intro doesn't need removed.
+
+
+## Music, all rights reserved
+
+The songs in these two intros are not under the MIT license or any other license.
+All rights are reserved by their authors: don't reuse them without asking.
+
+| Song | Author | Used in |
+|---|---|---|
+| Core Critical | Valtteri (HBC) | the song data in `core_critical/src/intro.js` |
+| Highway 4k | King Thrill (Tekotuotanto) | the song data in `highway_4k/src/intro.js` |
+
+The music in the other intros is under the MIT license with the rest of the examples.
 
 
 ## Hash without Sine (MIT)
