@@ -65,6 +65,6 @@ Ideas not tried yet, or tried only partly. What was tried and didn't pan out is 
 - **WebGPU:** extension syntax, `entryPoint` names in the script, type inference (typed folds,
   `reuse` of untyped `var`s), type-spelling choices (`vec3f` / `vec3<f32>`).
 - **GLSL:** uniform blocks, arrays of structs, non-literal array sizes, structs inside functions.
-- **A smaller bootstrap:** the cuts and ideas are in [BOOTSTRAP.md](BOOTSTRAP.md#making-it-smaller).
+- **A smaller bootstrap:** the cuts and ideas are in [BOOTSTRAP.md](BOOTSTRAP.md#can-we-make-it-even-smaller).
 - **highway_4k is 25 bytes bigger** at the default 20k steps than at 200k. Worth a look, and a 200k
   run of all examples.

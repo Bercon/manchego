@@ -13,10 +13,8 @@ The header, the command line, costs 201 bytes. The rest of the file is the compr
 - [The byte layout](#the-byte-layout)
 - [The command line](#the-command-line)
 - [Choosing the command's first letter](#choosing-the-commands-first-letter)
-- [The three headers](#the-three-headers)
 - [What the page must look like](#what-the-page-must-look-like)
-- [No bootstrap: `.html.br`](#no-bootstrap-htmlbr)
-- [Making it smaller](#making-it-smaller)
+- [Can we make it even smaller?](#can-we-make-it-even-smaller)
 - [History](#history)
 
 ## The byte layout

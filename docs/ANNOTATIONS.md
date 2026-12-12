@@ -104,7 +104,7 @@ Errors:
 - a name already in use;
 - a variable written as a shorthand property (`{device}`).
 
-`names` in the project file does the same as `/*@NAME*/` without touching the source, and a name picked in both places is an error. See [SETTINGS.md](SETTINGS.md#names).
+`names` in the project file does the same as `/*@NAME*/` without touching the source, and a name picked in both places is an error. See [SETTINGS.md](SETTINGS.md#sourcenames).
 
 ## WEBGL
 
