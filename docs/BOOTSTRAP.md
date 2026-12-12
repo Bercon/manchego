@@ -10,7 +10,6 @@ The intro Manchego writes is one `.cmd` file. Every byte of it is both a Windows
 
 The header, the command line, costs 201 bytes. The rest of the file is the compressed page, with nothing in between. The page needs no length or offset, and the server needs no loop.
 
-- [History](#history)
 - [The byte layout](#the-byte-layout)
 - [The command line](#the-command-line)
 - [Choosing the command's first letter](#choosing-the-commands-first-letter)
@@ -18,16 +17,7 @@ The header, the command line, costs 201 bytes. The rest of the file is the compr
 - [What the page must look like](#what-the-page-must-look-like)
 - [No bootstrap: `.html.br`](#no-bootstrap-htmlbr)
 - [Making it smaller](#making-it-smaller)
-
-## History
-
-* [Felid](https://demozoo.org/graphics/342293/) by Muhmac / Speckdrumm introduced the self-serving PowerShell + Brotli `.cmd`, as far as we know. A batch line starts PowerShell, which serves the file to the browser with `Content-Encoding: br`.
-
-* [INCENDIUM](https://github.com/Bercon/incendium) by Bercon / HBC cut that header to 324 bytes, 40 less than in Felid.
-
-* [WOFF2 bootstrap](https://gist.github.com/lifthrasiir/1c7f9c5a421ad39c1af19a9c4f060743) by Kang Seonghoon hides an HTML `onload` bootstrap in a Brotli metadata block at the start of the stream. A Brotli decoder skips a metadata block. So if the command line *is* a metadata block, the whole file is a valid stream. This means server can send the file as it is, and the offset, the length and the stream copy all go away.
-
-* **Manchego** combines the self-serving PowerShell + Brotli `.cmd` and hiding the command line code into brotli metadata block with additional optimizations to bootrap code to get the overhead to 201 bytes, 123 less than in INCENDIUM.
+- [History](#history)
 
 ## The byte layout
 
@@ -171,3 +161,13 @@ Ideas not yet tried:
 - **PowerShell 7 (`pwsh`)** is 6 characters shorter than `powershell`. It isn't on a stock Windows, so a compo machine may not have it. It also has no `-En Byte` (`-AsByteStream` instead), which eats into the saving.
 - **Another server object or a shorter call chain.** Any API that listens on loopback without admin rights, and sets a response header in fewer characters than HttpListener, saves 2 bytes per 2 characters.
 - **The stream side.** The compressed page starts byte-aligned after the metadata block, and that costs up to 7 bits compared with the bare stream. The cmd line has to come first, so this can't be avoided while the header is a metadata block.
+
+## History
+
+* [Felid](https://demozoo.org/graphics/342293/) by Muhmac / Speckdrumm introduced the self-serving PowerShell + Brotli `.cmd`, as far as we know. A batch line starts PowerShell, which serves the file to the browser with `Content-Encoding: br`.
+
+* [INCENDIUM](https://github.com/Bercon/incendium) by Bercon / HBC cut that header to 324 bytes, 40 less than in Felid.
+
+* [WOFF2 bootstrap](https://gist.github.com/lifthrasiir/1c7f9c5a421ad39c1af19a9c4f060743) by Kang Seonghoon hides an HTML `onload` bootstrap in a Brotli metadata block at the start of the stream. A Brotli decoder skips a metadata block. So if the command line *is* a metadata block, the whole file is a valid stream. This means server can send the file as it is, and the offset, the length and the stream copy all go away.
+
+* **Manchego** combines the self-serving PowerShell + Brotli `.cmd` and hiding the command line code into brotli metadata block with additional optimizations to bootrap code to get the overhead to 201 bytes, 123 less than in INCENDIUM.

@@ -87,5 +87,7 @@ in [EXPERIMENTS.md](EXPERIMENTS.md), what is left in [FUTURE.md](FUTURE.md).
   parse the encoder's Zopfli passes run.
 - WHATWG. MIME Sniffing Standard, "Identifying a resource with an unknown MIME type". The tags a
   page may start with.
+- Muhmac / Speckdrumm. [Felid](https://demozoo.org/graphics/342293/). The first self-serving
+  PowerShell + Brotli `.cmd` ([BOOTSTRAP.md](BOOTSTRAP.md)).
 - Kang, S. (lifthrasiir). [WOFF2 bootstrap](https://gist.github.com/lifthrasiir/1c7f9c5a421ad39c1af19a9c4f060743).
   The command line hidden in a Brotli metadata block ([BOOTSTRAP.md](BOOTSTRAP.md)).
