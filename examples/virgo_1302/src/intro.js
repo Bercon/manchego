@@ -8,7 +8,8 @@
 //   render   the black holes and the clouds, lit with the merged shadow map
 //   blur     twice: the glow, added to the image on the second pass
 // The music is generated first (a few seconds) and starts on the first click.
-// Code and graphics by Bercon, music by dixan, SoundBox by mbitsnbites. Apache License 2.0.
+// Code and graphics by Bercon, music by dixan, SoundBox player by mbitsnbites (zlib/libpng, see
+// ../../THIRD_PARTY.md). MIT License, except the third-party code.
 
 var i;
 var j;

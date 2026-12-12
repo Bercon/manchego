@@ -30,3 +30,9 @@ cargo run --release -- examples/feenikslintu
   can't match anything in the script by accident.
 - **`device` and `layout` are `/*@KEEP*/`**, as in INCENDIUM: the script writes `{device, ...}`
   and `{layout, ...}` as shorthand properties.
+
+## Third-party code
+
+* `src/wgsl/common.wgsl`: `D`, [Hash without Sine](https://www.shadertoy.com/view/4djSRW) by David Hoskins (MIT)
+
+Full license texts: [../THIRD_PARTY.md](../THIRD_PARTY.md).

@@ -48,3 +48,10 @@ for Manchego:
   albedo multiply never happen, and the picture is noisy. The port draws the second blur into six
   framebuffers of their own (9-14), each with only one frame's lighting texture attached. That
   also leaves no draw buffer without a shader output. It costs about 20 bytes.
+
+## Third-party code
+
+* `src/intro.js`: the [SoundBox](https://github.com/mbitsnbites/soundbox) player by Marcus Geelnard (zlib/libpng), heavily minimized
+* `src/scene.glsl`: `hash23`, [Hash without Sine](https://www.shadertoy.com/view/4djSRW) by David Hoskins (MIT)
+
+Full license texts: [../THIRD_PARTY.md](../THIRD_PARTY.md).

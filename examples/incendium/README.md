@@ -66,3 +66,9 @@ the alternatives it was given, with no WGSL parser. For Manchego:
   (`// #or` → `/*@OR*/`). Every shader `ALTERNATIVE` is there as written: the one-line ones
   (`render.wgsl`, `advect.wgsl`, `composite.wgsl`), `add_smoke`'s `if`/`return` or `select`, and
   `divergence`'s three whole versions, an alternative between declarations.
+
+## Third-party code
+
+* `src/wgsl/common.wgsl`: `D`, [Hash without Sine](https://www.shadertoy.com/view/4djSRW) by David Hoskins (MIT)
+
+Full license texts: [../THIRD_PARTY.md](../THIRD_PARTY.md).

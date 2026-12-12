@@ -4,7 +4,7 @@ The steps, in order (name some to run only those, e.g. `gather`):
     clean    delete the stats
     build    build each example into its build folder with manchego's own search settings (the
              project file's, or --steps; the walks use every thread)
-    gather   copy every built example (its .cmd, report, uncompressed page and README) into the
+    gather   copy every built example (its .cmd, report and uncompressed page) into the
              release folder (default build/site/), with index.json and timings.csv
 
 Every example but `minimal` (the test template) takes part, one after another; --only and --skip
@@ -229,9 +229,6 @@ def gather(args, stats):
         for f in (f'{file}.cmd', f'{file}_report.html', f'{file}_uncompressed.html'):
             if os.path.isfile(os.path.join(build_dir, f)):
                 shutil.copy2(os.path.join(build_dir, f), dest)
-        readme = os.path.join(os.path.dirname(project), 'README.md')
-        if os.path.isfile(readme):
-            shutil.copy2(readme, dest)
         entry = {'name': name, 'file': f'{name}/{file}.cmd', 'build': b}
         report = open(os.path.join(build_dir, f'{file}_report.html'), encoding='utf-8', errors='replace').read()
         rebuild = re.search(r'"command":"([^"]*)"', report)

@@ -22,7 +22,7 @@ cargo run --release -- examples/minimal
 
 This produces four main outputs to `examples/minimal/build/`:
 * `minimal.cmd` - The final entry, double-click it on Windows and the intro opens in the default browser.
-* `minimal_uncompressed.html` - The page without brotli compression and bootsrap. Drag'n'drop to browser.
+* `minimal_uncompressed.html` - The page without Brotli compression and bootstrap. Drag'n'drop to browser.
 * `minimal_report.html` - The uncompressed page with interactive visualizations showing how it is compressed.
 * `data/*` - Debug pages, the intermediate files, the heat map as text, etc.
 
@@ -32,11 +32,11 @@ How the `.cmd` file works (details in [docs/BOOTSTRAP.md](docs/BOOTSTRAP.md)):
 * the command is crafted to also be a Brotli metadata, so the browser's Brotli decoder skips it,
 * then decodes the rest of the file as the web page.
 
-Optionally you can skip the bootstraping and just get the `.html.br` file that can be served via web server or bundled launcher.
+Optionally you can skip the bootstrapping and just get the `.html.br` file that can be served via web server or bundled launcher.
 
-The `<name>_report.html` is an interactive view into how the compression works. You can see how many **bits** each characters takes after Brotli compression, pretty print the minified sources, map everything back to original source code, search the Brotli dictionary, and more! This is your number one tool when trying to find out what is eating all the bytes.
+The `<name>_report.html` is an interactive view into how the compression works. You can see how many **bits** each character takes after Brotli compression, pretty print the minified sources, map everything back to original source code, search the Brotli dictionary, and more! This is your number one tool when trying to find out what is eating all the bytes.
 
-In addition to your source files containing html, javascript and shader code, you need one more file, `manchego.yaml`, that tells Manchego how to build your intro. [manchego.template.yaml](manchego.template.yaml) has most options explained. The `minimal` exmaple has a simpler one that's enough to get started: [examples/minimal/manchego.yaml](examples/minimal/manchego.yaml).
+In addition to your source files containing html, javascript and shader code, you need one more file, `manchego.yaml`, that tells Manchego how to build your intro. [manchego.template.yaml](manchego.template.yaml) has most options explained. The `minimal` example has a simpler one that's enough to get started: [examples/minimal/manchego.yaml](examples/minimal/manchego.yaml).
 
 Values you want to change in one place, such as the resolution, go in `parameters.yaml`: Manchego replaces them in your sources at build time. See [parameters.template.yaml](parameters.template.yaml).
 
@@ -100,6 +100,11 @@ The original productions¹ used various different compression techniques. Manche
 * [docs/BOOTSTRAP.md](docs/BOOTSTRAP.md) and [docs/BROTLI.md](docs/BROTLI.md): the `.cmd` file and the compression.
 * [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md): what was measured and didn't pan out. [docs/FUTURE.md](docs/FUTURE.md): what's left to try.
 * [docs/REFERENCES.md](docs/REFERENCES.md): the papers and specifications behind it.
+
+
+## License
+
+MIT, see [LICENSE](LICENSE). The vendored Brotli encoder in `vendor/brotli/` keeps its own BSD-3-Clause and MIT licenses. Some examples include code by others (hash functions, a distance function and music players) under the MIT or zlib/libpng license: each example's README lists it, and [examples/THIRD_PARTY.md](examples/THIRD_PARTY.md) has the full license texts.
 
 
 ## AI disclosure

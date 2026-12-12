@@ -41,3 +41,10 @@ Minifier, Closure Compiler and a PNG bootstrap. Changes for Manchego:
 * Chrome: the finished canvas matches the release's `Knits_n_Sips.png` to a mean difference of
   0.0005 per channel (the tracer is deterministic per pixel, so it's practically the same picture).
 * Firefox (headless): no shader or link errors, all 440 draws, and the picture is not black.
+
+## Third-party code
+
+* `src/common.glsl`: `D`, [Hash without Sine](https://www.shadertoy.com/view/4djSRW) by David Hoskins (MIT)
+* `src/scene.glsl`: `fBezier`, [Quadratic Bezier distance](https://www.shadertoy.com/view/ldj3Wh) by Inigo Quilez (MIT)
+
+Full license texts: [../THIRD_PARTY.md](../THIRD_PARTY.md).

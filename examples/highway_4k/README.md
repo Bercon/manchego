@@ -28,3 +28,9 @@ Manchego does all of that now. Changes:
 * **The shading function `S()` is now `shade()`**, because the post shader's uniform is also called `S` and Manchego minifies both shaders as one program. The build renames both anyway.
 * **`var c1 = c2 = 0`** made `c2` a global by accident; both are declared now.
 * `experimental-webgl` became `webgl`.
+
+## Third-party code
+
+* `src/intro.js`: the Sonant Live player (js-sonant) by Marcus Geelnard (zlib/libpng), heavily minimized
+
+Full license texts: [../THIRD_PARTY.md](../THIRD_PARTY.md).

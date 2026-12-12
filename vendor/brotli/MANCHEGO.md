@@ -12,4 +12,4 @@ default streams are byte-identical to the crate's):
 | `zopfli_candidates` | 5 | quality 11's match candidates per position (`MaxZopfliCandidates`, `hq.rs`) |
 | `refine_iterations` | 100 | the block splitter's minimum refining iterations (`kMinItersForRefining`, `block_splitter.rs`) |
 
-Why, and what they gain: ../../CUSTOM_BROTLI.md, section 3.
+Why, and what they gain: [docs/BROTLI.md](../../docs/BROTLI.md).

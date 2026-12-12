@@ -21,9 +21,9 @@ The header, the command line, costs 201 bytes. The rest of the file is the compr
 
 ## History
 
-* [Felid](https://demozoo.org/graphics/342293/) As far as we know, Muhmac / Speckdrumm introduced the self-serving PowerShell + Brotli `.cmd` in . A batch line starts PowerShell, which serves the file to the browser with `Content-Encoding: br`.
+* [Felid](https://demozoo.org/graphics/342293/) by Muhmac / Speckdrumm introduced the self-serving PowerShell + Brotli `.cmd`, as far as we know. A batch line starts PowerShell, which serves the file to the browser with `Content-Encoding: br`.
 
-* [INCENDIUM](https://github.com/Bercon/incendium) by Bercon cut that header to 324 bytes, 40 less than in Felid.
+* [INCENDIUM](https://github.com/Bercon/incendium) by Bercon / HBC cut that header to 324 bytes, 40 less than in Felid.
 
 * [WOFF2 bootstrap](https://gist.github.com/lifthrasiir/1c7f9c5a421ad39c1af19a9c4f060743) by Kang Seonghoon hides an HTML `onload` bootstrap in a Brotli metadata block at the start of the stream. A Brotli decoder skips a metadata block. So if the command line *is* a metadata block, the whole file is a valid stream. This means server can send the file as it is, and the offset, the length and the stream copy all go away.
 
