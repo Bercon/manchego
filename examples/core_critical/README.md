@@ -27,6 +27,7 @@ Manchego does all of that now. Changes:
 * **The shaders and uniforms are template literals** (`` `CODE_SCENE` ``, `` `S` ``, ...), so the build fills in the minified shaders and the renamed uniforms.
 * **The resolution comes from the project file** (`P_W`, `P_H`) instead of replacing every `1280` and `720` in the code.
 * **The music starts on the first click** (`onclick = () => mMixBuf.play()`). In 2018 it started when the page opened, but browsers now block sound until the user interacts with the page.
+* **New color mapping in `post.glsl`.** Fixed original not using proper linear to gamma mapping
 
 ## Third-party code
 

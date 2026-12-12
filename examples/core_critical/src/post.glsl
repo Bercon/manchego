@@ -61,5 +61,13 @@ void main() {
         )
         : focus;
 
+    // Color mapping
+    vec3 c = max(gl_FragColor.rgb - .008, 0.);
+    c += max(dot(c, vec3(.3,.6,.1)) - 1., 0.) * .15;
+    c = 1. - exp(-1.2 * c);
+    float l = dot(c, vec3(.3,.6,.1));
+    c *= mix(vec3(.8,.95,1.25), vec3(1.05,1,.9), smoothstep(0., .5, l));
+    c = clamp(mix(vec3(pow(l, .6)), pow(c, vec3(.6)), 1.3), 0., 1.);
+    gl_FragColor.rgb = c * c * (3. - 2. * c);
     gl_FragColor.w = 1.;
 }
