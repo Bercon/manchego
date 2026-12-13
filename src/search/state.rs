@@ -71,7 +71,8 @@ pub enum MoveKind {
     Release,
 }
 
-/// The rankings and orders the polish swaps pairs of (SearchState::pair_moves).
+/// The polish's wide moves (SearchState::pair_moves): the rankings and orders it swaps pairs
+/// of, and its relocations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PairKind {
     ModuleRank,
@@ -81,6 +82,14 @@ pub enum PairKind {
     Stmt(usize),
     Decls,
     Js,
+    /// relocations (the polish undoes them by restoring the state): a decl moves from place i
+    /// to place j, the ones between shift
+    DeclMove,
+    /// the k-th member of local group g (i = g * 64 + k) joins group j, or a group of its own
+    /// right after g (j = usize::MAX)
+    LocalMove,
+    /// script variable i takes name j (an index into js::js_short_names()) where its scopes allow
+    JsRename,
 }
 
 /// Where a move kind's sites are: the shaders (GLSL or WGSL, one tree) or the script.
@@ -1494,8 +1503,10 @@ impl SearchState {
     }
 
     /// The polish's wide moves (polish::polish): every pair swap of the rankings and orders the
-    /// random search swaps two places of at random, of the kinds on. A decl or script swap may
-    /// become invalid as other moves are made: swap_pair checks.
+    /// random search swaps two places of at random, of the kinds on; and the relocations: every
+    /// decl moved to another place, every script variable given another name, and (with group
+    /// moves) every local moved to another group or to a group of its own. Some become invalid
+    /// as other moves are made: swap_pair checks.
     pub(crate) fn pair_moves(&self) -> Vec<(PairKind, usize, usize)> {
         let pairs = |n: usize, lo: usize| -> Vec<(usize, usize)> { (lo..n).flat_map(|i| (i + 1..n).map(move |j| (i, j))).collect() };
         let mut out = Vec::new();
@@ -1525,11 +1536,44 @@ impl SearchState {
         if self.js_on(MoveKind::JsNames) && self.script.is_some() {
             out.extend(pairs(self.js_names.len(), 0).into_iter().map(|(i, j)| (PairKind::Js, i, j)));
         }
+        // the relocations
+        if self.shader_on(MoveKind::Decls) {
+            let n = self.module.decls.len();
+            for i in 0..n {
+                for j in 0..n {
+                    if i.abs_diff(j) > 1 {
+                        out.push((PairKind::DeclMove, i, j));
+                    }
+                }
+            }
+        }
+        if self.js_local_moves() {
+            let all = crate::js::js_short_names();
+            let top = (self.js_names.iter().max().unwrap() + 8).min(all.len());
+            for v in 0..self.js_names.len() {
+                out.extend((0..top).filter(|&t| t != self.js_names[v]).map(|t| (PairKind::JsRename, v, t)));
+            }
+        }
+        if self.rename && self.shader_on(MoveKind::LocalNames) && self.group_moves > 0.0 {
+            let g = &self.local_groups;
+            for (from, group) in g.iter().enumerate() {
+                for (k, &(f, _)) in group.iter().enumerate().take(64) {
+                    if group.len() > 1 {
+                        out.push((PairKind::LocalMove, from * 64 + k, usize::MAX));
+                    }
+                    for (to, other) in g.iter().enumerate() {
+                        if to != from && !other.iter().any(|m| m.0 == f) {
+                            out.push((PairKind::LocalMove, from * 64 + k, to));
+                        }
+                    }
+                }
+            }
+        }
         out
     }
 
-    /// Make a wide move (pair_moves); false (and nothing changed) when it isn't valid now. Each
-    /// swap is its own inverse.
+    /// Make a wide move (pair_moves); false (and nothing changed) when it isn't valid now. The
+    /// swaps are their own inverses, the relocations aren't.
     pub(crate) fn swap_pair(&mut self, kind: PairKind, i: usize, j: usize) -> bool {
         match kind {
             PairKind::ModuleRank => self.module_rank.swap(i, j),
@@ -1570,6 +1614,52 @@ impl SearchState {
                     return false;
                 }
                 self.js_names.swap(i, j);
+            }
+            PairKind::JsRename => {
+                let Some(script) = self.script.clone() else { return false };
+                let all = crate::js::js_short_names();
+                if self.js_fixed(i) || self.js_names[i] == j || script.reserved.contains(&all[j]) {
+                    return false;
+                }
+                let mut got = self.js_names.clone();
+                got[i] = usize::MAX;
+                if !script.free(&got, i, j) {
+                    return false;
+                }
+                self.js_names[i] = j;
+            }
+            PairKind::DeclMove => {
+                let d = self.module.decls.remove(i);
+                self.module.decls.insert(j, d);
+                if !self.order_ok(i.min(j), i.max(j) + 1) {
+                    let d = self.module.decls.remove(j);
+                    self.module.decls.insert(i, d);
+                    return false;
+                }
+            }
+            PairKind::LocalMove => {
+                let (from, k) = (i / 64, i % 64);
+                let groups = &mut self.local_groups;
+                if from >= groups.len() || k >= groups[from].len() {
+                    return false;
+                }
+                let member = groups[from][k];
+                if j == usize::MAX {
+                    if groups[from].len() < 2 {
+                        return false;
+                    }
+                    groups[from].remove(k);
+                    groups.insert(from + 1, vec![member]);
+                } else {
+                    if j >= groups.len() || groups[j].iter().any(|m| m.0 == member.0) {
+                        return false;
+                    }
+                    groups[j].push(member);
+                    groups[from].remove(k);
+                    if groups[from].is_empty() {
+                        groups.remove(from);
+                    }
+                }
             }
         }
         true

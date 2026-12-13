@@ -1,9 +1,10 @@
 //! The polish: after the search, every single change of the operand orders,
 //! alternatives, comma bodies, swizzle letters and WebGL alias choice is tried, kept when the .cmd gets smaller,
-//! until none helps; then the same with the wide moves too, every pair swap of the names and
-//! orders the search swaps at random (a walk's end is rarely the best of those). Each round costs
-//! every change at once (in threads), then makes the improving ones best first, each kept only if
-//! the .cmd still gets smaller with the ones before it.
+//! until none helps; then the same with the wide moves too: every pair swap of the names and
+//! orders the search swaps at random, and the relocations (a declaration to another place, a local
+//! to another name group, a script variable to another name). A walk's end is rarely the best of
+//! those. Each round costs every change at once (in threads), then makes the improving ones best
+//! first, each kept only if the .cmd still gets smaller with the ones before it.
 
 use crate::glsl::ast::Node;
 use crate::search::optimizer::{par_map, CostFn};
@@ -21,7 +22,7 @@ pub enum Move {
     Page(usize, usize, usize),
     /// WGSL conditions with or without parentheses
     Parens,
-    /// a wide move: two places of a ranking or an order trade (SearchState::pair_moves)
+    /// a wide move: a pair swap or a relocation (SearchState::pair_moves)
     Pair(PairKind, usize, usize),
 }
 
@@ -116,8 +117,8 @@ pub fn apply(state: &mut SearchState, mv: Move) -> Move {
 }
 
 /// Polish the state in place; returns its final cost. The single changes first, to their end;
-/// then they and the wide moves (SearchState::pair_moves: pair swaps of the names and orders),
-/// so the polish ends where the single changes alone would, or lower.
+/// then they and the wide moves (SearchState::pair_moves: pair swaps of the names and orders, and
+/// relocations), so the polish ends where the single changes alone would, or lower.
 pub fn polish(state: &mut SearchState, cost: &dyn CostFn, threads: usize) -> usize {
     descend(state, cost, threads, false);
     descend(state, cost, threads, true)
@@ -144,7 +145,7 @@ fn descend(state: &mut SearchState, cost: &dyn CostFn, threads: usize, wide: boo
         improving.sort();
         let mut found = false;
         for (_, k) in improving {
-            // a wide move is undone by restoring the state
+            // a wide move is undone by restoring the state (relocations aren't their own inverse)
             let saved = matches!(ms[k], Move::Pair(..)).then(|| state.clone());
             let Some(undo) = try_apply(state, ms[k]) else { continue };
             let c = cost.cost(state);
