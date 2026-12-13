@@ -78,7 +78,7 @@ The original productions¹ used various different compression techniques. Manche
 | [Feenikslintu](examples/feenikslintu/) | 2025 | 4 KB WebGPU phoenix still | 4095 | 3909 | 83 s |
 | [INCENDIUM](examples/incendium/) | 2025 | 4 KB WebGPU smoke and fire simulation | 4093 | 3951 | 92 s |
 
-¹ Many of the original productions no longer work, so they've been fixed to run in modern browsers. Therefore, this is not a strictly one-to-one comparison. However, these fixes cost more bytes than the original hacks, which puts Manchego at a disadvantage.
+¹ Many originals no longer run in modern browsers and have been fixed. The fixes cost more bytes than the original hacks, so if anything they handicap Manchego.
 
 ## Limits
 
