@@ -70,7 +70,7 @@ impl CostCache {
     fn get(&self, key: PageKey, parent: Option<PageKey>, compute: impl FnOnce() -> usize) -> usize {
         self.lookups.fetch_add(1, Ordering::Relaxed);
         let shard = &self.shards[key.0 as usize % SHARDS];
-        if let Some(&c) = shard.lock().unwrap().get(&key) {
+        if let Some(c) = time(Step::Cache, || shard.lock().unwrap().get(&key).copied()) {
             self.hits.fetch_add(1, Ordering::Relaxed);
             if parent == Some(key) {
                 self.parent_hits.fetch_add(1, Ordering::Relaxed);
@@ -79,11 +79,13 @@ impl CostCache {
         }
         // compressed outside the lock: two threads may compress one page, both get its cost
         let c = compute();
-        let mut map = shard.lock().unwrap();
-        if map.len() >= CAPACITY / SHARDS {
-            map.clear();
-        }
-        map.insert(key, c);
+        time(Step::Cache, || {
+            let mut map = shard.lock().unwrap();
+            if map.len() >= CAPACITY / SHARDS {
+                map.clear();
+            }
+            map.insert(key, c);
+        });
         c
     }
 
@@ -198,7 +200,7 @@ impl PageCost {
                 None => time(Step::Brotli, || compress::bytes_cost(&data, &self.modes)),
             };
             match &self.cache {
-                Some(cache) => time(Step::Cache, || cache.get(key, parent, brotli)),
+                Some(cache) => cache.get(key, parent, brotli),
                 None => brotli(),
             }
         };

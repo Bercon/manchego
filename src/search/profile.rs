@@ -19,7 +19,7 @@ pub enum Step {
     Page,
     /// the page's bytes and their key
     Key,
-    /// the cache lookup (hits and misses)
+    /// the cache lookup (hits and misses) and the insert after a miss, not the Brotli between
     Cache,
     /// Brotli (misses only)
     Brotli,

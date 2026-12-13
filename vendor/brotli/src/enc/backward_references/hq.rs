@@ -516,18 +516,23 @@ impl StartPosQueue {
         min(self.idx_, 8)
     }
 
-    fn push(&mut self, posdata: &PosData) {
-        let mut offset: usize = !self.idx_ & 7usize;
+    /// manchego: a new entry goes in front and moves back past every entry with a smaller
+    /// costdiff, as the stock bubble pass moved it: the entries behind it are always in costdiff
+    /// order (each push keeps them so, and the costs are finite), so that pass swapped only the new
+    /// entry. The entries it passes move forward one place, and the new one's place is returned for
+    /// the caller to fill: the stock code built it on the stack, copied it in and read it straight
+    /// back for the swaps, a store-forwarding stall on every push.
+    fn push_slot(&mut self, costdiff: floatX) -> &mut PosData {
+        let base: usize = !self.idx_ & 7usize;
         self.idx_ = self.idx_.wrapping_add(1);
         let len: usize = self.size();
         let q: &mut [PosData; 8] = &mut self.q_;
-        q[offset] = *posdata;
-        for _i in 1..len {
-            if q[offset & 7].costdiff > q[(offset + 1) & 7].costdiff {
-                q.swap(offset & 7, (offset + 1) & 7);
-            }
-            offset = offset.wrapping_add(1);
+        let mut at: usize = 0;
+        while at + 1 < len && costdiff > q[(base + at + 1) & 7].costdiff {
+            q[(base + at) & 7] = q[(base + at + 1) & 7];
+            at += 1;
         }
+        &mut q[(base + at) & 7]
     }
 }
 
@@ -553,19 +558,12 @@ fn EvaluateNode<AllocF: Allocator<floatX>>(
         nodes,
     ));
     if node_cost <= model.get_literal_costs(0, pos) {
-        let mut posdata = PosData {
-            pos,
-            cost: node_cost,
-            costdiff: node_cost - model.get_literal_costs(0, pos),
-            distance_cache: [0; 4],
-        };
-        ComputeDistanceCache(
-            pos,
-            starting_dist_cache,
-            nodes,
-            &mut posdata.distance_cache[..],
-        );
-        queue.push(&mut posdata);
+        let costdiff = node_cost - model.get_literal_costs(0, pos);
+        let slot = queue.push_slot(costdiff);
+        slot.pos = pos;
+        slot.cost = node_cost;
+        slot.costdiff = costdiff;
+        ComputeDistanceCache(pos, starting_dist_cache, nodes, &mut slot.distance_cache[..]);
     }
 }
 
@@ -663,6 +661,95 @@ impl BackwardMatch {
     }
 }
 
+/// manchego: a distance-cache probe that found a longer copy: the probe's index, its distance and
+/// the copy's length.
+#[derive(Clone, Copy, Default)]
+struct ProbeHit {
+    j: u8,
+    backward: usize,
+    len: usize,
+}
+
+/// manchego: UpdateNodes' distance-cache probes at one position, per distinct distance cache (at
+/// most 8, the queue's size): the cache and its hits, `hits[ranges[q].0..ranges[q].1]`. Made once
+/// per parse, so the arrays aren't zeroed per position.
+struct Probes {
+    caches: [[i32; 4]; 8],
+    ranges: [(usize, usize); 8],
+    hits: [ProbeHit; 8 * 16],
+}
+
+impl Default for Probes {
+    fn default() -> Self {
+        Probes { caches: [[0; 4]; 8], ranges: [(0, 0); 8], hits: [ProbeHit::default(); 8 * 16] }
+    }
+}
+
+/// manchego: UpdateNodes' 16 distance-cache probes for one distance cache, in its order: each
+/// probe whose copy is longer than the longest so far (starting at `best_len`) is a hit, written to
+/// `hits`; returns their count. The same checks as the loop it came from, each made only when its
+/// inputs change: the continuation byte and the ring buffer's end move only with `best_len`.
+// not inlined: in UpdateNodes its loop ran out of registers
+#[inline(never)]
+fn ProbeDistanceCache(
+    ringbuffer: &[u8],
+    ringbuffer_mask: usize,
+    ringbuffer_break: Option<core::num::NonZeroUsize>,
+    cur_ix: usize,
+    max_distance: usize,
+    max_len: usize,
+    mut best_len: usize,
+    distance_cache: &[i32; 4],
+    hits: &mut [ProbeHit],
+) -> usize {
+    let cur_ix_masked: usize = cur_ix & ringbuffer_mask;
+    let mut num_hits = 0;
+    if best_len >= max_len {
+        return 0;
+    }
+    let mut continuation: u8 = ringbuffer[cur_ix_masked.wrapping_add(best_len)];
+    if cur_ix_masked.wrapping_add(best_len) > ringbuffer_mask {
+        return 0;
+    }
+    for j in 0..16 {
+        let backward: usize = (distance_cache[(kDistanceCacheIndex[j] as usize) & 3]
+            + i32::from(kDistanceCacheOffset[j])) as usize;
+        let mut prev_ix: usize = cur_ix.wrapping_sub(backward);
+        if backward > max_distance || prev_ix >= cur_ix {
+            continue;
+        }
+        prev_ix &= ringbuffer_mask;
+        if prev_ix.wrapping_add(best_len) > ringbuffer_mask
+            || continuation != ringbuffer[prev_ix.wrapping_add(best_len)]
+        {
+            continue;
+        }
+        let len = fix_unbroken_len(
+            FindMatchLengthWithLimit(&ringbuffer[prev_ix..], &ringbuffer[cur_ix_masked..], max_len),
+            prev_ix,
+            cur_ix_masked,
+            ringbuffer_break,
+        );
+        if len > best_len {
+            hits[num_hits] = ProbeHit { j: j as u8, backward, len };
+            num_hits += 1;
+            best_len = len;
+            if j == 15 {
+                break;
+            }
+            // the checks at the top of the next probe, which only `best_len` changes
+            if best_len >= max_len {
+                break;
+            }
+            continuation = ringbuffer[cur_ix_masked.wrapping_add(best_len)];
+            if cur_ix_masked.wrapping_add(best_len) > ringbuffer_mask {
+                break;
+            }
+        }
+    }
+    num_hits
+}
+
 fn UpdateNodes<AllocF: Allocator<floatX>>(
     num_bytes: usize,
     block_start: usize,
@@ -677,10 +764,10 @@ fn UpdateNodes<AllocF: Allocator<floatX>>(
     matches: &[u64],
     model: &ZopfliCostModel<AllocF>,
     queue: &mut StartPosQueue,
+    probes: &mut Probes,
     nodes: &mut [ZopfliNode],
 ) -> usize {
     let cur_ix: usize = block_start.wrapping_add(pos);
-    let cur_ix_masked: usize = cur_ix & ringbuffer_mask;
     let max_distance: usize = min(cur_ix, max_backward_limit);
     let max_len: usize = num_bytes.wrapping_sub(pos);
     let max_zopfli_len: usize = MaxZopfliLen(params);
@@ -704,6 +791,12 @@ fn UpdateNodes<AllocF: Allocator<floatX>>(
         min_len = ComputeMinimumCopyLength(min_cost, nodes, num_bytes, pos);
     }
 
+    // manchego: the distance-cache probes depend only on the candidate's distance cache (and on
+    // this position), not on its cost, and the candidates often share one. Each distinct cache is
+    // probed once; its hits are replayed with each candidate's own cost, in the same order, so the
+    // nodes get the same updates as when every candidate probes (vendor/brotli/MANCHEGO.md).
+    let mut num_caches: usize = 0;
+    let mut num_hits: usize = 0;
     for k in 0..min(MaxZopfliCandidates(params), queue.size()) {
         let posdata = queue.at(k);
         let start: usize = posdata.pos;
@@ -711,63 +804,35 @@ fn UpdateNodes<AllocF: Allocator<floatX>>(
         let start_costdiff: floatX = posdata.costdiff;
         let base_cost: floatX =
             start_costdiff + GetInsertExtra(inscode) as (floatX) + model.get_literal_costs(0, pos);
-        let mut best_len: usize = min_len.wrapping_sub(1);
-        for j in 0..16 {
-            if best_len >= max_len {
-                break;
-            }
-
-            let idx: usize = kDistanceCacheIndex[j] as usize;
-            let distance_cache_len_minus_1 = 3;
-            debug_assert_eq!(distance_cache_len_minus_1 + 1, posdata.distance_cache.len());
-            let backward: usize = (posdata.distance_cache[(idx & distance_cache_len_minus_1)]
-                + i32::from(kDistanceCacheOffset[j])) as usize;
-            let mut prev_ix: usize = cur_ix.wrapping_sub(backward);
-            let len: usize;
-            let continuation: u8 = ringbuffer[cur_ix_masked.wrapping_add(best_len)];
-            /*
-            if let Some(breakpoint) = ringbuffer_break {
-                if prev_ix < usize::from(breakpoint) &&
-                    cur_ix_masked.wrapping_add(best_len) > usize::from(breakpoint)
-                {
-                    break;
-                }
-                let tmp_ix = prev_ix & ringbuffer_mask;
-                if tmp_ix < usize::from(breakpoint) &&
-                    tmp_ix.wrapping_add(best_len) > breakpoint
-                {
-                    continue;
-                }
-            }*/
-            if cur_ix_masked.wrapping_add(best_len) > ringbuffer_mask {
-                break;
-            }
-            if backward > max_distance.wrapping_add(gap) {
-                continue;
-            }
-            if backward > max_distance {
-                continue;
-            }
-            if prev_ix >= cur_ix {
-                continue;
-            }
-            prev_ix &= ringbuffer_mask;
-            if prev_ix.wrapping_add(best_len) > ringbuffer_mask
-                || continuation != ringbuffer[prev_ix.wrapping_add(best_len)]
-            {
-                continue;
-            }
-            len = fix_unbroken_len(
-                FindMatchLengthWithLimit(
-                    &ringbuffer[prev_ix..],
-                    &ringbuffer[cur_ix_masked..],
+        let (hits_from, hits_to) = match probes.caches[..num_caches]
+            .iter()
+            .position(|c| *c == posdata.distance_cache)
+        {
+            Some(q) => probes.ranges[q],
+            None => {
+                let from = num_hits;
+                num_hits += ProbeDistanceCache(
+                    ringbuffer,
+                    ringbuffer_mask,
+                    ringbuffer_break,
+                    cur_ix,
+                    max_distance, // the stock loop's two checks, with gap and without: gap is 0
                     max_len,
-                ),
-                prev_ix,
-                cur_ix_masked,
-                ringbuffer_break,
-            );
-
+                    min_len.wrapping_sub(1),
+                    &posdata.distance_cache,
+                    &mut probes.hits[num_hits..num_hits + 16],
+                );
+                if num_caches < probes.caches.len() {
+                    probes.caches[num_caches] = posdata.distance_cache;
+                    probes.ranges[num_caches] = (from, num_hits);
+                    num_caches += 1;
+                }
+                (from, num_hits)
+            }
+        };
+        let mut best_len: usize = min_len.wrapping_sub(1);
+        for hit in &probes.hits[hits_from..hits_to] {
+            let (j, backward, len) = (hit.j as usize, hit.backward, hit.len);
             let dist_cost = base_cost + model.get_distance_cost(j);
             for l in best_len.wrapping_add(1)..=len {
                 let copycode: u16 = GetCopyLengthCode(l);
@@ -966,6 +1031,7 @@ where
     let mut model = ZopfliCostModel::try_init(m, &params.dist, num_bytes)?;
     model.set_from_literal_costs(position, ringbuffer, ringbuffer_mask);
     queue = StartPosQueue::default();
+    let mut probes = Probes::default();
     i = 0usize;
     while i.wrapping_add(handle.HashTypeLength()).wrapping_sub(1) < num_bytes {
         {
@@ -1005,6 +1071,7 @@ where
                 &matches[..],
                 &mut model,
                 &mut queue,
+                &mut probes,
                 nodes,
             );
             if skip < 16384usize {
@@ -1284,6 +1351,7 @@ fn ZopfliIterate<AllocF: Allocator<floatX>>(
     (nodes[0]).length = 0u32;
     (nodes[0]).u = Union1::cost(0.0);
     queue = StartPosQueue::default();
+    let mut probes = Probes::default();
     i = 0usize;
     while i.wrapping_add(3) < num_bytes {
         {
@@ -1301,6 +1369,7 @@ fn ZopfliIterate<AllocF: Allocator<floatX>>(
                 &matches[cur_match_pos..],
                 model,
                 &mut queue,
+                &mut probes,
                 nodes,
             );
             if skip < 16384usize {

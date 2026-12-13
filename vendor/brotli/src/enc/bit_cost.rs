@@ -179,7 +179,18 @@ pub fn BrotliPopulationCost<HistogramType: SliceWrapper<u32> + CostAccessors>(
         let mut depth_histo = [0u32; 18];
         let log2total: floatX = FastLog2(histogram.total_count() as u64); // 64 bit here
         let mut reps: u32 = 0;
-        for histo in histogram.slice()[..data_size].iter() {
+        // manchego: runs of empty bins, common in the command and distance histograms, are
+        // counted four at a time; the nonzero bins are taken one by one in order as before
+        let bins = &histogram.slice()[..data_size];
+        let mut i = 0;
+        while i < data_size {
+            if i + 4 <= data_size && (bins[i] | bins[i + 1] | bins[i + 2] | bins[i + 3]) == 0 {
+                reps += 4;
+                i += 4;
+                continue;
+            }
+            let histo = &bins[i];
+            i += 1;
             if *histo != 0 {
                 if reps != 0 {
                     if reps < 3 {

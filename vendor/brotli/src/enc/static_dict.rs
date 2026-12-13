@@ -120,13 +120,25 @@ pub fn SlowerFindMatchLengthWithLimit(s1: &[u8], s2: &[u8], limit: usize) -> usi
     }
     limit
 }
-// factor of 5 slower (example takes 90 seconds)
-#[allow(unused)]
+/// The length of the common prefix of `s1` and `s2`, at most `limit` (both must be that long).
+/// manchego: eight bytes at a time, the first differing byte from the XOR's trailing zeros; the
+/// same value as the byte loop it replaced (vendor/brotli/MANCHEGO.md).
+#[inline]
 pub fn FindMatchLengthWithLimit(s1: &[u8], s2: &[u8], limit: usize) -> usize {
-    for (index, pair) in s1[..limit].iter().zip(s2[..limit].iter()).enumerate() {
-        if *pair.0 != *pair.1 {
-            return index;
+    let (a, b) = (&s1[..limit], &s2[..limit]);
+    let mut i = 0;
+    for (x, y) in a.chunks_exact(8).zip(b.chunks_exact(8)) {
+        let d = BROTLI_UNALIGNED_LOAD64(x) ^ BROTLI_UNALIGNED_LOAD64(y);
+        if d != 0 {
+            return i + (d.trailing_zeros() >> 3) as usize;
         }
+        i += 8;
+    }
+    for (x, y) in a[i..].iter().zip(&b[i..]) {
+        if x != y {
+            return i;
+        }
+        i += 1;
     }
     limit
 }

@@ -42,7 +42,8 @@ makes a searched page bigger: the best of 465 settings saved 2 bytes on 11 searc
 - **Brotli is 90–94% of the search's time.** Inside a quality-11 call: the Zopfli shortest path about
   two thirds, match finding at most 18%, histogram clustering 9–16%, block splitting 3%, writing the
   bitstream and allocation 1% each. A per-thread pool of the encoder's buffers took 9% off a call at
-  32 threads (allocator contention).
+  32 threads (allocator contention). Changes that keep the streams byte for byte took
+  about 20% more off a call ([vendor/brotli/MANCHEGO.md](../vendor/brotli/MANCHEGO.md)).
 - **Cheaper settings rank candidates badly** against the real cost (rank correlation 0.36–0.88 for
   quality 9, 10, or one mode at 11), so every candidate is compressed at full strength.
 

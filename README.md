@@ -68,15 +68,15 @@ The original productions¹ used various different compression techniques. Manche
 
 | Intro | Year | What it is | Original | Manchego | Time |
 |---|---|---|---:|---:|---:|
-| [Kornell Box](examples/kornell_box/) | 2013 | 1 KB WebGL 1 raytracer | 1024 | 920 | 14 s |
-| [Highway 4k](examples/highway_4k/) | 2013 | 4 KB WebGL 1 motorcycle race | 4096 | 3616 | 73 s |
-| [Core Critical](examples/core_critical/) | 2018 | 4 KB WebGL 1 space expedition | 4096 | 3855 | 125 s |
-| [Newton Protocol](examples/newton_protocol/) | 2019 | 4 KB WebGL 2 shiny spheres | 4096 | 3762 | 76 s |
-| [Fluid Dynamics 101](examples/fluid_dynamics_101/) | 2019 | 1 KB WebGL 1 fluid simulation | 1024 | 996 | 16 s |
-| [VIRGO 1302](examples/virgo_1302/) | 2020 | 4 KB WebGL 2 twin black holes | 4096 | 3888 | 84 s |
-| [Knits & Sips](examples/knits_n_sips/) | 2023 | 4 KB WebGL 1 path traced teapot still | 4095 | 3757 | 76 s |
-| [Feenikslintu](examples/feenikslintu/) | 2025 | 4 KB WebGPU phoenix still | 4095 | 3909 | 104 s |
-| [INCENDIUM](examples/incendium/) | 2025 | 4 KB WebGPU smoke and fire simulation | 4093 | 3951 | 117 s |
+| [Kornell Box](examples/kornell_box/) | 2013 | 1 KB WebGL 1 raytracer | 1024 | 920 | 12 s |
+| [Highway 4k](examples/highway_4k/) | 2013 | 4 KB WebGL 1 motorcycle race | 4096 | 3616 | 60 s |
+| [Core Critical](examples/core_critical/) | 2018 | 4 KB WebGL 1 space expedition | 4096 | 3855 | 117 s |
+| [Newton Protocol](examples/newton_protocol/) | 2019 | 4 KB WebGL 2 shiny spheres | 4096 | 3762 | 64 s |
+| [Fluid Dynamics 101](examples/fluid_dynamics_101/) | 2019 | 1 KB WebGL 1 fluid simulation | 1024 | 996 | 14 s |
+| [VIRGO 1302](examples/virgo_1302/) | 2020 | 4 KB WebGL 2 twin black holes | 4096 | 3888 | 68 s |
+| [Knits & Sips](examples/knits_n_sips/) | 2023 | 4 KB WebGL 1 path traced teapot still | 4095 | 3757 | 64 s |
+| [Feenikslintu](examples/feenikslintu/) | 2025 | 4 KB WebGPU phoenix still | 4095 | 3909 | 83 s |
+| [INCENDIUM](examples/incendium/) | 2025 | 4 KB WebGPU smoke and fire simulation | 4093 | 3951 | 92 s |
 
 ¹ Many of the original productions no longer work, so they've been fixed to run in modern browsers. Therefore, this is not a strictly one-to-one comparison. However, these fixes cost more bytes than the original hacks, which puts Manchego at a disadvantage.
 
