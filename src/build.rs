@@ -257,6 +257,10 @@ pub fn setup_search(mut state: SearchState, src: &page::PageSources, rename: boo
     Ok(SearchSetup { choices, cost, start: state })
 }
 
+/// How many of the best walks are polished: the smallest after its polish wins. Walks end in
+/// different funnels, and the polish gains differ between them (docs/EXPERIMENTS.md).
+const POLISH_WALKS: usize = 3;
+
 /// One search from `state` (the setup's start, or a state an earlier search of the same setup
 /// found) and the polish.
 pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o: &Options) -> Result<(SearchState, Searched)> {
@@ -269,27 +273,18 @@ pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o:
         crate::search::profile::enable();
     }
     let pool_of = |threads: usize| Pool::with_target(threads, search_cost.clone(), o.search.remutate, o.search.heat_target, o.search.link_moves);
-    let mut walk = None;
-    let r = {
-        let mut so = o.search.clone();
-        so.clone_names = clone_names;
-        let (mut runs, w) = run_walks(&state, &so, &pool_of);
-        if runs.len() > 1 {
-            let sizes: Vec<String> = runs.iter().map(|r| r.best_cost.to_string()).collect();
-            let seed = so.seed.wrapping_add(w as u64);
-            crate::note!("Walks: {} at queue {} ({} threads each): {}; the best is walk {w} (seed {seed})", runs.len(), so.queue_length, (so.threads / runs.len()).max(1), sizes.join(" "));
-            walk = Some(seed);
-        }
-        runs.swap_remove(w)
-    };
+    let mut so = o.search.clone();
+    so.clone_names = clone_names;
+    let (mut runs, w) = run_walks(&state, &so, &pool_of);
     let stopped = crate::search::optimizer::stopped();
     if stopped {
         println!("Warning: the search was stopped by Ctrl+C, so its command doesn't give this result again");
         crate::note!("Warning: the search was stopped by Ctrl+C, so its command doesn't give this result again");
     }
-    for line in crate::search::profile::report(r.steps as u64) {
+    for line in crate::search::profile::report(runs[w].steps as u64) {
         println!("{line}");
     }
+    let r = &runs[w];
     crate::note!("Search: {} -> {} bytes ({} steps, {:.0} s)", r.history[0].1, r.best_cost, r.steps, r.seconds);
     let c = search_cost.cache_stats();
     if c.lookups > 0 {
@@ -303,12 +298,32 @@ pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o:
             distinct as f64 / r.seconds.max(1e-9)
         );
     }
-    let mut state = r.best;
     if o.search.link_moves > 1 {
         let n = |i: usize| crate::search::optimizer::LINK_STATS[i].load(std::sync::atomic::Ordering::Relaxed);
         crate::note!("Linked moves: {} drawn, {} met a copy, {} placed a second move", n(0), n(1), n(2));
     }
-    let polished = polish(&mut state, &cost, o.search.threads);
+    // the best few walks are polished (the search's best first), and the smallest after its
+    // polish wins
+    let mut order: Vec<usize> = (0..runs.len()).collect();
+    order.sort_by_key(|&i| (i != w, runs[i].best_cost, i));
+    let mut won: Option<(usize, usize, SearchState)> = None;
+    for &i in order.iter().take(POLISH_WALKS) {
+        let mut s = runs[i].best.clone();
+        let p = polish(&mut s, &cost, o.search.threads);
+        crate::note!("Polish of walk {i}: {} -> {p} bytes", runs[i].best_cost);
+        if won.as_ref().is_none_or(|b| p < b.1) {
+            won = Some((i, p, s));
+        }
+    }
+    let (w, polished, state) = won.unwrap();
+    let mut walk = None;
+    if runs.len() > 1 {
+        let sizes: Vec<String> = runs.iter().map(|r| r.best_cost.to_string()).collect();
+        let seed = so.seed.wrapping_add(w as u64);
+        crate::note!("Walks: {} at queue {} ({} threads each): {}; the best after the polish is walk {w} (seed {seed})", runs.len(), so.queue_length, (so.threads / runs.len()).max(1), sizes.join(" "));
+        walk = Some(seed);
+    }
+    let r = runs.swap_remove(w);
     crate::note!("Polish: {} -> {polished} bytes", r.best_cost);
     let searched = Searched { aliases: setup.choices[state.alias].clone(), names: cost.names(&state), history: r.history, times: r.times, polished, seconds: r.seconds, walk, stopped };
     Ok((state, searched))

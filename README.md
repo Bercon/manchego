@@ -45,7 +45,7 @@ The search takes as long as you want:
 * `--steps 20k` (the default): a good build in a minute or two.
 * `--steps 200k` and up: the last bytes, for the release.
 
-Manchego runs several searches in parallel and keeps the smallest. Ctrl+C stops it and writes the best so far. Put your release settings in the project file's `search:` section, and `manchego` alone rebuilds the same file. See [docs/SETTINGS.md](docs/SETTINGS.md) for more details.
+Manchego runs several searches in parallel, polishes the best few and keeps the smallest. Ctrl+C stops it and writes the best so far. Put your release settings in the project file's `search:` section, and `manchego` alone rebuilds the same file. See [docs/SETTINGS.md](docs/SETTINGS.md) for more details.
 
 Annotations, comments such as `/*@REORDER*/` or `/*@NAME x*/` (other tools call them magic comments, markers, tags or pragmas), tell Manchego what it may change: statements that may come in any order, alternatives to choose between, names to pick or keep. [docs/ANNOTATIONS.md](docs/ANNOTATIONS.md) lists every one.
 

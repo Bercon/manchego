@@ -378,7 +378,7 @@ Higher values are slower per step and may compress better. The defaults beat sto
 
 ## search
 
-The build runs the passes, then the search: independent walks at once, each from the same start on a seed of its own, then the polish of the smallest. It writes that page. Each walk is DLAS (diversified late acceptance search, history 5), as in [pakettic](https://github.com/vsariola/pakettic). [EXPERIMENTS.md](EXPERIMENTS.md#search-algorithms) covers what was tried and removed (LAHC, annealing, chains, tempering, adaptive and uniform moves, and more).
+The build runs the passes, then the search: independent walks at once, each from the same start on a seed of its own, then the polish of the three smallest. It writes the smallest polished page. Each walk is DLAS (diversified late acceptance search, history 5), as in [pakettic](https://github.com/vsariola/pakettic). [EXPERIMENTS.md](EXPERIMENTS.md#search-algorithms) covers what was tried and removed (LAHC, annealing, chains, tempering, adaptive and uniform moves, and more).
 
 Ctrl+C during the search stops every walk; the build then polishes and writes the best state so far, with a warning that the command doesn't give that page again. A second Ctrl+C quits at once.
 
