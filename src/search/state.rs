@@ -71,6 +71,18 @@ pub enum MoveKind {
     Release,
 }
 
+/// The rankings and orders the polish swaps pairs of (SearchState::pair_moves).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PairKind {
+    ModuleRank,
+    LocalGroups,
+    Fields,
+    /// a statement run (Analysis::stmt_runs)
+    Stmt(usize),
+    Decls,
+    Js,
+}
+
 /// Where a move kind's sites are: the shaders (GLSL or WGSL, one tree) or the script.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SiteLang {
@@ -1479,6 +1491,88 @@ impl SearchState {
                 self.js_names.swap(s, t);
             }
         }
+    }
+
+    /// The polish's wide moves (polish::polish): every pair swap of the rankings and orders the
+    /// random search swaps two places of at random, of the kinds on. A decl or script swap may
+    /// become invalid as other moves are made: swap_pair checks.
+    pub(crate) fn pair_moves(&self) -> Vec<(PairKind, usize, usize)> {
+        let pairs = |n: usize, lo: usize| -> Vec<(usize, usize)> { (lo..n).flat_map(|i| (i + 1..n).map(move |j| (i, j))).collect() };
+        let mut out = Vec::new();
+        if self.rename && self.shader_on(MoveKind::ModuleNames) {
+            out.extend(pairs(self.module_rank.len(), 0).into_iter().map(|(i, j)| (PairKind::ModuleRank, i, j)));
+        }
+        if self.rename && self.shader_on(MoveKind::LocalNames) {
+            let g = &self.local_groups;
+            for (i, j) in pairs(g.len(), 0) {
+                if g[i].iter().any(|a| g[j].iter().any(|b| a.0 == b.0)) {
+                    out.push((PairKind::LocalGroups, i, j));
+                }
+            }
+        }
+        if self.rename && self.shader_on(MoveKind::Fields) && self.a.field_groups.len() > 1 {
+            out.extend(pairs(self.fields.len(), 0).into_iter().map(|(i, j)| (PairKind::Fields, i, j)));
+        }
+        if self.shader_on(MoveKind::Statements) {
+            for (k, &(_, lo, hi)) in self.a.stmt_runs.iter().enumerate() {
+                out.extend(pairs(hi, lo).into_iter().map(|(i, j)| (PairKind::Stmt(k), i, j)));
+            }
+        }
+        if self.shader_on(MoveKind::Decls) {
+            let n = self.module.decls.len();
+            out.extend(pairs(n, 0).into_iter().map(|(i, j)| (PairKind::Decls, i, j)));
+        }
+        if self.js_on(MoveKind::JsNames) && self.script.is_some() {
+            out.extend(pairs(self.js_names.len(), 0).into_iter().map(|(i, j)| (PairKind::Js, i, j)));
+        }
+        out
+    }
+
+    /// Make a wide move (pair_moves); false (and nothing changed) when it isn't valid now. Each
+    /// swap is its own inverse.
+    pub(crate) fn swap_pair(&mut self, kind: PairKind, i: usize, j: usize) -> bool {
+        match kind {
+            PairKind::ModuleRank => self.module_rank.swap(i, j),
+            PairKind::LocalGroups => self.local_groups.swap(i, j),
+            PairKind::Fields => self.fields.swap(i, j),
+            PairKind::Stmt(k) => {
+                let block = self.a.stmt_runs[k].0;
+                let Node::Block { stmts, .. } = self.module.node_mut(block) else { unreachable!() };
+                stmts.swap(i, j);
+            }
+            PairKind::Decls => {
+                let decls = &self.module.decls;
+                if matches!(self.module.node(decls[i]), Node::Precision { .. })
+                    || matches!(self.module.node(decls[j]), Node::Precision { .. })
+                    || self.module.section(decls[i]) != self.module.section(decls[j])
+                {
+                    return false;
+                }
+                self.module.decls.swap(i, j);
+                if !self.order_ok(i, j + 1) {
+                    self.module.decls.swap(i, j);
+                    return false;
+                }
+            }
+            PairKind::Js => {
+                let Some(script) = self.script.clone() else { return false };
+                if self.js_fixed(i) || self.js_fixed(j) {
+                    return false;
+                }
+                let (ni, nj) = (self.js_names[i], self.js_names[j]);
+                if ni == nj {
+                    return false;
+                }
+                let mut got = self.js_names.clone();
+                got[i] = usize::MAX;
+                got[j] = usize::MAX;
+                if !(script.free(&got, i, nj) && script.free(&got, j, ni)) {
+                    return false;
+                }
+                self.js_names.swap(i, j);
+            }
+        }
+        true
     }
 
     pub fn order_ok(&self, lo: usize, hi: usize) -> bool {

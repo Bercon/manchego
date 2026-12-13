@@ -275,7 +275,7 @@ Default: every move on. The search changes one thing at a time and keeps the cha
 - `glsl.kind`, `wgsl.kind` or `js.kind` turns it off in that language only. With `skip_moves: [js.statements]`, the shaders' statements still move but the script's don't.
 - The language must have such moves (`js.swizzles` and `wgsl.commas` are errors), and `glsl` / `wgsl` must be the shaders' language.
 
-Each move kind is drawn with a fixed weight (relative, they are not normalized here). After the search a greedy polish tries every single flip of operand order, alternatives, comma bodies, swizzle letters and alias choice; it makes only the move kinds that are on.
+Each move kind is drawn with a fixed weight (relative, they are not normalized here). After the search a greedy polish tries every single flip of operand order, alternatives, comma bodies, swizzle letters and alias choice, then also every pair swap of the names and orders (`module_names`, `local_names`, `fields`, `js_names`, `decls`, `statements`); it makes only the move kinds that are on.
 
 The kinds are the same in every language: `statements` moves a shader's statement runs and the script's alike, and each place is as likely, whichever language it is in. The build finds the script's places (`src/js_sites.rs`) in the minified script. They are groups like the author's `/*@REORDER*/` and `/*@ALTERNATIVE*/` groups, but each moves with its own kind.
 

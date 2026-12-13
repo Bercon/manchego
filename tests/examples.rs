@@ -97,8 +97,9 @@ fn minimal_walks() {
             build(&project, &one).unwrap().page
         })
         .collect();
-    let k = alone.iter().position(|p| *p == all.page).expect("the walks' page is one walk's alone");
-    assert!(all.report_page.contains(&format!("--seed {} --walks 1", 5 + k)));
+    // the report's walk alone gives the page (more than one walk may end on it)
+    let k = (0..alone.len()).find(|&k| all.report_page.contains(&format!("--seed {} --walks 1", 5 + k))).expect("the report's rebuild command is one walk alone");
+    assert!(alone[k] == all.page, "the walks' page is the report's walk's alone");
 }
 
 /// Without re-drawn moves (`--remutate 0`): still one search per seed.
