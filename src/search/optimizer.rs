@@ -139,6 +139,8 @@ pub struct Options {
     pub seed: u64,
     /// the DLAS history length
     pub dlas_history: usize,
+    /// the cost's units per byte, for the progress line: 1 (bytes) or 8 (bits)
+    pub unit: usize,
     pub progress: bool,
     /// Print the move kinds' statistics at the end.
     pub stats: bool,
@@ -197,6 +199,7 @@ impl Default for Options {
             threads: std::thread::available_parallelism().map_or(1, |n| n.get()),
             seed: 0,
             dlas_history: 5,
+            unit: 1,
             progress: true,
             stats: false,
             remutate: 3,
@@ -520,7 +523,7 @@ pub fn run(state: SearchState, pool: &Pool, o: &Options) -> Run {
             let rate = g as f64 / began.elapsed().as_secs_f64();
             let of = if o.steps > 0 { format!("/{}", o.steps) } else { String::new() };
             let left = remaining(o.steps.saturating_sub(g), rate);
-            eprint!("\r  step {g}{of} B:{best_cost} C:{cur} M:{} ({rate:.0} steps/s{left})   ", rule.cost_max);
+            eprint!("\r  step {g}{of} B:{} C:{} M:{} ({rate:.0} steps/s{left})   ", best_cost.div_ceil(o.unit), cur.div_ceil(o.unit), (rule.cost_max as usize).div_ceil(o.unit));
             let _ = std::io::stderr().flush();
         }
         if o.restart > 0 && g - last_improved >= o.restart {
@@ -604,7 +607,7 @@ pub fn run_walks(state: &SearchState, o: &Options, pool_of: &(dyn Fn(usize) -> P
                 let best = board.best.iter().map(|b| b.load(Ordering::Relaxed)).min().unwrap_or(usize::MAX);
                 let total: usize = steps.iter().sum();
                 let of = if o.steps > 0 { format!("/{}", o.steps) } else { String::new() };
-                let best = if best == usize::MAX { "-".to_string() } else { best.to_string() };
+                let best = if best == usize::MAX { "-".to_string() } else { best.div_ceil(o.unit).to_string() };
                 let rate = total as f64 / began.elapsed().as_secs_f64();
                 let left = remaining((o.steps * w).saturating_sub(total), rate);
                 shown = true;

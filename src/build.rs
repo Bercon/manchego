@@ -186,6 +186,7 @@ impl SearchSetup {
             modes,
             cache: cache.then(CostCache::default),
             heat: heat.then(crate::search::HeatCache::default),
+            bits: false,
         }
     }
 }
@@ -264,8 +265,16 @@ const POLISH_WALKS: usize = 3;
 /// One search from `state` (the setup's start, or a state an earlier search of the same setup
 /// found) and the polish.
 pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o: &Options) -> Result<(SearchState, Searched)> {
-    let search_cost = Arc::new(setup.fresh_cost(vec![compress::Mode::Generic], o.cost_cache, o.search.heat_target > 1 || o.search.link_moves > 1));
-    let cost = setup.fresh_cost(compress::MODES.to_vec(), o.cost_cache, false);
+    let heat = o.search.heat_target > 1 || o.search.link_moves > 1;
+    let mut search_cost = setup.fresh_cost(vec![compress::Mode::Generic], o.cost_cache, heat);
+    // the search and the polish cost in bits, the stream's last byte without its padding: finer
+    // than bytes, so fewer moves are neutral (docs/EXPERIMENTS.md); not with heat-targeted or
+    // linked moves, whose cost keeps bytes
+    search_cost.bits = !heat;
+    let unit = if search_cost.bits { 8 } else { 1 };
+    let search_cost = Arc::new(search_cost);
+    let mut cost = setup.fresh_cost(compress::MODES.to_vec(), o.cost_cache, false);
+    cost.bits = search_cost.bits;
     for c in &crate::search::optimizer::LINK_STATS {
         c.store(0, std::sync::atomic::Ordering::Relaxed);
     }
@@ -275,7 +284,16 @@ pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o:
     let pool_of = |threads: usize| Pool::with_target(threads, search_cost.clone(), o.search.remutate, o.search.heat_target, o.search.link_moves);
     let mut so = o.search.clone();
     so.clone_names = clone_names;
+    so.unit = unit;
     let (mut runs, w) = run_walks(&state, &so, &pool_of);
+    // bits back to bytes (rounded up: the bytes the stream takes); the walk's best by bits stays
+    let bits: Vec<usize> = runs.iter().map(|r| r.best_cost).collect();
+    for r in &mut runs {
+        r.best_cost = r.best_cost.div_ceil(unit);
+        for h in &mut r.history {
+            *h = (h.0, h.1.div_ceil(unit), h.2.div_ceil(unit));
+        }
+    }
     let stopped = crate::search::optimizer::stopped();
     if stopped {
         println!("Warning: the search was stopped by Ctrl+C, so its command doesn't give this result again");
@@ -305,17 +323,18 @@ pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o:
     // the best few walks are polished (the search's best first), and the smallest after its
     // polish wins
     let mut order: Vec<usize> = (0..runs.len()).collect();
-    order.sort_by_key(|&i| (i != w, runs[i].best_cost, i));
+    order.sort_by_key(|&i| (i != w, bits[i], i));
     let mut won: Option<(usize, usize, SearchState)> = None;
     for &i in order.iter().take(POLISH_WALKS) {
         let mut s = runs[i].best.clone();
         let p = polish(&mut s, &cost, o.search.threads);
-        crate::note!("Polish of walk {i}: {} -> {p} bytes", runs[i].best_cost);
+        crate::note!("Polish of walk {i}: {} -> {} bytes", runs[i].best_cost, p.div_ceil(unit));
         if won.as_ref().is_none_or(|b| p < b.1) {
             won = Some((i, p, s));
         }
     }
     let (w, polished, state) = won.unwrap();
+    let polished = polished.div_ceil(unit);
     let mut walk = None;
     if runs.len() > 1 {
         let sizes: Vec<String> = runs.iter().map(|r| r.best_cost.to_string()).collect();

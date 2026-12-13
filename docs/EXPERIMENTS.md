@@ -36,6 +36,7 @@ These shaped the current search: independent walks, a short queue, depth over br
 
 | Experiment | Result |
 |---|---|
+| **Costing in bits** (the stream's bits, the top of its last byte left out, instead of its bytes) | Kept. Fewer candidates tie with the current state, so fewer moves are neutral. At 20k steps on the nine examples: 12 bytes smaller on seed 0 and 23 on seed 100, at the same speed. |
 | **Late acceptance hill climbing** (history 500) | Never beat DLAS. |
 | **Simulated annealing** (temperature falling geometrically from 1 to 0.1 bytes) | Lost to DLAS. |
 | **Longer DLAS histories** (15, 30 instead of 5) | 2–13 bytes worse on short builds. The history stays at 5, the paper's and pakettic's value. |

@@ -378,6 +378,20 @@ pub fn bootstrapped_size(stream_len: usize, script: &str) -> usize {
     2 + meta_len + stream_len - 1
 }
 
+/// The bits of a stream, about: its bytes but the zero bits at the top of the last one, which
+/// hold the padding (and any zero bits the stream ends in). At least one bit of the last byte
+/// counts, so the bits round up to the stream's bytes.
+pub fn stream_bits(stream: &[u8]) -> usize {
+    stream.len() * 8 - stream.last().map_or(0, |b| (b.leading_zeros() as usize).min(7))
+}
+
+/// The cost of page bytes in bits (bytes_cost, finer): the default .cmd's bits, its last byte's
+/// padding left out, the smallest over the modes. bytes_cost is its bits rounded up to bytes.
+pub fn bits_cost(data: &[u8], modes: &[Mode]) -> usize {
+    let bits = modes.iter().map(|&m| stream_bits(&stream(data, m, 0))).min().unwrap();
+    bootstrapped_size(0, DEFAULT) * 8 + bits
+}
+
 /// Both encoder modes.
 pub const MODES: [Mode; 2] = [Mode::Generic, Mode::Font];
 
@@ -419,6 +433,19 @@ mod tests {
         assert!(!l.contains("%~f0") && !l.contains(",f 2>nul"));
         assert!(l.contains("$r.ContentType='text/html'"));
         assert!(l.trim_end().ends_with("exit/b"));
+    }
+
+    /// The bits cost rounds up to the bytes cost: the uncounted bits are zeros at the top of the
+    /// last byte.
+    #[test]
+    fn bits_cost_is_the_bytes_cost_finer() {
+        for p in pages() {
+            assert_eq!(bits_cost(&p, &MODES).div_ceil(8), bytes_cost(&p, &MODES));
+            let s = stream(&p, Mode::Generic, 0);
+            let bits = stream_bits(&s);
+            assert!(bits > (s.len() - 1) * 8 && bits <= s.len() * 8);
+            assert_eq!(*s.last().unwrap() as u16 >> (bits - (s.len() - 1) * 8), 0);
+        }
     }
 
     #[test]
@@ -533,3 +560,4 @@ mod tests {
         }
     }
 }
+

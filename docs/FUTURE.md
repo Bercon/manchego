@@ -17,9 +17,8 @@ Ideas not tried yet, or tried only partly. What was tried and didn't pan out is 
   and take them over. The landscape says recombination shouldn't pay, but it is untested across walks.
 - **Large neighbourhood search on linked groups:** all options of a small group (two loop counters'
   names, a run of statements) tried exhaustively at once.
-- **A finer objective as a tie-break,** such as the stream's exact bits, so equal-size moves aren't
-  all neutral. Test at equal time.
-- **Fewer neutral moves:** accept equal-size candidates only with a probability.
+- **Fewer neutral moves:** accept equal-size candidates only with a probability. The search costs
+  bits now, so fewer candidates tie; whether the remaining ties should pass less often is untested.
 - **The experimental features at long budgets:** kicks, heat-targeted moves and copy-linked moves were
   measured mostly at 10 s or with one long search, not in walks of 100k+ steps. Restarts would need
   much longer episodes (around 100k) or a smaller strain share.

@@ -157,11 +157,13 @@ pub struct PageCost {
     /// Some: states keep their page bytes, and every page compressed also gets its heat
     /// (heat-targeted moves, `experimental.heat_target`)
     pub heat: Option<HeatCache>,
+    /// costs in bits (compress::bits_cost) instead of bytes: the search's finer objective
+    pub bits: bool,
 }
 
 impl PageCost {
     pub fn new(templates: Vec<PageTemplate>, script: Option<Arc<ScriptNames>>) -> PageCost {
-        PageCost { templates, script, modes: compress::MODES.to_vec(), cache: Some(CostCache::default()), heat: None }
+        PageCost { templates, script, modes: compress::MODES.to_vec(), cache: Some(CostCache::default()), heat: None, bits: false }
     }
 
     /// The script's variable names for this state (empty without a script).
@@ -197,6 +199,7 @@ impl PageCost {
                     let rest = self.modes[1..].iter().map(|&m| compress::stream(&data, m, 0).len());
                     compress::bootstrapped_size(rest.chain([h.stream_bytes]).min().unwrap(), compress::DEFAULT)
                 }),
+                None if self.bits => time(Step::Brotli, || compress::bits_cost(&data, &self.modes)),
                 None => time(Step::Brotli, || compress::bytes_cost(&data, &self.modes)),
             };
             match &self.cache {
