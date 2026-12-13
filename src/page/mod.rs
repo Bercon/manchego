@@ -344,7 +344,7 @@ fn release_script_context(src: &PageSources, on: &[&str], aliases: &Aliases) -> 
             found.text
         } else if on.contains(&"DEBUG") {
             // the debug page's own code may have other sites: it prints them as written
-            js.replace(crate::js_sites::BARRIER, "")
+            crate::js_sites::drop_barriers(&js)
         } else {
             let at = found.groups.iter().zip(src.auto_groups()).position(|(a, b)| !same(a, b)).unwrap_or(found.groups.len().min(src.auto_groups().len()));
             return Err(format!(

@@ -87,7 +87,26 @@ pub struct Found {
 pub fn mark(js: &str, base: usize, opts: &SiteOptions) -> Result<Found> {
     let sites = if opts.kinds.is_empty() { Vec::new() } else { find(js, opts)? };
     let found = mark_sites(js, base, sites);
-    Ok(Found { text: found.text.replace(BARRIER, ""), groups: found.groups })
+    Ok(Found { text: drop_barriers(&found.text), groups: found.groups })
+}
+
+/// The script without its barriers, and without the empty statement a barrier leaves where the
+/// minifier made it a statement of its own (`a();/*@B@*/;for(...)` becomes `a();for(...)`): after
+/// `;` or `{`, or at the start, the `;` after a barrier goes with it. Elsewhere (after an
+/// expression) that `;` ends a statement and stays.
+pub fn drop_barriers(js: &str) -> String {
+    let mut out = String::with_capacity(js.len());
+    let mut rest = js;
+    while let Some(i) = rest.find(BARRIER) {
+        out.push_str(&rest[..i]);
+        rest = &rest[i + BARRIER.len()..];
+        let empty_before = matches!(out.trim_end().as_bytes().last(), None | Some(b';' | b'{'));
+        if empty_before && rest.starts_with(';') {
+            rest = &rest[1..];
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The sites of the kinds asked for.
@@ -856,6 +875,22 @@ mod tests {
 
     fn site(kind: SiteKind, sep: &str, flipped: Option<&str>, members: &[(usize, usize)]) -> Site {
         Site::reorder(members.to_vec(), AutoSite { flipped: flipped.map(Into::into), ..AutoSite::new(kind, sep) })
+    }
+
+    #[test]
+    fn barriers_leave_no_empty_statements() {
+        let b = BARRIER;
+        for (js, want) in [
+            (format!("a=g();{b};for(j in g)g[j]=g[j];{b};with(g)f()"), "a=g();for(j in g)g[j]=g[j];with(g)f()"),
+            (format!("{b};a()"), "a()"),
+            (format!("{{{b};a()}}"), "{a()}"),
+            // after an expression the `;` ends its statement
+            (format!("x=function(){{}}{b};y()"), "x=function(){};y()"),
+            (format!("a(){b};b()"), "a();b()"),
+            (format!("a();{b}b()"), "a();b()"),
+        ] {
+            assert_eq!(drop_barriers(&js), want, "{js}");
+        }
     }
 
     fn span(js: &str, part: &str) -> (usize, usize) {
