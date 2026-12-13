@@ -5,7 +5,7 @@ The steps, in order (name some to run only those, e.g. `gather`):
     build    build each example into its build folder with manchego's own search settings (the
              project file's, or --steps; the walks use every thread)
     gather   copy every built example (its .cmd, report and uncompressed page) into the
-             release folder (default build/site/), with index.json and timings.csv
+             release folder (default build/site/), with index.html, index.json and timings.csv
 
 Every example but `minimal` (the test template) takes part, one after another; --only and --skip
 choose. A failed example is reported and the rest still run.
@@ -20,7 +20,7 @@ is a commit; index.json says which, and lists any changes.
 Everything it writes, but the example folders' own build folders, goes under manchego/build/.
 
 From manchego/:  python tools/process_examples.py [STEP ...] [--steps N] [--seed N] [--only a,b] [--skip a,b]
-                     [--out DIR] [--force] [--no-cargo]
+                     [--walks N] [--out DIR] [--force] [--no-cargo]
                  python tools/process_examples.py --list
 """
 import argparse, csv, datetime, json, os, re, shutil, subprocess, sys, time
@@ -136,6 +136,8 @@ def main():
     ap.add_argument('steps', nargs='*', metavar='STEP', help=f'steps to run (default all: {" ".join(STEPS)})')
     ap.add_argument('--steps', dest='walk_steps', help='the builds\' steps per walk: 200000, 200k, 1.5m (default: the project file\'s, or manchego\'s)')
     ap.add_argument('--seed', type=int, default=0, help='the builds\' base seed (default 0)')
+    ap.add_argument('--walks', help='the builds\' walks (default: manchego\'s, threads / queue); they change the result, '
+                    'so a machine with fewer threads gives the same files with the walks of a bigger one')
     ap.add_argument('--only', help='comma-separated examples (default: all but minimal)')
     ap.add_argument('--skip', help='comma-separated examples to leave out')
     ap.add_argument('--out', default=os.path.join(ROOT, 'build', 'site'), help='the release folder (default build/site)')
@@ -182,7 +184,8 @@ def main():
                 stats.pop(name)
                 print(f'{tag}: stats deleted')
                 continue
-            cmd = [EXE, project, *(['--steps', args.walk_steps] if args.walk_steps else []), '--seed', str(args.seed), '--quiet', '--verbose', '--clean']
+            cmd = [EXE, project, *(['--steps', args.walk_steps] if args.walk_steps else []), *(['--walks', args.walks] if args.walks else []),
+                   '--seed', str(args.seed), '--quiet', '--verbose', '--clean']
             print(f'{tag}: build {short_command(cmd[2:])} ...', flush=True)
             entry, text = run(name, step, cmd)
             if entry['exit_code'] == 0:
@@ -229,7 +232,8 @@ def gather(args, stats):
         for f in (f'{file}.cmd', f'{file}_report.html', f'{file}_uncompressed.html'):
             if os.path.isfile(os.path.join(build_dir, f)):
                 shutil.copy2(os.path.join(build_dir, f), dest)
-        entry = {'name': name, 'file': f'{name}/{file}.cmd', 'build': b}
+        entry = {'name': name, 'file': f'{name}/{file}.cmd', 'report': f'{name}/{file}_report.html',
+                 'page': f'{name}/{file}_uncompressed.html', 'build': b, **about(name)}
         report = open(os.path.join(build_dir, f'{file}_report.html'), encoding='utf-8', errors='replace').read()
         rebuild = re.search(r'"command":"([^"]*)"', report)
         if rebuild:
@@ -244,6 +248,96 @@ def gather(args, stats):
         f.write('\n')
     if os.path.isfile(TIMINGS):
         shutil.copy2(TIMINGS, out)
+    with open(os.path.join(out, 'index.html'), 'w', encoding='utf-8') as f:
+        f.write(index_html(index))
+
+
+def about(name):
+    """The example's row in the README's results table: title, year, what it is and the original's
+    size. Every example but `minimal` (the getting started one) must have a row: a missing or
+    changed row stops the gather, rather than publish a page without them."""
+    if name == 'minimal':
+        return {'title': 'Minimal', 'about': 'The getting started example: a WebGL 1 shader in a 1 KB page'}
+    readme = open(os.path.join(ROOT, 'README.md'), encoding='utf-8').read()
+    m = re.search(r'^\| \[([^\]]+)\]\(examples/' + re.escape(name) + r'/?\) \| (\d+) \| ([^|]+) \| (\d+) \|', readme, re.M)
+    if not m:
+        sys.exit(f'process_examples: README.md\'s results table has no row for {name}, as '
+                 f'| [Title](examples/{name}/) | year | what it is | original bytes | ...')
+    return {'title': m.group(1), 'year': int(m.group(2)), 'about': m.group(3).strip(), 'original': int(m.group(4))}
+
+
+def repo_url():
+    """The GitHub page of the origin remote, or None."""
+    url = git('remote', 'get-url', 'origin')
+    m = re.match(r'(?:git@github\.com:|https://github\.com/)([^/]+/[^/]+?)(?:\.git)?/?$', url)
+    return f'https://github.com/{m.group(1)}' if m else None
+
+
+def index_html(index):
+    """The release folder's front page: every example with its size, its build and its files."""
+    from html import escape as e
+    repo = repo_url()
+    commit = index.get('commit', '')
+    cards = {'start': [], 'intros': []}
+    # the intros in the README's order: by year
+    for x in sorted(index['examples'], key=lambda x: (x.get('year', 0), x['title'])):
+        b = x['build']
+        budget = b.get('budget')
+        left = f'<span class="good">{budget - b["bytes"]} under</span>' if budget and b['bytes'] <= budget else \
+            f'<span class="bad">{b["bytes"] - budget} over</span>' if budget else ''
+        cards['start' if x['name'] == 'minimal' else 'intros'].append(f'''<article>
+  <h2>{e(x['title'])}</h2>
+  <p class="about">{e(x.get('about', ''))}{f' · {x["year"]}' if x.get('year') else ''}</p>
+  <p class="size"><b>{b['bytes']}</b> bytes of {budget or '?'} {left}</p>
+  {f'<p class="orig">The original production: {x["original"]} bytes</p>' if x.get('original') else ''}
+  <p class="links"><a class="main" href="{e(x['page'])}">Run it</a> <a class="main" href="{e(x['report'])}">Report</a> <a href="{e(x['file'])}" download>.cmd</a></p>
+</article>''')
+    source = f'<a href="{repo}/tree/{commit}">{commit[:7]}</a>' if repo and commit else e(commit[:7])
+    repo_link = f'<a href="{repo}">Manchego</a>' if repo else 'Manchego'
+    return f'''<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Manchego examples</title>
+<style>
+:root {{ color-scheme: dark; --bg: #121314; --panel: #191a1b; --line: #2a2b2c; --fg: #bbbebf; --muted: #8c8c8c; --accent: #3994bc;
+  --mono: Consolas, "Cascadia Code", ui-monospace, Menlo, monospace; --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }}
+body {{ margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 var(--sans); }}
+main {{ max-width: 1100px; margin: 0 auto; padding: 32px 20px 48px; }}
+h1 {{ margin: 0 0 6px; font-size: 26px; color: #e6e6e6; }} h1 span {{ color: var(--accent); }}
+.lead {{ margin: 0 0 8px; color: var(--muted); max-width: 70ch; }}
+a {{ color: var(--accent); }}
+.grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }}
+article {{ display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }}
+h2 {{ margin: 0 0 6px; font-size: 18px; color: #e6e6e6; }}
+.about {{ margin: 0 0 12px; color: var(--muted); font-size: 14px; flex: 1; }}
+.size {{ margin: 0 0 12px; }} .orig {{ margin: -10px 0 12px; color: var(--muted); font-size: 13px; }} .size b {{ font: 600 22px var(--mono); color: #e6e6e6; font-variant-numeric: tabular-nums; }}
+.size span {{ margin-left: 6px; font-size: 13px; }} .good {{ color: #7ee787; }} .bad {{ color: #ff7b72; }}
+.links {{ display: flex; gap: 8px; margin: 0 0 10px; }}
+.links a {{ padding: 4px 12px; border: 1px solid var(--line); border-radius: 6px; text-decoration: none; color: var(--fg); }}
+.links a:hover {{ border-color: var(--muted); }} .links a.main {{ background: #297aa0; border-color: var(--accent); color: #fff; }}
+.links a.main:hover {{ background: #3994bc; }}
+h3 {{ margin: 28px 0 12px; font-size: 13px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }}
+footer {{ margin-top: 28px; color: var(--muted); font-size: 13px; }}
+</style>
+</head>
+<body>
+<main>
+<h1><span>&#9670;</span> Manchego examples</h1>
+<p class="lead">1 KB and 4 KB intros packed by {repo_link}. <b>Run it</b> opens the packed page in your browser;
+the <b>Report</b> shows where every bit goes; the <b>.cmd</b> is the self-extracting entry for Windows.
+The pages are rebuilt on every change, while the table in README.md isn't, so its sizes may differ slightly from these.</p>
+{'<h3>Getting started</h3><div class="grid">' + chr(10).join(cards['start']) + '</div>' if cards['start'] else ''}
+<h3>The intros</h3>
+<div class="grid">
+{chr(10).join(cards['intros'])}
+</div>
+<footer>Built from {source}{' with ' + e(index['packer']) if index.get('packer') else ''}.</footer>
+</main>
+</body>
+</html>
+'''
 
 
 if __name__ == '__main__':

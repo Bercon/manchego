@@ -20,7 +20,7 @@ Build Manchego and then the minimal example:
 cargo run --release -- examples/minimal
 ```
 
-This produces four main outputs to `examples/minimal/build/`:
+This produces four main outputs to `examples/minimal/build/` (see them online: [run it](https://bercon.github.io/manchego/minimal/minimal_uncompressed.html), [its report](https://bercon.github.io/manchego/minimal/minimal_report.html)):
 * `minimal.cmd` - The final entry, double-click it on Windows and the intro opens in the default browser.
 * `minimal_uncompressed.html` - The page without Brotli compression and bootstrap. Drag'n'drop to browser.
 * `minimal_report.html` - The uncompressed page with interactive visualizations showing how it is compressed.
@@ -66,17 +66,19 @@ The export doesn't run in real time. Each frame is rendered on a virtual clock, 
 
 The original productions¹ used various different compression techniques. Manchego beats them all even with modest sub 2 minute processing time on Ryzen 9950X3D CPU. Running longer helps: on a 4 KB intro, a 20-minute search typically saves another 15–25 bytes.
 
-| Intro | Year | What it is | Original | Manchego | Time |
-|---|---|---|---:|---:|---:|
-| [Kornell Box](examples/kornell_box/) | 2013 | 1 KB WebGL 1 raytracer | 1024 | 920 | 12 s |
-| [Highway 4k](examples/highway_4k/) | 2013 | 4 KB WebGL 1 motorcycle race | 4096 | 3616 | 60 s |
-| [Core Critical](examples/core_critical/) | 2018 | 4 KB WebGL 1 space expedition | 4096 | 3855 | 117 s |
-| [Newton Protocol](examples/newton_protocol/) | 2019 | 4 KB WebGL 2 shiny spheres | 4096 | 3762 | 64 s |
-| [Fluid Dynamics 101](examples/fluid_dynamics_101/) | 2019 | 1 KB WebGL 1 fluid simulation | 1024 | 996 | 14 s |
-| [VIRGO 1302](examples/virgo_1302/) | 2020 | 4 KB WebGL 2 twin black holes | 4096 | 3888 | 68 s |
-| [Knits & Sips](examples/knits_n_sips/) | 2023 | 4 KB WebGL 1 path traced teapot still | 4095 | 3757 | 64 s |
-| [Feenikslintu](examples/feenikslintu/) | 2025 | 4 KB WebGPU phoenix still | 4095 | 3909 | 83 s |
-| [INCENDIUM](examples/incendium/) | 2025 | 4 KB WebGPU smoke and fire simulation | 4093 | 3951 | 92 s |
+Every example is built by GitHub Actions on each change and published at **[bercon.github.io/manchego](https://bercon.github.io/manchego/)**: run the packed intros in your browser, open their reports, or download the `.cmd` files.
+
+| Intro | Year | What it is | Original | Manchego | Time | Try it |
+|---|---|---|---:|---:|---:|---|
+| [Kornell Box](examples/kornell_box/) | 2013 | 1 KB WebGL 1 cornell box | 1024 | 920 | 12 s | [Run](https://bercon.github.io/manchego/kornell_box/kornell_box_uncompressed.html) · [Report](https://bercon.github.io/manchego/kornell_box/kornell_box_report.html) |
+| [Highway 4k](examples/highway_4k/) | 2013 | 4 KB WebGL 1 motorcycle race | 4096 | 3616 | 60 s | [Run](https://bercon.github.io/manchego/highway_4k/highway_4k_uncompressed.html) · [Report](https://bercon.github.io/manchego/highway_4k/highway_4k_report.html) |
+| [Core Critical](examples/core_critical/) | 2018 | 4 KB WebGL 1 space expedition | 4096 | 3855 | 117 s | [Run](https://bercon.github.io/manchego/core_critical/core_critical_uncompressed.html) · [Report](https://bercon.github.io/manchego/core_critical/core_critical_report.html) |
+| [Newton Protocol](examples/newton_protocol/) | 2019 | 4 KB WebGL 2 shiny spheres | 4096 | 3762 | 64 s | [Run](https://bercon.github.io/manchego/newton_protocol/newton_protocol_uncompressed.html) · [Report](https://bercon.github.io/manchego/newton_protocol/newton_protocol_report.html) |
+| [Fluid Dynamics 101](examples/fluid_dynamics_101/) | 2019 | 1 KB WebGL 1 fluid sim | 1024 | 996 | 14 s | [Run](https://bercon.github.io/manchego/fluid_dynamics_101/fluid_dynamics_101_uncompressed.html) · [Report](https://bercon.github.io/manchego/fluid_dynamics_101/fluid_dynamics_101_report.html) |
+| [VIRGO 1302](examples/virgo_1302/) | 2020 | 4 KB WebGL 2 twin black holes | 4096 | 3888 | 68 s | [Run](https://bercon.github.io/manchego/virgo_1302/virgo_1302_uncompressed.html) · [Report](https://bercon.github.io/manchego/virgo_1302/virgo_1302_report.html) |
+| [Knits & Sips](examples/knits_n_sips/) | 2023 | 4 KB WebGL 1 teapot still | 4095 | 3757 | 64 s | [Run](https://bercon.github.io/manchego/knits_n_sips/knits_n_sips_uncompressed.html) · [Report](https://bercon.github.io/manchego/knits_n_sips/knits_n_sips_report.html) |
+| [Feenikslintu](examples/feenikslintu/) | 2025 | 4 KB WebGPU phoenix still | 4095 | 3909 | 83 s | [Run](https://bercon.github.io/manchego/feenikslintu/feenikslintu_uncompressed.html) · [Report](https://bercon.github.io/manchego/feenikslintu/feenikslintu_report.html) |
+| [INCENDIUM](examples/incendium/) | 2025 | 4 KB WebGPU smoke and fire sim | 4093 | 3951 | 92 s | [Run](https://bercon.github.io/manchego/incendium/incendium_uncompressed.html) · [Report](https://bercon.github.io/manchego/incendium/incendium_report.html) |
 
 ¹ Many originals no longer run in modern browsers and have been fixed. The fixes cost more bytes than the original hacks, so if anything they handicap Manchego.
 
