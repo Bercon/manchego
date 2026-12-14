@@ -141,6 +141,8 @@ pub struct Options {
     pub dlas_history: usize,
     /// the cost's units per byte, for the progress line: 1 (bytes) or 8 (bits)
     pub unit: usize,
+    /// the wide polish after the walks (search.polish wide, build::run_search)
+    pub wide_polish: bool,
     pub progress: bool,
     /// Print the move kinds' statistics at the end.
     pub stats: bool,
@@ -200,6 +202,7 @@ impl Default for Options {
             seed: 0,
             dlas_history: 5,
             unit: 1,
+            wide_polish: false,
             progress: true,
             stats: false,
             remutate: 3,

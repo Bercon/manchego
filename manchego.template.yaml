@@ -181,6 +181,11 @@ search:
     # speed; through the walks' default, the result too.
     #threads: 16
 
+    # The polish after the search: quick (single changes on the best walk) or wide (also every
+    # pair swap and relocation, on the best three walks; a few bytes smaller, but its time
+    # doesn't shrink with the steps, so for the final build). --polish: wide.
+    polish: quick
+
 # Search features off by default, promising but unproven (docs/EXPERIMENTS.md).
 experimental:
     # Restarts within a walk: an episode ends when its best hasn't improved for this many steps,

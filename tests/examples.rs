@@ -77,24 +77,32 @@ fn minimal_search() {
 }
 
 /// Walks: the build with three walks writes the winning walk's page, which that walk alone
-/// (`walks: 1`, its seed) gives again, and the report's rebuild command is that walk alone.
+/// (`walks: 1`, its seed) gives again, and the report's rebuild command is that walk alone. With
+/// the wide polish (`--polish`), which polishes the three best walks, and without it.
 #[test]
 fn minimal_walks() {
     let project = Project::load(&root().join("examples/minimal/manchego.yaml")).unwrap();
-    let mut o = no_search();
-    o.no_search = false;
-    o.search.steps = 40;
-    o.search.queue_length = 2;
-    o.search.seed = 5;
-    o.search.walks = 3;
-    o.search.progress = false;
-    let all = build(&project, &o).unwrap();
+    for wide in [false, true] {
+        let mut o = no_search();
+        o.no_search = false;
+        o.search.steps = 40;
+        o.search.queue_length = 2;
+        o.search.seed = 5;
+        o.search.walks = 3;
+        o.search.progress = false;
+        o.search.wide_polish = wide;
+        walks_rebuild(&project, &o);
+    }
+}
+
+fn walks_rebuild(project: &Project, o: &Options) {
+    let all = build(project, o).unwrap();
     let alone: Vec<_> = (5..8)
         .map(|seed| {
             let mut one = o.clone();
             one.search.seed = seed;
             one.search.walks = 1;
-            build(&project, &one).unwrap().page
+            build(project, &one).unwrap().page
         })
         .collect();
     // the report's walk alone gives the page (more than one walk may end on it)

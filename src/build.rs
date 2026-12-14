@@ -258,8 +258,8 @@ pub fn setup_search(mut state: SearchState, src: &page::PageSources, rename: boo
     Ok(SearchSetup { choices, cost, start: state })
 }
 
-/// How many of the best walks are polished: the smallest after its polish wins. Walks end in
-/// different funnels, and the polish gains differ between them (docs/EXPERIMENTS.md).
+/// How many of the best walks the wide polish polishes: the smallest after its polish wins.
+/// Walks end in different funnels, and the polish gains differ between them (docs/EXPERIMENTS.md).
 const POLISH_WALKS: usize = 3;
 
 /// One search from `state` (the setup's start, or a state an earlier search of the same setup
@@ -328,14 +328,15 @@ pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o:
         let n = |i: usize| crate::search::optimizer::LINK_STATS[i].load(std::sync::atomic::Ordering::Relaxed);
         crate::note!("Linked moves: {} drawn, {} met a copy, {} placed a second move", n(0), n(1), n(2));
     }
-    // the best few walks are polished (the search's best first), and the smallest after its
-    // polish wins
+    // the wide polish polishes the best few walks (the search's best first), and the smallest
+    // after its polish wins; the quick one the best walk alone
     let mut order: Vec<usize> = (0..runs.len()).collect();
     order.sort_by_key(|&i| (i != w, bits[i], i));
     let mut won: Option<(usize, usize, SearchState)> = None;
-    for &i in order.iter().take(POLISH_WALKS) {
+    let wide = o.search.wide_polish;
+    for &i in order.iter().take(if wide { POLISH_WALKS } else { 1 }) {
         let mut s = runs[i].best.clone();
-        let p = polish(&mut s, cost.as_ref(), o.search.threads);
+        let p = polish(&mut s, cost.as_ref(), o.search.threads, wide);
         crate::note!("Polish of walk {i}: {} -> {} bytes", runs[i].best_cost, p.div_ceil(unit));
         if won.as_ref().is_none_or(|b| p < b.1) {
             won = Some((i, p, s));
@@ -413,6 +414,7 @@ pub fn search_options(project: &Project) -> SearchOptions {
     o.kick_after = x.kick_after;
     o.kick_moves = x.kick_moves;
     o.heat_target = x.heat_target;
+    o.wide_polish = s.polish == crate::project::Polish::Wide;
     o.link_moves = x.link_moves;
     o
 }

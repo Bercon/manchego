@@ -26,6 +26,9 @@ const USAGE: &str = "usage: manchego [PROJECT] [options]
                      search.walks). The report's rebuild command is the winning walk alone
   --queue N          a walk's candidates in flight (default 4; search.queue)
   --threads N        worker threads (default: all; search.threads)
+  --polish           the wide polish (search.polish wide): also every pair swap and relocation,
+                     on the best three walks; smaller, but it adds up to a 20k search's
+                     time whatever the steps, so for the final build
 
   --<setting> VALUE  any setting of the project file by its path, for this run:
                      --opt.js.minify false   --output.dir build2   --opt.skip_passes rename,dce
@@ -85,7 +88,7 @@ fn stop_on_ctrl_c() {
 }
 
 /// The options that take no value.
-const FLAGS: [&str; 6] = ["--no-search", "--clean", "--quiet", "--verbose", "--no-audio", "--headed"];
+const FLAGS: [&str; 7] = ["--no-search", "--polish", "--clean", "--quiet", "--verbose", "--no-audio", "--headed"];
 /// The options with a value that are not settings of the project file.
 const VALUED: [&str; 6] = ["--debug", "--export", "--video", "--audio", "--export-frames", "--chrome"];
 /// The search's shortcuts: their setting.
@@ -120,6 +123,9 @@ impl Args {
                 flags.push(a.clone());
                 if a == "--no-search" {
                     overrides.push(("search.steps".to_string(), "0".to_string()));
+                }
+                if a == "--polish" {
+                    overrides.push(("search.polish".to_string(), "wide".to_string()));
                 }
                 if rebuilt {
                     command.push(a.clone());
@@ -187,7 +193,8 @@ fn run(args: Args) {
     o.no_search = project.search.steps == Steps::Count(0);
     if o.no_search {
         let given: Vec<&str> = SHORTCUTS.iter().map(|s| s.0).filter(|s| *s != "--steps" && args.command.iter().any(|a| a == s)).collect();
-        if let Some(a) = given.first().copied().or(args.overrides("experimental.").then_some("--experimental.*")) {
+        let polish = args.flag("--polish").then_some("--polish");
+        if let Some(a) = given.first().copied().or(polish).or(args.overrides("experimental.").then_some("--experimental.*")) {
             fail(&format!("{a}: a search option, and no search (--no-search or search.steps 0)"));
         }
         if let Some(d) = debug.iter().find(|d| *d != "profile" && *d != "no-cost-cache") {

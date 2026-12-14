@@ -1,6 +1,6 @@
 //! The polish: after the search, every single change of the operand orders,
 //! alternatives, comma bodies, swizzle letters and WebGL alias choice is tried, kept when the .cmd gets smaller,
-//! until none helps; then the same with the wide moves too: every pair swap of the names and
+//! until none helps; then (the wide polish, search.polish) the same with the wide moves too: every pair swap of the names and
 //! orders the search swaps at random, and the relocations (a declaration to another place, a local
 //! to another name group, a script variable to another name). A walk's end is rarely the best of
 //! those. Each round costs every change at once (in threads), then makes the improving ones best
@@ -117,11 +117,16 @@ pub fn apply(state: &mut SearchState, mv: Move) -> Move {
 }
 
 /// Polish the state in place; returns its final cost. The single changes first, to their end;
-/// then they and the wide moves (SearchState::pair_moves: pair swaps of the names and orders, and
-/// relocations), so the polish ends where the single changes alone would, or lower.
-pub fn polish(state: &mut SearchState, cost: &dyn CostFn, threads: usize) -> usize {
-    descend(state, cost, threads, false);
-    descend(state, cost, threads, true)
+/// with `wide` then they and the wide moves (SearchState::pair_moves: pair swaps of the names and
+/// orders, and relocations), so the wide polish ends where the single changes alone would, or
+/// lower. The wide moves are many (pairs), so that polish takes about as long as a 20k search.
+pub fn polish(state: &mut SearchState, cost: &dyn CostFn, threads: usize, wide: bool) -> usize {
+    let c = descend(state, cost, threads, false);
+    if wide {
+        descend(state, cost, threads, true)
+    } else {
+        c
+    }
 }
 
 /// Greedy descent: every change costed at once, then the improving ones made best first, each

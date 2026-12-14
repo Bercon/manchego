@@ -394,12 +394,24 @@ pub struct SearchConfig {
     pub queue: usize,
     /// None: all the hardware threads
     pub threads: Option<usize>,
+    /// the polish after the search (--polish: wide)
+    pub polish: Polish,
 }
 
 impl Default for SearchConfig {
     fn default() -> SearchConfig {
-        SearchConfig { steps: Steps::Count(20_000), seed: 0, walks: None, queue: 4, threads: None }
+        SearchConfig { steps: Steps::Count(20_000), seed: 0, walks: None, queue: 4, threads: None, polish: Polish::Quick }
     }
+}
+
+/// `search.polish`: quick polishes the best walk with single changes; wide polishes the best
+/// three walks with the pair swaps and relocations too, and keeps the smallest. Wide's time
+/// doesn't shrink with the steps, so it is for the final build.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Polish {
+    Quick,
+    Wide,
 }
 
 /// `experimental:`: search features off by default, promising but unproven (docs/EXPERIMENTS.md,
