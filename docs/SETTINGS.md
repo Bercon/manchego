@@ -7,7 +7,7 @@ All of manchego's settings in one place: the keys of the project file (`manchego
 ## Contents
 
 - [How settings work](#how-settings-work)
-- [Command line](#command-line): `PROJECT`, `--<setting>`, `--steps`, `--no-search`, `--polish`, `--seed`, `--walks`, `--queue`, `--threads`, `--clean`, `--quiet`, `--verbose`, `--debug`, `--checkpoints`, `--resume`
+- [Command line](#command-line): `PROJECT`, `--<setting>`, `--steps`, `--no-search`, `--polish`, `--no-polish`, `--seed`, `--walks`, `--queue`, `--threads`, `--clean`, `--quiet`, `--verbose`, `--debug`, `--checkpoints`, `--resume`
 - [Project and sources](#project-and-sources): `api`, `budget`, `parameters`, `html`, `js`, `shaders`
 - [output](#output): `dir`, `name`, `bootstrap`
 - [source](#source): `substituted_letters`, `names`, `webgl_context`, `js_pure_calls`
@@ -66,9 +66,9 @@ Short for `--search.steps`: `20000`, `20k`, `1.5m`, or `inf` (until Ctrl+C).
 
 Short for `--search.steps 0`: no search and no polish. Names are ranked by use, the source order is kept, and the build picks the WebGL alias choice whose page compresses smallest. Deterministic and quick. It is the fairest number for comparing two versions of the code or two settings of the passes, because it has no seed noise. The other search options are errors with it, and so are `experimental.*` and the search's `--debug` items.
 
-### `--polish`
+### `--polish`, `--no-polish`
 
-Short for `--search.polish wide`: the wide polish, for the final build ([search.polish](#searchpolish)). An error with `--no-search`.
+Short for `--search.polish wide` and `--search.polish quick`: the wide polish, or the quick one only ([search.polish](#searchpolish)). By default the polish is wide from 100k steps. Errors with `--no-search`, and with each other.
 
 ### `--seed N`, `--walks N`, `--queue N`, `--threads N`
 
@@ -287,7 +287,7 @@ Default: every move on. The search changes one thing at a time and keeps the cha
 - `glsl.kind`, `wgsl.kind` or `js.kind` turns it off in that language only. With `skip_moves: [js.statements]`, the shaders' statements still move but the script's don't.
 - The language must have such moves (`js.swizzles` and `wgsl.commas` are errors), and `glsl` / `wgsl` must be the shaders' language.
 
-Each move kind is drawn with a fixed weight (relative, they are not normalized here). After the search a greedy polish tries every single flip of operand order, alternatives, comma bodies, swizzle letters and alias choice; the wide polish (`--polish`) then also every pair swap of the names and orders (`module_names`, `local_names`, `fields`, `js_names`, `decls`, `statements`) and every relocation (a declaration to another place, a script variable to another name, a local to another name group); it makes only the move kinds that are on.
+Each move kind is drawn with a fixed weight (relative, they are not normalized here). After the search a greedy polish tries every single flip of operand order, alternatives, comma bodies, swizzle letters and alias choice; the wide polish (from 100k steps, or `--polish`) then also every pair swap of the names and orders (`module_names`, `local_names`, `fields`, `js_names`, `decls`, `statements`) and every relocation (a declaration to another place, a script variable to another name, a local to another name group); it makes only the move kinds that are on.
 
 The kinds are the same in every language: `statements` moves a shader's statement runs and the script's alike, and each place is as likely, whichever language it is in. The build finds the script's places (`src/js_sites.rs`) in the minified script. They are groups like the author's `/*@REORDER*/` and `/*@ALTERNATIVE*/` groups, but each moves with its own kind.
 
@@ -390,7 +390,7 @@ Higher values are slower per step and may compress better. The defaults beat sto
 
 ## search
 
-The build runs the passes, then the search: independent walks at once, each from the same start on a seed of its own, then the polish of the smallest (with `--polish`, of the three smallest). It writes the smallest polished page. Each walk is DLAS (diversified late acceptance search, history 5), as in [pakettic](https://github.com/vsariola/pakettic). [EXPERIMENTS.md](EXPERIMENTS.md#search-algorithms) covers what was tried and removed (LAHC, annealing, chains, tempering, adaptive and uniform moves, and more).
+The build runs the passes, then the search: independent walks at once, each from the same start on a seed of its own, then the polish of the smallest (with the wide polish, of the three smallest). It writes the smallest polished page. Each walk is DLAS (diversified late acceptance search, history 5), as in [pakettic](https://github.com/vsariola/pakettic). [EXPERIMENTS.md](EXPERIMENTS.md#search-algorithms) covers what was tried and removed (LAHC, annealing, chains, tempering, adaptive and uniform moves, and more).
 
 Ctrl+C during the search stops every walk; the build then polishes and writes the best state so far, with a warning that the command doesn't give that page again. A second Ctrl+C quits at once.
 
@@ -423,11 +423,11 @@ Default unset: all hardware threads. The worker threads, shared out among the wa
 
 ### `search.polish`
 
-Default `quick`. The polish after the walks:
+Default `auto`: `wide` when the walks make 100k steps or more (or `inf`), else `quick`; the build log says when it chose `wide`. The polish after the walks:
 - `quick`: the smallest walk's end, with every single change (operand order, alternatives, comma bodies, swizzle letters, alias choice) until none helps.
 - `wide`: after that, also every pair swap of the names and orders and every relocation ([opt.skip_moves](#optskip_moves)). It does this on the three smallest walks and keeps the smallest. A 20 000-step walk tries only a few of these moves from where it ends.
 
-On the nine examples at the default steps (seed 0), `wide` came to 111 bytes smaller in total (28 545 against 28 656), at 790 s of build time against 563 s. Its time depends on the size of the page and not on the steps, up to about another 20 000-step search, so use it for the final build rather than for quick ones. Command line: `--polish`.
+On the nine examples at the default steps (seed 0), `wide` came to 111 bytes smaller in total (28 545 against 28 656), at 790 s of build time against 563 s. Its time depends on the size of the page and not on the steps, up to about another 20 000-step search, so `auto` leaves it out of shorter builds. On longer ones it is cheaper and still pays: resumed from checkpoints of 200k-step builds (three seeds), it beat spending its time on more steps at every step tried, by 61 bytes in total over the 27 builds at 200k, for about 12 s each ([EXPERIMENTS.md](EXPERIMENTS.md)). Command line: `--polish` (`wide`), `--no-polish` (`quick`).
 
 ## experimental
 
@@ -584,7 +584,7 @@ One token has one value. When the shaders and the script need different values, 
 | `search.walks` (`--walks`) | threads / queue | [search](#searchwalks) |
 | `search.queue` (`--queue`) | `4` | [search](#searchqueue) |
 | `search.threads` (`--threads`) | all | [search](#searchthreads) |
-| `search.polish` (`--polish`) | `quick` | [search](#searchpolish) |
+| `search.polish` (`--polish`, `--no-polish`) | `auto` | [search](#searchpolish) |
 | `experimental.restart`, `.strains`, `.strain_share` | off | [experimental](#experimentalrestart-experimentalstrains-experimentalstrain_share) |
 | `experimental.kick_after`, `.kick_moves` | off, `20` | [experimental](#experimentalkick_after-experimentalkick_moves) |
 | `experimental.heat_target`, `.link_moves` | off | [experimental](#experimentalheat_target) |

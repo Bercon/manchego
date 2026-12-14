@@ -28,7 +28,8 @@ const USAGE: &str = "usage: manchego [PROJECT] [options]
   --threads N        worker threads (default: all; search.threads)
   --polish           the wide polish (search.polish wide): also every pair swap and relocation,
                      on the best three walks; smaller, but it adds up to a 20k search's
-                     time whatever the steps, so for the final build
+                     time whatever the steps. On by default from --steps 100k (auto)
+  --no-polish        the quick polish only (search.polish quick), also at 100k steps and up
 
   --<setting> VALUE  any setting of the project file by its path, for this run:
                      --opt.js.minify false   --output.dir build2   --opt.skip_passes rename,dce
@@ -92,7 +93,7 @@ fn stop_on_ctrl_c() {
 }
 
 /// The options that take no value.
-const FLAGS: [&str; 7] = ["--no-search", "--polish", "--clean", "--quiet", "--verbose", "--no-audio", "--headed"];
+const FLAGS: [&str; 8] = ["--no-search", "--polish", "--no-polish", "--clean", "--quiet", "--verbose", "--no-audio", "--headed"];
 /// The options with a value that are not settings of the project file.
 const VALUED: [&str; 9] = ["--debug", "--export", "--video", "--audio", "--export-frames", "--chrome", "--checkpoints", "--checkpoint-every", "--resume"];
 /// The search's shortcuts: their setting.
@@ -128,8 +129,11 @@ impl Args {
                 if a == "--no-search" {
                     overrides.push(("search.steps".to_string(), "0".to_string()));
                 }
-                if a == "--polish" {
-                    overrides.push(("search.polish".to_string(), "wide".to_string()));
+                if a == "--polish" || a == "--no-polish" {
+                    if flags.iter().any(|f| f == "--polish") && flags.iter().any(|f| f == "--no-polish") {
+                        fail("--polish and --no-polish: one of them");
+                    }
+                    overrides.push(("search.polish".to_string(), if a == "--polish" { "wide" } else { "quick" }.to_string()));
                 }
                 if rebuilt {
                     command.push(a.clone());
@@ -217,7 +221,7 @@ fn run(args: Args) {
     }
     if o.no_search {
         let given: Vec<&str> = SHORTCUTS.iter().map(|s| s.0).filter(|s| *s != "--steps" && args.command.iter().any(|a| a == s)).collect();
-        let polish = args.flag("--polish").then_some("--polish");
+        let polish = ["--polish", "--no-polish"].into_iter().find(|f| args.flag(f));
         if let Some(a) = given.first().copied().or(polish).or(args.overrides("experimental.").then_some("--experimental.*")) {
             fail(&format!("{a}: a search option, and no search (--no-search or search.steps 0)"));
         }

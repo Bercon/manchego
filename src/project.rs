@@ -394,24 +394,43 @@ pub struct SearchConfig {
     pub queue: usize,
     /// None: all the hardware threads
     pub threads: Option<usize>,
-    /// the polish after the search (--polish: wide)
+    /// the polish after the search (--polish: wide, --no-polish: quick)
     pub polish: Polish,
 }
 
 impl Default for SearchConfig {
     fn default() -> SearchConfig {
-        SearchConfig { steps: Steps::Count(20_000), seed: 0, walks: None, queue: 4, threads: None, polish: Polish::Quick }
+        SearchConfig { steps: Steps::Count(20_000), seed: 0, walks: None, queue: 4, threads: None, polish: Polish::Auto }
     }
 }
 
 /// `search.polish`: quick polishes the best walk with single changes; wide polishes the best
 /// three walks with the pair swaps and relocations too, and keeps the smallest. Wide's time
-/// doesn't shrink with the steps, so it is for the final build.
+/// doesn't shrink with the steps, so auto makes it wide only for long builds (AUTO_WIDE_STEPS).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Polish {
+    Auto,
     Quick,
     Wide,
+}
+
+/// search.polish auto: wide from this many steps a walk (and with steps inf); at equal time it
+/// beat more steps at every maturity tried (docs/EXPERIMENTS.md), but a quick build stays quick.
+pub const AUTO_WIDE_STEPS: usize = 100_000;
+
+impl Polish {
+    /// Whether the polish is wide for walks of `steps`.
+    pub fn wide(self, steps: Steps) -> bool {
+        match self {
+            Polish::Auto => match steps {
+                Steps::Count(n) => n >= AUTO_WIDE_STEPS,
+                Steps::Inf => true,
+            },
+            Polish::Quick => false,
+            Polish::Wide => true,
+        }
+    }
 }
 
 /// `experimental:`: search features off by default, promising but unproven (docs/EXPERIMENTS.md,
@@ -1262,6 +1281,16 @@ fn alias_config(c: &AliasesConfig) -> Result<AliasConfig> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn polish_auto_is_wide_from_100k_steps() {
+        assert!(!Polish::Auto.wide(Steps::Count(99_999)));
+        assert!(Polish::Auto.wide(Steps::Count(100_000)));
+        assert!(Polish::Auto.wide(Steps::Inf));
+        assert!(!Polish::Quick.wide(Steps::Count(1_000_000)));
+        assert!(Polish::Wide.wide(Steps::Count(1_000)));
+        assert_eq!(SearchConfig::default().polish, Polish::Auto);
+    }
     use super::*;
 
     #[test]

@@ -404,6 +404,16 @@ pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o:
     order.sort_by_key(|&i| (i != w, bits[i], i));
     let mut won: Option<(usize, usize, SearchState)> = None;
     let wide = o.search.wide_polish;
+    if o.search.auto_polish {
+        let line = format!(
+            "Polish: wide, as the walks make {} steps or more (--no-polish: the quick polish)",
+            crate::project::Steps::Count(crate::project::AUTO_WIDE_STEPS)
+        );
+        if o.search.progress {
+            println!("{line}");
+        }
+        crate::note!("{line}");
+    }
     for &i in order.iter().take(if wide { POLISH_WALKS } else { 1 }) {
         let mut s = runs[i].best.clone();
         let p = polish(&mut s, cost.as_ref(), o.search.threads, wide);
@@ -484,7 +494,8 @@ pub fn search_options(project: &Project) -> SearchOptions {
     o.kick_after = x.kick_after;
     o.kick_moves = x.kick_moves;
     o.heat_target = x.heat_target;
-    o.wide_polish = s.polish == crate::project::Polish::Wide;
+    o.wide_polish = s.polish.wide(s.steps);
+    o.auto_polish = s.polish == crate::project::Polish::Auto && o.wide_polish;
     o.link_moves = x.link_moves;
     o
 }

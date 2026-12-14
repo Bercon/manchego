@@ -143,6 +143,8 @@ pub struct Options {
     pub unit: usize,
     /// the wide polish after the walks (search.polish wide, build::run_search)
     pub wide_polish: bool,
+    /// the wide polish chosen by search.polish auto (the build says so)
+    pub auto_polish: bool,
     /// keep the walk's best every `checkpoint_every` steps (0: only at its end) in Run::
     /// checkpoints, for `--checkpoints` (search::checkpoint); not with restarts
     pub checkpoints: bool,
@@ -207,6 +209,7 @@ impl Default for Options {
             dlas_history: 5,
             unit: 1,
             wide_polish: false,
+            auto_polish: false,
             checkpoints: false,
             checkpoint_every: 0,
             progress: true,
