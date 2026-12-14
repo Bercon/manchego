@@ -3,20 +3,55 @@
 Ideas not tried yet, or tried only partly. What was tried and didn't pan out is in
 [EXPERIMENTS.md](EXPERIMENTS.md).
 
+Most of these can be tried on matured states first: `tools/polish_bench.py` leaves checkpoints of
+200k-step builds (three seeds, every 25k steps, eight walks each), and `--resume` starts from them
+([SETTINGS.md](SETTINGS.md#--checkpoints-dir---checkpoint-every-n---resume-file)). A few full
+builds then check that the result holds from the start.
+
 ## Search
 
 - **Longer walks.** INCENDIUM's walks still improve at 80k steps (5–9 bytes per doubling), and a
   single long search hadn't plateaued at 500k. Where the plateau is at queue 4 is unmeasured.
-- **Keep the best walks going while new ones start**, instead of fixed walks that all run the same
-  steps.
+- **Walks: many at first, then the best.** A walk that leads early mostly stays ahead. In the
+  polish benchmark's checkpoints, a walk's rank at 25k steps agreed with its rank at 200k with a
+  rank correlation of 0.62 (0.78 at 50k, 0.87 at 100k), and the final best walk was in the better
+  half at 25k in 25 of 27 builds. Keeping only that half would have lost 0.2 bytes on average,
+  while the best of eight walks ends 8 bytes below the average walk. So the threads could start
+  more walks than they finish: 16 walks at 2 threads each, halved to 8 at 4 threads after 25–50k
+  steps, or the worse half replaced by copies of the better half on new seeds. Copies of the best
+  walk that were partly randomized fell far behind ([EXPERIMENTS.md](EXPERIMENTS.md)); plain copies
+  on new seeds are untested. Depth still beats breadth at equal time, so the early walks must be
+  cheap.
+- **A schedule over the steps.** The search doesn't have to work the same way throughout: coarse
+  and fast at first (several moves per candidate, more walks, below), then single moves. Annealing,
+  a schedule on what is accepted, lost to DLAS; a schedule on what is tried hasn't been tested.
 - **Gray-box linkage.** Brotli's metablock callback already gives every copy (`compress::stream_logged`,
   `src/heat.rs`). Map the copied byte ranges back to the state's parts, weight each pair of parts by
   the copies between them, and use that as the linkage for partition crossover or GOMEA, or for
   moves that change linked parts together.
 - **Recombining walks.** `SearchState::differences` and `adopt` give the parts two states differ in,
-  and take them over. The landscape says recombination shouldn't pay, but it is untested across walks.
+  and take them over. The landscape says recombination shouldn't pay, and path-relinking merges
+  between chains were 3–5 bytes worse, but neither used the heat map. A merge could take each part
+  from the parent whose bytes for it are cheaper in its own heat map, from two walks or from four.
+  The child may start bigger than its parents; the test is whether, after another 10k steps for
+  the child and for each parent, it beats them consistently. Checkpoints at 100k make it cheap.
 - **Large neighbourhood search on linked groups:** all options of a small group (two loop counters'
   names, a run of statements) tried exhaustively at once.
+- **Several moves per compression.** Brotli is 90–94% of a candidate's time, and every candidate is
+  one compression for one move. A candidate could carry several moves on separate parts of the
+  page instead. The heat map gives each byte's cost in Brotli's parse, so each move's change can be
+  read from its own bytes, and only the moves whose bytes got cheaper are kept, checked together
+  by one more compression. Moves interact through copies (a change can make a copy elsewhere
+  cheaper or dearer), so the credit is only an estimate; the check keeps the cost exact. First
+  measure on checkpoints how well a move's credit in a batch predicts its cost alone. Early in the
+  search, big batches would take the leaps; later, small ones or single moves.
+- **A cheap cost to screen candidates.** Quality 9 or 10 ranked candidates too badly to replace
+  quality 11 (rank correlation 0.36–0.88), but it could screen: draw several moves, rank them
+  cheaply, and compress only the best at quality 11. Worth it only if the screening costs much less
+  than the compressions it saves; measure at equal time.
+- **Other uses of the heat map:** order the wide polish's moves by the heat of the bytes they
+  change, or leave out moves on cold bytes, to cut its time; tell the author which parts of the
+  source cost the most.
 - **Fewer neutral moves:** accept equal-size candidates only with a probability. The search costs
   bits now, so fewer candidates tie; whether the remaining ties should pass less often is untested.
 - **The experimental features at long budgets:** kicks, heat-targeted moves and copy-linked moves were
@@ -32,6 +67,11 @@ Ideas not tried yet, or tried only partly. What was tried and didn't pan out is 
   no place in the state; that needs a move giving a whole cluster one name.
 - **Other hidden similarity:** operand order, statement order and alternatives also hide repeated
   code. The same approach (a canonical form, then align the copies) would apply.
+- **Consistent spellings as the start.** Some choices compress better the same way everywhere, and
+  that can be set before the search: commutative operands in one order across the code, so that
+  `x*t*.5`, `x*.5` and `x*a*.5` all end in the same `*.5`; every loop counter the same name where
+  scopes allow; the most common order of a repeated statement pair. The search could still undo
+  each one. Check with `--no-search` builds (no seed noise) and short builds.
 - **`clone_names` without search:** knits_n_sips's `--no-search` build grows 16 bytes with it, since
   there is no cost to check the start against.
 
