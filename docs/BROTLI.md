@@ -2,7 +2,7 @@
 
 The page is compressed by rust-brotli 9.1.5 (Dropbox's port of Google's encoder) at quality 11,
 with a 16-bit window, which the [bootstrap](BOOTSTRAP.md) needs. The search costs every candidate
-with the generic mode; the polish and the written file try both modes.
+and the polish with the generic mode; the written file tries both modes.
 
 ## Past quality 11
 

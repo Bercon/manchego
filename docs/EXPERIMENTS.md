@@ -16,7 +16,9 @@ These shaped the current search: independent walks, a short queue, depth over br
 - **Cheaper Brotli can't stand in for the real cost.** Quality 9 or 10, or one mode at quality 11,
   rank candidates badly against the real cost (rank correlation 0.36–0.88).
 - **Costing only the generic mode in the search** doubles the steps per second and gave smaller
-  results. The polish and the written file try both modes.
+  results. The written file tries both modes.
+- **Costing only the generic mode in the polish too** gave the same pages on the nine examples
+  (generic always won) in 20% less build time; the polish shares the search's cost cache.
 - **A quarter to a third of the candidates are pages already costed,** mostly the parent's own
   page. A cache answers those, and a move that changes nothing is drawn again up to 3 times:
   16–25% more distinct pages per second, 8–11 bytes smaller on short builds.

@@ -273,8 +273,16 @@ pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o:
     search_cost.bits = !heat;
     let unit = if search_cost.bits { 8 } else { 1 };
     let search_cost = Arc::new(search_cost);
-    let mut cost = setup.fresh_cost(compress::MODES.to_vec(), o.cost_cache, false);
-    cost.bits = search_cost.bits;
+    // the polish costs as the search does, generic mode only (it wins on every example; the
+    // final compress still tries both modes): half the Brotli runs of costing both, and without
+    // heat the search's cost itself, whose cache already holds the walks' pages
+    let cost = if heat {
+        let mut c = setup.fresh_cost(vec![compress::Mode::Generic], o.cost_cache, false);
+        c.bits = search_cost.bits;
+        Arc::new(c)
+    } else {
+        search_cost.clone()
+    };
     for c in &crate::search::optimizer::LINK_STATS {
         c.store(0, std::sync::atomic::Ordering::Relaxed);
     }
@@ -327,7 +335,7 @@ pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o:
     let mut won: Option<(usize, usize, SearchState)> = None;
     for &i in order.iter().take(POLISH_WALKS) {
         let mut s = runs[i].best.clone();
-        let p = polish(&mut s, &cost, o.search.threads);
+        let p = polish(&mut s, cost.as_ref(), o.search.threads);
         crate::note!("Polish of walk {i}: {} -> {} bytes", runs[i].best_cost, p.div_ceil(unit));
         if won.as_ref().is_none_or(|b| p < b.1) {
             won = Some((i, p, s));
