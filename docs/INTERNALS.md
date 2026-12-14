@@ -92,7 +92,7 @@ The names come from aligning each region's tokens with a print of the same code 
 | `src/project.rs` | the project file, source assembly, token expressions |
 | `src/glsl/` | `parse`, `print` (minimal and pretty, alternatives, print choices), `ast` (arena tree), `resolve` (scopes, overloads), `types`, `effects`, `dec` (exact decimals for folds); the passes `dce`, `inline`, `fold`, `simplify`, `reuse`; `minify` runs them and the greedy passes |
 | `src/wgsl/` | WGSL `parse`, `print` (WGSL's parenthesis rules, `f(a<b,c>d)` kept from reading as a template), `names` (keywords, reserved words, predeclared names) and the WGSL tests |
-| `src/search/` | `state` (the searched choices), `clones` (clone naming), `optimizer` (DLAS walks, each over its own thread pool), `polish` |
+| `src/search/` | `state` (the searched choices), `clones` (clone naming), `optimizer` (DLAS walks, each over its own thread pool), `polish`, `checkpoint` (walk states saved and resumed) |
 | `src/page/` | page templating (`mod`), JavaScript stripping (`strip`), WebGL aliases (`aliases`) and the browsers' property orders (`orders`) |
 | `src/js.rs`, `src/webgl_constants.rs`, `src/webgpu_constants.rs` | the script minifier (Oxc), the WebGL constant table and the WebGPU flag constants |
 | `src/compress.rs` | Brotli (rust-brotli, driven directly with a per-thread pool of the encoder's tables, byte-identical to the stock writer), the encoder setting (`brotli:`) and the bootstraps |

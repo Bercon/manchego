@@ -12,7 +12,7 @@ use crate::page::{self, alias_candidates, alias_key, alias_loop, best_aliases, b
 use crate::plot::search_plot;
 use crate::project::Project;
 use crate::report::{StatInfo, StatItem};
-use crate::search::optimizer::{run_walks, CostFn, Options as SearchOptions, Pool};
+use crate::search::optimizer::{run_walks, CostFn, Options as SearchOptions, Pool, Run};
 use crate::search::polish::polish;
 use crate::search::state::{MoveKind, SearchState};
 use crate::search::{CostCache, PageCost};
@@ -29,6 +29,13 @@ pub struct Options {
     pub cost_cache: bool,
     /// log the greedy shader passes
     pub log_passes: bool,
+    /// `--checkpoints DIR`: every walk's best written there every `search.checkpoint_every`
+    /// steps and at the end (search::checkpoint)
+    pub checkpoints: Option<std::path::PathBuf>,
+    /// `--resume FILE`: the walks start from that checkpoint's walks
+    pub resume: Option<std::path::PathBuf>,
+    /// with resume and `--steps 0`: no walks, only the polish of the checkpoint's walks
+    pub polish_only: bool,
     pub search: SearchOptions,
     /// the options the build was run with that matter to a rebuild (for report.html): the command
     /// line without the project file, the output folder and the export's options
@@ -42,6 +49,9 @@ impl Default for Options {
             profile_cost: false,
             cost_cache: true,
             log_passes: true,
+            checkpoints: None,
+            resume: None,
+            polish_only: false,
             search: SearchOptions::default(),
             command: Vec::new(),
         }
@@ -293,7 +303,67 @@ pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o:
     let mut so = o.search.clone();
     so.clone_names = clone_names;
     so.unit = unit;
-    let (mut runs, w) = run_walks(&state, &so, &pool_of);
+    so.checkpoints = o.checkpoints.is_some();
+    // the walks' starts: the setup's start, or a checkpoint's walks (each checked to cost what
+    // it cost when saved)
+    let mut starts = vec![state];
+    let mut base_step = 0;
+    if let Some(path) = &o.resume {
+        let c = crate::search::checkpoint::read(path)?;
+        starts.clear();
+        for (k, wk) in c.walks.iter().enumerate() {
+            let mut s = crate::search::checkpoint::load_state(&setup.start, &wk.state)?;
+            let got = search_cost.cost(&mut s);
+            let same = if c.unit == unit { got == wk.cost } else { got.div_ceil(unit) == wk.cost.div_ceil(c.unit) };
+            if !same {
+                return Err(format!(
+                    "{}: walk {k} costs {} bytes here, {} when saved: another project, other settings or another version",
+                    path.display(),
+                    got.div_ceil(unit),
+                    wk.cost.div_ceil(c.unit)
+                ));
+            }
+            starts.push(s);
+        }
+        if starts.is_empty() {
+            return Err(format!("{}: a checkpoint with no walks", path.display()));
+        }
+        base_step = c.step;
+        crate::note!("Resumed from {}: {} walks at step {}", path.display(), starts.len(), c.step);
+    }
+    let (mut runs, w) = if o.polish_only {
+        // the checkpoint's walks as they are, for the polish
+        let runs: Vec<Run> = starts
+            .into_iter()
+            .map(|mut s| {
+                let c = search_cost.cost(&mut s);
+                Run { best: s, best_cost: c, history: vec![(0, c, c)], times: vec![0.0], steps: 0, seconds: 0.0, checkpoints: vec![] }
+            })
+            .collect();
+        let w = (0..runs.len()).min_by_key(|&i| (runs[i].best_cost, i)).unwrap();
+        (runs, w)
+    } else {
+        run_walks(&starts, &so, &pool_of)
+    };
+    if let Some(dir) = &o.checkpoints {
+        // the k-th checkpoint of every walk (Ctrl+C may leave walks with fewer)
+        let n = runs.iter().map(|r| r.checkpoints.len()).min().unwrap_or(0);
+        for k in 0..n {
+            let step = base_step + runs[0].checkpoints[k].0;
+            let walks = runs
+                .iter()
+                .enumerate()
+                .map(|(i, r)| {
+                    let (_, seconds, cost, s) = &r.checkpoints[k];
+                    let state = crate::search::checkpoint::save_state(&setup.start, s)?;
+                    Ok(crate::search::checkpoint::SavedWalk { seed: so.seed.wrapping_add(i as u64), cost: *cost, seconds: *seconds, state })
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let c = crate::search::checkpoint::Checkpoint { step, unit, walks };
+            crate::search::checkpoint::write(&dir.join(format!("step_{step}.json")), &c)?;
+        }
+        crate::note!("Checkpoints: {n} written to {}", dir.display());
+    }
     // bits back to bytes (rounded up: the bytes the stream takes); the walk's best by bits stays
     let bits: Vec<usize> = runs.iter().map(|r| r.best_cost).collect();
     for r in &mut runs {

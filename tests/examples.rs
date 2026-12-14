@@ -110,6 +110,36 @@ fn walks_rebuild(project: &Project, o: &Options) {
     assert!(alone[k] == all.page, "the walks' page is the report's walk's alone");
 }
 
+/// Checkpoints: the walks' states written at a step and at the end; the polish alone from the
+/// last one (`--resume FILE --steps 0`) gives the build's page again, and a search resumed from
+/// the first goes on from there.
+#[test]
+fn minimal_checkpoints() {
+    let project = Project::load(&root().join("examples/minimal/manchego.yaml")).unwrap();
+    let dir = std::env::temp_dir().join(format!("manchego_checkpoints_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut o = no_search();
+    o.no_search = false;
+    o.search.steps = 40;
+    o.search.queue_length = 2;
+    o.search.walks = 2;
+    o.search.progress = false;
+    o.search.checkpoint_every = 20;
+    o.checkpoints = Some(dir.clone());
+    let all = build(&project, &o).unwrap();
+    assert!(dir.join("step_20.json").is_file() && dir.join("step_40.json").is_file());
+    let mut p = o.clone();
+    p.checkpoints = None;
+    p.resume = Some(dir.join("step_40.json"));
+    p.polish_only = true;
+    assert!(build(&project, &p).unwrap().page == all.page, "the polish of the last checkpoint is the build's page");
+    p.resume = Some(dir.join("step_20.json"));
+    p.polish_only = false;
+    p.search.steps = 20;
+    build(&project, &p).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Without re-drawn moves (`--remutate 0`): still one search per seed.
 #[test]
 fn minimal_remutate() {

@@ -7,7 +7,7 @@ All of manchego's settings in one place: the keys of the project file (`manchego
 ## Contents
 
 - [How settings work](#how-settings-work)
-- [Command line](#command-line): `PROJECT`, `--<setting>`, `--steps`, `--no-search`, `--polish`, `--seed`, `--walks`, `--queue`, `--threads`, `--clean`, `--quiet`, `--verbose`, `--debug`
+- [Command line](#command-line): `PROJECT`, `--<setting>`, `--steps`, `--no-search`, `--polish`, `--seed`, `--walks`, `--queue`, `--threads`, `--clean`, `--quiet`, `--verbose`, `--debug`, `--checkpoints`, `--resume`
 - [Project and sources](#project-and-sources): `api`, `budget`, `parameters`, `html`, `js`, `shaders`
 - [output](#output): `dir`, `name`, `bootstrap`
 - [source](#source): `substituted_letters`, `names`, `webgl_context`, `js_pure_calls`
@@ -83,6 +83,14 @@ Off by default. Deletes everything in the output folder, but not the folder, bef
 By default the console shows the search's start (walks, queue, threads, steps), a progress line with the best size so far and the time left, the output folder, the report as a `file:///` link (Ctrl+click in Windows Terminal or VS Code opens it) and the build's time and final size against the budget. Warnings always print.
 
 The details go to `data/build.log`: each rewrite of the measured shader passes, the script compressor's choice, the annotations, the name groupings, every walk's size and the best walk's seed, the search and polish sizes, the cost cache and the files written. `--verbose` prints them on the console as well. `--quiet` leaves out the start, progress, folder and report lines, so a script sees only warnings and the last line; the tools use `--quiet --verbose` to read the details from the output.
+
+### `--checkpoints DIR`, `--checkpoint-every N`, `--resume FILE`
+
+For developing the search and the polish, not for normal builds. `--checkpoints DIR` writes every walk's best state to `DIR/step_<N>.json` at the end of the walks, and with `--checkpoint-every N` (`25k`) also every N steps. `--resume FILE` starts the walks from a checkpoint's walks instead of the search's start (walk i from the checkpoint's walk i); with `--steps 0` there are no walks, only the polish of the checkpoint's walks.
+
+A matured state is a quick start for trying a feature that works on such states, such as a final polish: one long build with checkpoints, and then each try takes only the time of the feature. It shows what a feature does to a matured state, not how fast the search would reach it.
+
+A checkpoint holds a state as its difference from the search's start. The start depends on the project, its settings and the code, so resume with the same ones. The build checks that each walk costs what it cost when saved, and refuses a checkpoint that doesn't. The polish alone of a build's last checkpoint gives that build's page again. The rebuild command of a resumed build includes `--resume`.
 
 ### `--debug LIST`
 
@@ -551,6 +559,7 @@ One token has one value. When the shaders and the script need different values, 
 | `--<setting> VALUE` | | [Command line](#--setting-value) |
 | `--clean`, `--quiet`, `--verbose` | off | [Command line](#--clean) |
 | `--debug moves,profile,history,no-cost-cache` | off | [Command line](#--debug-list) |
+| `--checkpoints`, `--checkpoint-every`, `--resume` | off | [Command line](#--checkpoints-dir---checkpoint-every-n---resume-file) |
 | `-h` / `--help` | | prints the usage |
 | `api` | `webgl1` | [Project and sources](#api) |
 | `budget` | `4096` | [Project and sources](#budget) |

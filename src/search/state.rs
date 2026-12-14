@@ -702,7 +702,7 @@ impl SearchState {
     /// Swap members i and j of page group g (an alternative: i = 0 picks member j).
     /// The tree nodes the moves change in place (a block's statements and comma flag, a choice's
     /// options, a binary's operands), each a part on its own.
-    fn part_nodes(&self) -> Vec<Id> {
+    pub(crate) fn part_nodes(&self) -> Vec<Id> {
         let a = &self.a;
         let mut v: Vec<Id> = a.stmt_runs.iter().map(|r| r.0).chain(a.forced.iter().map(|f| f.0)).collect();
         v.extend(a.comma_blocks.iter().chain(&a.choices).chain(&a.operands));

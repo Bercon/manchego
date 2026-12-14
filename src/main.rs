@@ -36,6 +36,10 @@ const USAGE: &str = "usage: manchego [PROJECT] [options]
   --clean            delete everything in the output folder before the build
   --quiet            no progress line, only warnings and the last line
   --verbose          also print the build log (data/build.log): the passes, the walks, the files
+  --checkpoints DIR  write every walk's best state there (step_<N>.json): at the end, and with
+                     --checkpoint-every N every N steps (25k)
+  --resume FILE      the walks start from a checkpoint's walks (the same project and settings);
+                     with --steps 0 only the polish runs on them
   --debug LIST       comma-separated: moves (the moves' statistics), profile (time each step of
                      the candidates), history (data/history.csv: best and current cost over the
                      steps), no-cost-cache (compress every candidate, also those costed before)
@@ -90,7 +94,7 @@ fn stop_on_ctrl_c() {
 /// The options that take no value.
 const FLAGS: [&str; 7] = ["--no-search", "--polish", "--clean", "--quiet", "--verbose", "--no-audio", "--headed"];
 /// The options with a value that are not settings of the project file.
-const VALUED: [&str; 6] = ["--debug", "--export", "--video", "--audio", "--export-frames", "--chrome"];
+const VALUED: [&str; 9] = ["--debug", "--export", "--video", "--audio", "--export-frames", "--chrome", "--checkpoints", "--checkpoint-every", "--resume"];
 /// The search's shortcuts: their setting.
 const SHORTCUTS: [(&str, &str); 5] =
     [("--steps", "search.steps"), ("--seed", "search.seed"), ("--walks", "search.walks"), ("--queue", "search.queue"), ("--threads", "search.threads")];
@@ -190,7 +194,27 @@ fn run(args: Args) {
     let project = ok(Project::load_with(&args.project, &args.overrides));
     let debug = debug_items(&args);
     let mut o = build::Options::default();
-    o.no_search = project.search.steps == Steps::Count(0);
+    let resume = args.value("--resume").map(PathBuf::from);
+    // with --resume, --steps 0 is the polish of the checkpoint's walks alone
+    o.polish_only = resume.is_some() && project.search.steps == Steps::Count(0);
+    o.no_search = project.search.steps == Steps::Count(0) && resume.is_none();
+    o.resume = resume;
+    o.checkpoints = args.value("--checkpoints").map(PathBuf::from);
+    if let Some(every) = args.value("--checkpoint-every") {
+        if o.checkpoints.is_none() {
+            fail("--checkpoint-every: only with --checkpoints DIR");
+        }
+        match Steps::parse(every) {
+            Ok(Steps::Count(n)) if n > 0 => o.search.checkpoint_every = n,
+            _ => fail(&format!("--checkpoint-every {every}: a step count, such as 25k")),
+        }
+    }
+    if o.checkpoints.is_some() && (o.no_search || o.polish_only) {
+        fail("--checkpoints: the walks' states, and no walks (--no-search, or --resume with --steps 0)");
+    }
+    if o.checkpoints.is_some() && project.experimental.restart > 0 {
+        fail("--checkpoints: not with experimental.restart");
+    }
     if o.no_search {
         let given: Vec<&str> = SHORTCUTS.iter().map(|s| s.0).filter(|s| *s != "--steps" && args.command.iter().any(|a| a == s)).collect();
         let polish = args.flag("--polish").then_some("--polish");
@@ -201,7 +225,9 @@ fn run(args: Args) {
             fail(&format!("--debug {d}: a search's, and no search"));
         }
     }
+    let every = o.search.checkpoint_every;
     o.search = build::search_options(&project);
+    o.search.checkpoint_every = every;
     o.search.stats = debug.iter().any(|d| d == "moves");
     o.profile_cost = debug.iter().any(|d| d == "profile");
     o.cost_cache = !debug.iter().any(|d| d == "no-cost-cache");
@@ -213,6 +239,10 @@ fn run(args: Args) {
     // many this run had
     if !o.no_search && project.search.walks.is_none() && !command.iter().any(|a| a == "--walks") {
         command.extend(["--walks".to_string(), o.search.walks.to_string()]);
+    }
+    // a resumed build starts from the checkpoint: its rebuild needs the file
+    if let Some(r) = &o.resume {
+        command.extend(["--resume".to_string(), r.display().to_string()]);
     }
     o.command = command;
     let hardware = std::thread::available_parallelism().map_or(1, |n| n.get());

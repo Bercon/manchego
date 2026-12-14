@@ -143,6 +143,10 @@ pub struct Options {
     pub unit: usize,
     /// the wide polish after the walks (search.polish wide, build::run_search)
     pub wide_polish: bool,
+    /// keep the walk's best every `checkpoint_every` steps (0: only at its end) in Run::
+    /// checkpoints, for `--checkpoints` (search::checkpoint); not with restarts
+    pub checkpoints: bool,
+    pub checkpoint_every: usize,
     pub progress: bool,
     /// Print the move kinds' statistics at the end.
     pub stats: bool,
@@ -203,6 +207,8 @@ impl Default for Options {
             dlas_history: 5,
             unit: 1,
             wide_polish: false,
+            checkpoints: false,
+            checkpoint_every: 0,
             progress: true,
             stats: false,
             remutate: 3,
@@ -436,6 +442,9 @@ pub struct Run {
     pub times: Vec<f64>,
     pub steps: usize,
     pub seconds: f64,
+    /// with Options::checkpoints: (step, seconds, best cost, best state) every
+    /// Options::checkpoint_every steps and at the end
+    pub checkpoints: Vec<(usize, f64, usize, SearchState)>,
 }
 
 /// One walk from `state` (see the module docs).
@@ -463,6 +472,7 @@ pub fn run(state: SearchState, pool: &Pool, o: &Options) -> Run {
     let mut last_print = Instant::now();
     let mut g = 0;
     let mut last_improved = 0;
+    let mut checkpoints = Vec::new();
     loop {
         if (o.steps > 0 && g >= o.steps) || stopped() {
             break;
@@ -517,6 +527,9 @@ pub fn run(state: SearchState, pool: &Pool, o: &Options) -> Run {
             times.push(began.elapsed().as_secs_f64());
         }
         g += 1;
+        if o.checkpoints && o.checkpoint_every > 0 && g % o.checkpoint_every == 0 {
+            checkpoints.push((g, began.elapsed().as_secs_f64(), best_cost, (*best).clone()));
+        }
         if let Some((b, i, before)) = &o.board {
             b.steps[*i].store(before + g, Ordering::Relaxed);
             b.best[*i].fetch_min(best_cost, Ordering::Relaxed);
@@ -552,7 +565,10 @@ pub fn run(state: SearchState, pool: &Pool, o: &Options) -> Run {
         q.get();
     }
     let best = Arc::try_unwrap(best).unwrap_or_else(|a| (*a).clone());
-    Run { best, best_cost, history, times, steps: g, seconds: began.elapsed().as_secs_f64() }
+    if o.checkpoints && checkpoints.last().is_none_or(|c: &(usize, f64, usize, SearchState)| c.0 != g) {
+        checkpoints.push((g, began.elapsed().as_secs_f64(), best_cost, best.clone()));
+    }
+    Run { best, best_cost, history, times, steps: g, seconds: began.elapsed().as_secs_f64(), checkpoints }
 }
 
 /// ", h:mm:ss left" for `steps` more at `rate` steps a second; nothing without a step count.
@@ -564,12 +580,12 @@ fn remaining(steps: usize, rate: f64) -> String {
     format!(", {}:{:02}:{:02} left", s / 3600, s / 60 % 60, s % 60)
 }
 
-/// The walks (`Options::walks`): that many searches at once, each a `run_restarts` from `state`
-/// on seed `seed + i` with a pool of its own (`pool_of(threads)`, the threads shared out evenly);
+/// The walks (`Options::walks`): that many searches at once, walk i a `run_restarts` from
+/// `starts[i % starts.len()]` (one start, or the walks of a checkpoint) on seed `seed + i` with a pool of its own (`pool_of(threads)`, the threads shared out evenly);
 /// the runs, and the index of the smallest (the first on a tie). A walk gives the same result
 /// alone (`walks: 1`, its seed) as among others: its own queue and seed decide it, not the threads
 /// or the other walks (the cost cache they share only remembers costs).
-pub fn run_walks(state: &SearchState, o: &Options, pool_of: &(dyn Fn(usize) -> Pool + Sync)) -> (Vec<Run>, usize) {
+pub fn run_walks(starts: &[SearchState], o: &Options, pool_of: &(dyn Fn(usize) -> Pool + Sync)) -> (Vec<Run>, usize) {
     let w = o.walks.max(1);
     if o.progress {
         let steps = if o.steps > 0 { format!("{} steps each", o.steps) } else { "until Ctrl+C (the build then writes the best so far)".to_string() };
@@ -578,7 +594,7 @@ pub fn run_walks(state: &SearchState, o: &Options, pool_of: &(dyn Fn(usize) -> P
     }
     if w == 1 {
         let pool = pool_of(o.threads);
-        return (vec![run_restarts(state.clone(), &pool, o)], 0);
+        return (vec![run_restarts(starts[0].clone(), &pool, o)], 0);
     }
     let per = (o.threads / w).max(1);
     let board = Arc::new(Board::new(w));
@@ -594,7 +610,7 @@ pub fn run_walks(state: &SearchState, o: &Options, pool_of: &(dyn Fn(usize) -> P
                     so.progress = false;
                     so.board = Some((board, i, 0));
                     let pool = pool_of(per);
-                    let r = run_restarts(state.clone(), &pool, &so);
+                    let r = run_restarts(starts[i % starts.len()].clone(), &pool, &so);
                     done.fetch_add(1, Ordering::Relaxed);
                     r
                 })
@@ -696,6 +712,7 @@ pub fn run_restarts(state: SearchState, pool: &Pool, o: &Options) -> Run {
         };
         let mut oe = o.clone();
         oe.seed = o.seed.wrapping_add(episode.wrapping_mul(0x9e37_79b9));
+        oe.checkpoints = false;
         if let Some((b, i, _)) = &o.board {
             oe.board = Some((b.clone(), *i, steps_done));
         }
