@@ -226,7 +226,7 @@ fn c_soft(page: &str, ctx: &mut Ctx, t: &Token) -> i16 {
             ctx.parens += 1;
         }
         ")" | "]" if t.kind == Kind::Punct => ctx.parens -= 1,
-        "<" if ctx.lang == Lang::Wgsl && matches!(prev, Some((_, Kind::Type)) | Some(("var", Kind::Keyword))) => ctx.angle += 1,
+        "<" if ctx.lang == Lang::Wgsl && matches!(prev, Some((_, Kind::Type) | ("var", Kind::Keyword))) => ctx.angle += 1,
         ">" | ">>" if ctx.angle > 0 => ctx.angle -= text.len() as i32,
         "?" if operand && ctx.lang != Lang::Css => {
             ctx.ternary += 1;

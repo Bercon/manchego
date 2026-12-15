@@ -205,7 +205,7 @@ pub fn clone_groups(state: &SearchState, rand: Option<&mut Rng>) -> Vec<Vec<(usi
 /// The same weighing as links(): a run with n copies weighs 1/(n-1) per pair.
 pub fn js_partners(template: &str, vars: usize) -> Vec<Vec<usize>> {
     // the template's tokens, a hole as Err(variable)
-    let mut toks: Vec<std::result::Result<&str, usize>> = Vec::new();
+    let mut toks: Vec<Result<&str, usize>> = Vec::new();
     let mut rest = template;
     while let Some(i) = rest.find("$MJ") {
         toks.extend(tokens(&rest[..i]).into_iter().map(Ok));

@@ -18,9 +18,7 @@ pub fn reuse_dead_vars(m: &mut Module) -> usize {
 fn check_binding(m: &Module, decl: Id, uses: &[Id]) {
     let r = Resolver::new(m, &m.decls).expect("reuse: resolve");
     let sym = r.locals.iter().find(|s| s.decl() == decl).expect("reuse: declaration lost");
-    if !uses.iter().all(|u| sym.nodes.contains(u)) {
-        panic!("GLSL variable reuse: uses merged into '{}' bind elsewhere (reuse bug)", sym.name);
-    }
+    assert!(uses.iter().all(|u| sym.nodes.contains(u)), "GLSL variable reuse: uses merged into '{}' bind elsewhere (reuse bug)", sym.name);
 }
 
 fn merge_one(m: &mut Module) -> bool {

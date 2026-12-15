@@ -531,7 +531,7 @@ impl SearchState {
         });
         let forced = if search { forced } else { vec![] };
         let terms = if search { whole_term_groups(m) } else { vec![] };
-        let operands = if search { swappable_binaries(m)? } else { vec![] };
+        let operands = if search { swappable_binaries(m) } else { vec![] };
         // a flip would break a term chain
         let operands: Vec<Id> = operands.into_iter().filter(|n| !terms.iter().any(|g| g.contains(n))).collect();
 
@@ -1448,7 +1448,7 @@ impl SearchState {
             if (0..self.js_names.len()).any(|v| self.js_fixed(v) && (self.js_names[v] == a || self.js_names[v] == b)) {
                 return;
             }
-            for n in self.js_names.iter_mut() {
+            for n in &mut self.js_names {
                 if *n == a {
                     *n = b;
                 } else if *n == b {
@@ -1729,7 +1729,7 @@ pub fn toggle_comma(m: &mut Module, b: Id) {
     }
 }
 
-pub(crate) fn swappable_binaries(m: &Module) -> Result<Vec<Id>> {
+pub(crate) fn swappable_binaries(m: &Module) -> Vec<Id> {
     let all: Vec<Id> = m.decls.iter().flat_map(|&d| walk(m, d)).collect();
     // with matrices, only a * whose operands are known not to be matrices may swap
     let mut scalar_mul = None;
@@ -1759,7 +1759,7 @@ pub(crate) fn swappable_binaries(m: &Module) -> Result<Vec<Id>> {
         COMMUTATIVE
     };
     let fx = Effects::new(m, &m.decls);
-    Ok(all
+    all
         .into_iter()
         .filter(|n| !loop_conds.contains(n))
         .filter(|&n| match m.node(n) {
@@ -1771,7 +1771,7 @@ pub(crate) fn swappable_binaries(m: &Module) -> Result<Vec<Id>> {
             }
             _ => false,
         })
-        .collect())
+        .collect()
 }
 
 // ---- independent statement runs
@@ -2019,7 +2019,7 @@ fn take_marks(m: &mut Module) -> Vec<(Id, Vec<Vec<Id>>)> {
         let mut kept = Vec::new();
         for &s in &stmts {
             let Node::Mark { group, index } = *m.node(s) else {
-                for (_, members) in open.iter_mut() {
+                for (_, members) in &mut open {
                     members.last_mut().unwrap().push(s);
                 }
                 kept.push(s);
@@ -2690,7 +2690,7 @@ mod tests {
         let js = "function f(a,b,longer,other){return a+b+longer+other}f(1,2,3,4)";
         let script = crate::js::script_names(js, true, &[], &["a".to_string(), "b".to_string()], false, "").unwrap();
         let fixed: Vec<usize> = (0..script.names.len()).filter(|&v| script.fixed[v]).collect();
-        s = s.with_script(Some(script.clone()), 1);
+        s = s.with_script(Some(script), 1);
         s.keep_short = true;
         s.release = 0.5;
         s.init_soft();
@@ -3153,7 +3153,7 @@ void main() {
  1.5, /*@END_ALTERNATIVE*/
  h);");
         let program = Program { lang: Lang::Wgsl, substituted_letters: "Q".into(), script_names: vec![] };
-        let sources = vec![("common".to_string(), String::new()), ("pass".to_string(), src.to_string())];
+        let sources = vec![("common".to_string(), String::new()), ("pass".to_string(), src)];
         let m = minify_program(&program, &sources, &[], None, 1, false).unwrap();
         let s = SearchState::new(m, true, true).unwrap();
         let stmt = s.a.choices.iter().filter(|&&c| crate::glsl::ast::is_stmt_choice(&s.module, c)).count();

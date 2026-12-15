@@ -26,15 +26,11 @@ pub fn files(r: &Report) -> Vec<(String, String)> {
     };
     let bits = |s: usize, e: usize| -> f64 { heat.get(s..e.min(heat.len())).unwrap_or(&[]).iter().filter(|v| v.is_finite()).map(|&v| v as f64).sum() };
     let spans = |id: &str| -> Vec<(usize, usize, String)> {
-        r.layers
-            .iter()
-            .find(|l| l.id == id)
-            .map(|l| match &l.data {
-                LayerData::Spans { spans, .. } => spans.iter().map(|s| (s.start, s.end, s.label.clone())).collect(),
-                LayerData::Names(spans) => spans.iter().map(|s| (s.start, s.end, s.original.clone())).collect(),
-                _ => Vec::new(),
-            })
-            .unwrap_or_default()
+        r.layers.iter().find(|l| l.id == id).map_or_else(Vec::new, |l| match &l.data {
+            LayerData::Spans { spans, .. } => spans.iter().map(|s| (s.start, s.end, s.label.clone())).collect(),
+            LayerData::Names(spans) => spans.iter().map(|s| (s.start, s.end, s.original.clone())).collect(),
+            LayerData::Bytes { .. } => Vec::new(),
+        })
     };
     let names = spans("names");
     let mut coded = spans("copies");

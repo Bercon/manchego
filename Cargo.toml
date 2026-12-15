@@ -24,6 +24,32 @@ ctrlc = "3.5.4"
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 base64 = "0.23.1"
 
+# Lints beyond the defaults: no unsafe code, no leftover debug macros, and the pedantic lints that
+# catch wasted work or dead parameters rather than style. CI fails on any warning (cargo clippy
+# --all-targets -- -D warnings); locally they stay warnings.
+[lints.rust]
+unsafe_code = "forbid"
+unused_qualifications = "warn"
+
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+redundant_clone = "warn"
+implicit_clone = "warn"
+cloned_instead_of_copied = "warn"
+needless_collect = "warn"
+needless_pass_by_ref_mut = "warn"
+unused_self = "warn"
+unnecessary_wraps = "warn"
+manual_assert = "warn"
+map_unwrap_or = "warn"
+explicit_iter_loop = "warn"
+unnested_or_patterns = "warn"
+match_wildcard_for_single_variants = "warn"
+string_lit_as_bytes = "warn"
+ignore_without_reason = "warn"
+
 [patch.crates-io]
 brotli = { path = "vendor/brotli" }
 

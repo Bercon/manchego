@@ -28,7 +28,7 @@ pub fn note(line: &str) {
 
 /// The log so far, emptied.
 pub fn take() -> String {
-    LOG.lock().unwrap().as_mut().map(std::mem::take).unwrap_or_default()
+    LOG.lock().unwrap().as_mut().map_or_else(String::new, std::mem::take)
 }
 
 /// `note!("...", args)`: a line of the build log.

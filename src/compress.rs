@@ -536,7 +536,7 @@ mod tests {
     /// `cargo test --release --lib brotli_timing -- --ignored --nocapture`: ms per stream, stock
     /// and pooled, on one thread and on every thread at once.
     #[test]
-    #[ignore]
+    #[ignore = "a timing, not a check"]
     fn brotli_timing() {
         let pages = pages();
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get());

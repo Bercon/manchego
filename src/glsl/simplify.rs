@@ -355,7 +355,7 @@ fn wgsl_int_literals(m: &mut Module) -> bool {
         }
     };
     let float_ctor = |name: &str| matches!(name, "f32" | "vec2f" | "vec3f" | "vec4f") || name.contains("<f32>") || (name.starts_with("mat") && name.ends_with('f'));
-    let concrete = crate::glsl::tree::Concrete::new(m);
+    let concrete = Concrete::new(m);
     let wgsl_concrete = |m: &Module, e: Id| concrete.is(m, e);
     let mut todo: Vec<Id> = Vec::new();
     for f in functions(m) {
@@ -418,7 +418,7 @@ fn wgsl_constructors(m: &mut Module) -> bool {
         return false;
     }
     // the constants and functions stay as they are below (only constructor names change)
-    let concrete = crate::glsl::tree::Concrete::new(m);
+    let concrete = Concrete::new(m);
     let mut changed = false;
     for f in functions(m) {
         for n in walk(m, fbody(m, f)) {
@@ -652,7 +652,7 @@ fn loop_bound_from_break(m: &mut Module) -> bool {
                 continue;
             };
             let bound = bound_lit.value.to_i128().unwrap() + (cop == "<=") as i128;
-            let i = m.add(Node::Ident { name: name.clone() });
+            let i = m.add(Node::Ident { name });
             let l = m.add(Node::Literal(lit(Dec::from_i64(bound.min(stop) as i64), false)));
             let c = m.add(Node::Binary { op: "<", left: i, right: l });
             if let Node::For { cond, .. } = m.node_mut(lp) {

@@ -296,9 +296,9 @@ fn typed_folds_loop_bounds_and_constant_calls() {
     passes(&src);
     let program = crate::glsl::minify::Program { lang: crate::glsl::ast::Lang::Wgsl, ..Default::default() };
     let m = crate::glsl::minify::minify_program(&program, &[("common".into(), String::new()), ("main".into(), src)], &[], None, 1, false).unwrap();
-    let ops = crate::search::state::swappable_binaries(&m).unwrap();
-    let muls: Vec<_> = ops.iter().filter(|&&n| matches!(m.node(n), crate::glsl::ast::Node::Binary { op: "*", .. })).collect();
-    assert_eq!(muls.len(), 2, "the two scalar products, not m*v");
+    let ops = crate::search::state::swappable_binaries(&m);
+    let muls = ops.iter().filter(|&&n| matches!(m.node(n), crate::glsl::ast::Node::Binary { op: "*", .. })).count();
+    assert_eq!(muls, 2, "the two scalar products, not m*v");
 }
 
 #[test]

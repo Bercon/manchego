@@ -26,8 +26,8 @@ pub fn search_plot(history: &[(usize, usize, usize)], polished: usize, fin: usiz
     let (w, h, left, right, top, bottom) = (860.0, 420.0, 64.0, 150.0, 40.0, 44.0);
     let xmax = (history.last().unwrap().0 as f64).max(1.0);
     let ys: Vec<f64> = history.iter().flat_map(|&(_, b, c)| [b as f64, c as f64]).chain([polished as f64, fin as f64]).collect();
-    let lo = ys.iter().cloned().fold(f64::MAX, f64::min) - 2.0;
-    let hi = ys.iter().cloned().fold(f64::MIN, f64::max) + 2.0;
+    let lo = ys.iter().copied().fold(f64::MAX, f64::min) - 2.0;
+    let hi = ys.iter().copied().fold(f64::MIN, f64::max) + 2.0;
     let x = |s: f64| left + (w - left - right) * s / xmax;
     let y = |v: f64| top + (h - top - bottom) * (hi - v) / (hi - lo);
     let line = |pts: &[(f64, f64)], color: &str, width: u32| {

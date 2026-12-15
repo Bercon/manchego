@@ -418,7 +418,7 @@ pub fn wgsl_literal_as(m: &mut Module, e: Id, ptype: &str) -> Option<Id> {
     }
     let new = match ptype {
         "u32" if !negated => crate::glsl::ast::Literal { value: lit.value.clone(), is_float: false, hex_text: Some(format!("{}u", lit.value.to_i128()?)) },
-        "f32" => crate::glsl::ast::Literal { value: lit.value.clone(), is_float: true, hex_text: None },
+        "f32" => crate::glsl::ast::Literal { value: lit.value, is_float: true, hex_text: None },
         _ => return None,
     };
     let n = m.add(Node::Literal(new));

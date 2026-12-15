@@ -427,9 +427,7 @@ impl Printer {
                     _ => unreachable!(),
                 })
                 .collect();
-            if values.is_empty() {
-                panic!("WGSL switch statements before the first label");
-            }
+            assert!(!values.is_empty(), "WGSL switch statements before the first label");
             if values.len() == 1 && values[0].is_none() {
                 self.emit("default");
             } else {

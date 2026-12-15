@@ -249,7 +249,7 @@ impl Pass {
     fn binary(&mut self, m: &mut Module, e: Id, op: &'static str, l: Id, r: Id) -> Id {
         let (mut lv, mut rv) = (self.literal(m, l), self.literal(m, r));
         // WGSL: an abstract int meeting a float is a float (`3./2` is 1.5)
-        if m.lang == crate::glsl::ast::Lang::Wgsl
+        if m.lang == Lang::Wgsl
             && let (Some(a), Some(b)) = (&mut lv, &mut rv)
             && a.is_float != b.is_float
             && a.hex_text.is_none()

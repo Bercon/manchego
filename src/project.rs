@@ -38,7 +38,7 @@ pub fn float_repr(v: f64) -> String {
     let digits: String = mant.chars().filter(|c| c.is_ascii_digit()).collect();
     let sign = if neg { "-" } else { "" };
     if !(-4..16).contains(&exp) {
-        let m = if digits.len() > 1 { format!("{}.{}", &digits[..1], &digits[1..]) } else { digits.clone() };
+        let m = if digits.len() > 1 { format!("{}.{}", &digits[..1], &digits[1..]) } else { digits };
         return format!("{sign}{m}e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs());
     }
     let n = digits.len() as i32;
@@ -513,9 +513,9 @@ pub fn apply_overrides(doc: &mut Yaml, overrides: &[(String, String)]) -> Result
                 return Err(format!("{what}: a section; give one of its settings ({})", list.iter().map(|k| format!("--{path}.{k}")).collect::<Vec<_>>().join(", ")));
             }
             Some(Yaml::Sequence(_)) => {
-                Yaml::Sequence(value.split(',').map(str::trim).filter(|v| !v.is_empty()).map(|v| scalar(v, None)).collect::<Result<_>>()?)
+                Yaml::Sequence(value.split(',').map(str::trim).filter(|v| !v.is_empty()).map(|v| scalar(v, None)).collect())
             }
-            node => scalar(value, node)?,
+            node => scalar(value, node),
         };
         let mut m = &mut *doc;
         for key in &keys[..keys.len() - 1] {
@@ -534,13 +534,13 @@ pub fn apply_overrides(doc: &mut Yaml, overrides: &[(String, String)]) -> Result
 static STRING: Yaml = Yaml::String(String::new());
 
 /// An override's value: a string as typed where the template has a string, else read as YAML.
-fn scalar(value: &str, node: Option<&Yaml>) -> Result<Yaml> {
+fn scalar(value: &str, node: Option<&Yaml>) -> Yaml {
     if let Some(Yaml::String(_)) = node {
-        return Ok(Yaml::String(value.to_string()));
+        return Yaml::String(value.to_string());
     }
     match serde_yaml_ng::from_str::<Yaml>(value) {
-        Ok(v @ (Yaml::Number(_) | Yaml::Bool(_) | Yaml::String(_))) => Ok(v),
-        _ => Ok(Yaml::String(value.to_string())),
+        Ok(v @ (Yaml::Number(_) | Yaml::Bool(_) | Yaml::String(_))) => v,
+        _ => Yaml::String(value.to_string()),
     }
 }
 

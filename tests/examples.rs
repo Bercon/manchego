@@ -128,7 +128,7 @@ fn minimal_checkpoints() {
     o.checkpoints = Some(dir.clone());
     let all = build(&project, &o).unwrap();
     assert!(dir.join("step_20.json").is_file() && dir.join("step_40.json").is_file());
-    let mut p = o.clone();
+    let mut p = o;
     p.checkpoints = None;
     p.resume = Some(dir.join("step_40.json"));
     p.polish_only = true;

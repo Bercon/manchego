@@ -198,7 +198,7 @@ pub fn parse_literal(tok: &Tok) -> Result<Literal> {
     let text = tok.text.as_str();
     let bad = || format!("WGSL: bad literal {text:?}");
     if tok.kind == Kind::Int {
-        let suffix = text.strip_suffix(['i', 'u']).map(|_| &text[text.len() - 1..]).unwrap_or("");
+        let suffix = text.strip_suffix(['i', 'u']).map_or("", |_| &text[text.len() - 1..]);
         let body = &text[..text.len() - suffix.len()];
         if body.len() > 2 && (body.starts_with("0x") || body.starts_with("0X")) {
             let v = num_bigint::BigUint::parse_bytes(&body.as_bytes()[2..], 16).ok_or_else(bad)?;

@@ -151,7 +151,7 @@ impl Rule {
             }
             self.history[v] = new;
             if self.n == 0 {
-                self.cost_max = self.history.iter().cloned().fold(f64::MIN, f64::max);
+                self.cost_max = self.history.iter().copied().fold(f64::MIN, f64::max);
                 self.n = self.history.iter().filter(|&&h| h == self.cost_max).count();
             }
         }
@@ -291,7 +291,7 @@ pub fn run(state: SearchState, pool: &Pool, o: &Options) -> Run {
     let first = Arc::new(*first);
     let mut best = first.clone();
     let mut best_cost = cost;
-    let mut current = first.clone();
+    let mut current = first;
     let mut rule = Rule::new(o, cost);
     let mut tick = 0;
     let mut history = vec![(0, cost, cost)];
@@ -322,7 +322,7 @@ pub fn run(state: SearchState, pool: &Pool, o: &Options) -> Run {
         rule.update(tick, new);
         tick += 1;
         if improved {
-            best = cand.clone();
+            best = cand;
             best_cost = cand_cost;
             last_improved = g;
         }
@@ -566,12 +566,12 @@ pub fn run_restarts(state: SearchState, pool: &Pool, o: &Options) -> Run {
 
 /// f(item) for every item on `threads` threads, results in order.
 pub fn par_map<T: Sync, R: Send>(items: &[T], threads: usize, f: impl Fn(&T) -> R + Sync) -> Vec<R> {
-    let next = std::sync::atomic::AtomicUsize::new(0);
+    let next = AtomicUsize::new(0);
     let out: Vec<Mutex<Option<R>>> = items.iter().map(|_| Mutex::new(None)).collect();
     std::thread::scope(|s| {
         for _ in 0..threads.max(1).min(items.len().max(1)) {
             s.spawn(|| loop {
-                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let i = next.fetch_add(1, Ordering::Relaxed);
                 if i >= items.len() {
                     return;
                 }

@@ -427,7 +427,7 @@ pub fn script_names(src: &PageSources, aliases: &Aliases) -> Result<std::sync::A
 pub fn has_with_context(js: &str, context: &str) -> bool {
     let compact: String = js.chars().filter(|c| !c.is_whitespace()).collect();
     let pat = format!("with({context})");
-    compact.match_indices(&pat).any(|(i, _)| i == 0 || !strip::is_word(compact.as_bytes()[i - 1]))
+    compact.match_indices(&pat).any(|(i, _)| i == 0 || !is_word(compact.as_bytes()[i - 1]))
 }
 
 /// Inside `with (context)` a script name that is one of the context's properties, or a key the

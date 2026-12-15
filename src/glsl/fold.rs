@@ -110,7 +110,7 @@ impl Folder {
             return self.fold(left);
         }
         if matches!(op, "+" | "-" | "*")
-            && let Some(n) = self.vector_arith(m, e, &whole) {
+            && let Some(n) = Self::vector_arith(m, e, &whole) {
                 return self.fold(n);
             }
         if whole == "float" || whole.starts_with("vec") || whole.starts_with("mat") {
@@ -138,7 +138,7 @@ impl Folder {
         self.ty(m, e).is_some()
     }
 
-    fn sum_chain(&mut self, m: &mut Module, e: Id) -> Option<Id> {
+    fn sum_chain(&self, m: &mut Module, e: Id) -> Option<Id> {
         let mut terms = Vec::new();
         if !self.terms(m, e, 1, &mut terms) {
             return None;
@@ -205,7 +205,7 @@ impl Folder {
         self.ty(m, e).is_some()
     }
 
-    fn product_chain(&mut self, m: &mut Module, e: Id) -> Option<Id> {
+    fn product_chain(&self, m: &mut Module, e: Id) -> Option<Id> {
         let mut factors = Vec::new();
         if !self.factors(m, e, false, &mut factors) {
             return None;
@@ -267,7 +267,7 @@ impl Folder {
     }
 
     /// The n f32 literals of a float literal or a vecN constructor of literals.
-    fn literal_components(&self, m: &Module, e: Id, n: usize) -> Option<Vec<Literal>> {
+    fn literal_components(m: &Module, e: Id, n: usize) -> Option<Vec<Literal>> {
         if let Some(l) = literal_value(m, e) {
             return Some(vec![l; n]);
         }
@@ -280,14 +280,14 @@ impl Folder {
         None
     }
 
-    fn vector_arith(&mut self, m: &mut Module, e: Id, whole: &str) -> Option<Id> {
+    fn vector_arith(m: &mut Module, e: Id, whole: &str) -> Option<Id> {
         if !whole.starts_with("vec") {
             return None;
         }
         let n: usize = whole[whole.len() - 1..].parse().ok()?;
         let Node::Binary { op, left, right } = m.node(e).clone() else { unreachable!() };
-        let a = self.literal_components(m, left, n)?;
-        let b = self.literal_components(m, right, n)?;
+        let a = Self::literal_components(m, left, n)?;
+        let b = Self::literal_components(m, right, n)?;
         if op == "/" {
             return None;
         }
@@ -300,7 +300,7 @@ impl Folder {
     }
 
     /// min / max / abs / floor / ceil / fract / clamp / step / sign of float literals.
-    fn builtin_literals(&mut self, m: &mut Module, e: Id) -> Option<Id> {
+    fn builtin_literals(m: &mut Module, e: Id) -> Option<Id> {
         let Node::Call { callee, args } = m.node(e) else { unreachable!() };
         let name = m.type_name(*callee).to_string();
         let lits: Option<Vec<Literal>> = args.iter().map(|&a| literal_value(m, a)).collect();
@@ -339,7 +339,7 @@ impl Folder {
     }
 
     fn call(&mut self, m: &mut Module, e: Id) -> Id {
-        if let Some(n) = self.builtin_literals(m, e) {
+        if let Some(n) = Self::builtin_literals(m, e) {
             return self.fold(n);
         }
         let Node::Call { callee, args } = m.node(e).clone() else { unreachable!() };
@@ -382,7 +382,7 @@ impl Folder {
             return self.fold(c);
         }
         let c = m.deep_copy(base);
-        let letters: String = picks.iter().map(|&k| "xyzw".as_bytes()[k as usize] as char).collect();
+        let letters: String = picks.iter().map(|&k| b"xyzw"[k as usize] as char).collect();
         let x = m.add(Node::Member { expr: c, name: letters });
         self.fold(x)
     }
@@ -415,7 +415,7 @@ impl Folder {
             let bt = self.ty(m, inner_base);
             if let (Some(outer), Some(inner), Some(bt)) = (outer, inner, bt)
                 && crate::glsl::types::vec_size(&bt) > 1 && (*outer.iter().max().unwrap() as usize) < inner.len() {
-                    let letters: String = outer.iter().map(|&k| "xyzw".as_bytes()[inner[k as usize] as usize] as char).collect();
+                    let letters: String = outer.iter().map(|&k| b"xyzw"[inner[k as usize] as usize] as char).collect();
                     let x = m.add(Node::Member { expr: inner_base, name: letters });
                     return self.fold(x);
                 }

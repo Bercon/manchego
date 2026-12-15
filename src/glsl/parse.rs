@@ -1353,7 +1353,7 @@ impl<'a> Parser<'a> {
             return Ok(e);
         }
         if tok.kind == Kind::Ident {
-            let name = tok.text.clone();
+            let name = tok.text;
             if is_keyword(&name) && !is_builtin_type(&name) && name != "true" && name != "false" {
                 return self.error("expected an expression");
             }

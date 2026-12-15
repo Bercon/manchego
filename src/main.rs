@@ -361,7 +361,7 @@ fn run(args: Args) {
     if let Some(req) = export_req {
         // a Ctrl+C that stopped the search doesn't stop the export
         manchego::search::optimizer::STOP.store(false, std::sync::atomic::Ordering::Relaxed);
-        ok(manchego::export::export(&out.page, &export_cfg, &req, &manchego::search::optimizer::stopped));
+        ok(export::export(&out.page, &export_cfg, &req, &manchego::search::optimizer::stopped));
     }
 }
 

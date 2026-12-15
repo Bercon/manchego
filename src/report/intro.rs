@@ -192,9 +192,9 @@ fn region_docs(report: &Report, r: usize) -> Vec<(usize, bool)> {
             .collect(),
         Lang::Glsl | Lang::Wgsl => {
             let mine = |d: &super::Doc, part: &str| roles(d).iter().any(|r| r == part || *r == format!("{part} template"));
-            let own: Vec<(usize, bool)> = docs.clone().filter(|(_, d)| mine(d, &region.label)).map(|(n, _)| (n, true)).collect();
+            let own = docs.clone().filter(|(_, d)| mine(d, &region.label)).map(|(n, _)| (n, true));
             let common = docs.clone().filter(|(_, d)| region.label != "common shader" && mine(d, "common shader")).map(|(n, _)| (n, false));
-            let all: Vec<(usize, bool)> = own.into_iter().chain(common).collect();
+            let all: Vec<(usize, bool)> = own.chain(common).collect();
             if all.is_empty() { docs.filter(|(_, d)| d.lang == region.lang).map(|(n, _)| (n, false)).collect() } else { all }
         }
         Lang::Yaml => vec![],

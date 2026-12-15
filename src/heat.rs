@@ -317,7 +317,7 @@ mod timing {
     use super::*;
     /// `cargo test --release --lib heat_timing -- --ignored --nocapture`
     #[test]
-    #[ignore]
+    #[ignore = "a timing, not a check"]
     fn heat_timing() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots");
         let pages: Vec<Vec<u8>> = std::fs::read_dir(dir).unwrap().map(|e| { let b = std::fs::read(e.unwrap().path()).unwrap(); b[b.iter().position(|&c| c == b'\n').unwrap() + 1..].to_vec() }).filter(|p| p.len() > 8000).collect();
