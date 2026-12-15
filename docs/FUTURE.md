@@ -142,8 +142,8 @@ question; only what survives gets a couple of full builds from the start.
 6. **The experimental features in long walks.** Kicks, heat-targeted moves and copy-linked moves
    were judged on short builds or one long search. Resume the 100k checkpoints for 50k steps with
    each on, against plain steps at equal time. Cheap: no code to write.
-7. **Fewer neutral moves.** With costs in bits fewer candidates tie; accept the remaining ties
-   with probability 1, 0.5 and 0.1 from the 50k checkpoints. A setting and a short benchmark.
+7. ~~Fewer neutral moves.~~ Measured: accepting ties with probability 0.5 or 0.1 left the search
+   10–17 bytes bigger over 27 builds ([EXPERIMENTS.md](EXPERIMENTS.md)).
 8. ~~Walks on different encoder settings.~~ Skipped: earlier fresh builds on other encoder
    settings found none better than the default `p3_1000`, so this waits until a search change
    makes it worth asking again.
