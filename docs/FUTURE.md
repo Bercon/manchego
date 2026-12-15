@@ -20,8 +20,10 @@ builds then check that the result holds from the start.
   more walks than they finish: 16 walks at 2 threads each, halved to 8 at 4 threads after 25–50k
   steps, or the worse half replaced by copies of the better half on new seeds. Copies of the best
   walk that were partly randomized fell far behind ([EXPERIMENTS.md](EXPERIMENTS.md)); plain copies
-  on new seeds are untested. Depth still beats breadth at equal time, so the early walks must be
-  cheap.
+  on new seeds were tested at 50k steps: the best walk ended about 1 byte per build ahead at 200k,
+  a lead that shrank with the steps, and the final pages were even ([EXPERIMENTS.md](EXPERIMENTS.md)).
+  So pruning alone gives little; what is left to test is whether 16 cheap early walks find better
+  funnels than 8. Depth still beats breadth at equal time, so the early walks must be cheap.
 - **A schedule over the steps.** The search doesn't have to work the same way throughout: coarse
   and fast at first (several moves per candidate, more walks, below), then single moves. Annealing,
   a schedule on what is accepted, lost to DLAS; a schedule on what is tried hasn't been tested.
