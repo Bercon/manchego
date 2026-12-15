@@ -273,6 +273,22 @@ def repo_url():
     return f'https://github.com/{m.group(1)}' if m else None
 
 
+def logo_svg():
+    """docs/manchego.svg, the wedge of manchego, on one line for inlining"""
+    svg = open(os.path.join(ROOT, 'docs', 'manchego.svg'), encoding='utf-8').read()
+    svg = re.sub(r'<!--.*?-->', '', svg, flags=re.S)
+    svg = ''.join(line.strip() for line in svg.splitlines())
+    return svg.replace(' width="62" height="46"', ' aria-hidden="true"', 1)
+
+
+def logo_icon():
+    """The logo as a data URL for the tab's icon"""
+    svg = logo_svg().replace(' aria-hidden="true"', '').replace('"', "'")
+    for c, q in (('%', '%25'), ('#', '%23'), ('<', '%3C'), ('>', '%3E')):
+        svg = svg.replace(c, q)
+    return 'data:image/svg+xml,' + svg
+
+
 def index_html(index):
     """The release folder's front page: every example with its size, its build and its files."""
     from html import escape as e
@@ -300,31 +316,34 @@ def index_html(index):
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Manchego examples</title>
+<link rel="icon" href="{logo_icon()}">
 <style>
-:root {{ color-scheme: dark; --bg: #121314; --panel: #191a1b; --line: #2a2b2c; --fg: #bbbebf; --muted: #8c8c8c; --accent: #3994bc;
+:root {{ color-scheme: dark; --bg: #0f0f0f; --panel: #141414; --line: #262626; --fg: #c4c4c4; --muted: #8a8a8a; --accent: #f7b400;
   --mono: Consolas, "Cascadia Code", ui-monospace, Menlo, monospace; --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }}
-body {{ margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 var(--sans); }}
+body {{ margin: 0; background: radial-gradient(1200px 500px at 50% -200px, rgba(247, 180, 0, .10), transparent), var(--bg); color: var(--fg); font: 15px/1.5 var(--sans); }}
 main {{ max-width: 1100px; margin: 0 auto; padding: 32px 20px 48px; }}
-h1 {{ margin: 0 0 6px; font-size: 26px; color: #e6e6e6; }} h1 span {{ color: var(--accent); }}
+h1 {{ display: flex; align-items: center; gap: 12px; margin: 0 0 6px; font-size: 26px; color: #eee; }} h1 svg {{ width: 40px; height: 30px; flex: none; }}
 .lead {{ margin: 0 0 8px; color: var(--muted); max-width: 70ch; }}
 a {{ color: var(--accent); }}
 .grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }}
-article {{ display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }}
-h2 {{ margin: 0 0 6px; font-size: 18px; color: #e6e6e6; }}
+article {{ display: flex; flex-direction: column; background: linear-gradient(180deg, #171511, var(--panel)); border: 1px solid rgba(247, 180, 0, .18);
+  border-top: 3px solid rgba(247, 180, 0, .5); border-radius: 10px; padding: 16px 18px; }}
+article:hover {{ border-color: rgba(247, 180, 0, .5); border-top-color: rgba(247, 180, 0, .75); }}
+h2 {{ margin: 0 0 6px; font-size: 18px; color: #eee; }}
 .about {{ margin: 0 0 12px; color: var(--muted); font-size: 14px; flex: 1; }}
-.size {{ margin: 0 0 12px; }} .orig {{ margin: -10px 0 12px; color: var(--muted); font-size: 13px; }} .size b {{ font: 600 22px var(--mono); color: #e6e6e6; font-variant-numeric: tabular-nums; }}
-.size span {{ margin-left: 6px; font-size: 13px; }} .good {{ color: #7ee787; }} .bad {{ color: #ff7b72; }}
+.size {{ margin: 0 0 12px; }} .orig {{ margin: -10px 0 12px; color: var(--muted); font-size: 13px; }} .size b {{ font: 600 22px var(--mono); color: var(--accent); font-variant-numeric: tabular-nums; }}
+.size span {{ margin-left: 6px; font-size: 13px; }} .good {{ color: var(--accent); }} .bad {{ color: #d73d32; }}
 .links {{ display: flex; gap: 8px; margin: 0 0 10px; }}
 .links a {{ padding: 4px 12px; border: 1px solid var(--line); border-radius: 6px; text-decoration: none; color: var(--fg); }}
-.links a:hover {{ border-color: var(--muted); }} .links a.main {{ background: #297aa0; border-color: var(--accent); color: #fff; }}
-.links a.main:hover {{ background: #3994bc; }}
+.links a:hover {{ border-color: var(--muted); }} .links a.main {{ background: transparent; border-color: var(--accent); color: var(--accent); }}
+.links a.main:hover {{ background: var(--accent); color: #0f0f0f; }}
 h3 {{ margin: 28px 0 12px; font-size: 13px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }}
 footer {{ margin-top: 28px; color: var(--muted); font-size: 13px; }}
 </style>
 </head>
 <body>
 <main>
-<h1><span>&#9670;</span> Manchego examples</h1>
+<h1>{logo_svg()} Manchego examples</h1>
 <p class="lead">1 KB and 4 KB intros packed by {repo_link}. <b>Run it</b> opens the packed page in your browser;
 the <b>Report</b> shows where every bit goes; the <b>.cmd</b> is the self-extracting entry for Windows.
 The pages are rebuilt on every change, while the table in README.md isn't, so its sizes may differ slightly from these.</p>

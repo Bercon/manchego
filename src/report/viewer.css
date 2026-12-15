@@ -1,12 +1,12 @@
 :root {
-  /* VS Code's Dark 2026 theme (extensions/theme-defaults/themes/2026-dark.json): its editor,
-     side bar, widget and border colours, its blue accent and selection, its syntax colours */
+  /* Manchego: near-black and greys, the cheese's yellow as the accent, paprika red for what's over */
   color-scheme: dark;
-  --bg: #121314; --panel: #191a1b; --panel2: #202122; --line: #2a2b2c; --fg: #bbbebf; --muted: #8c8c8c;
-  --accent: #3994bc; --accent-fg: #ffffff; --button: #297aa0; --line-hl: #242526;
-  --sel: rgba(39, 103, 130, .87); --sel-line: #3994bc; --sel-near: rgba(39, 103, 130, .4);
-  --k-kw: #ff7b72; --k-type: #ff7b72; --k-builtin: #d2a8ff; --k-id: #c9d1d9; --k-num: #79c0ff; --k-str: #a5d6ff;
-  --k-punct: #bbbebf; --k-tag: #7ee787; --k-attr: #79c0ff; --k-dir: #ff7b72; --k-comment: #8b949e; --k-text: #bbbebf;
+  --bg: #0f0f0f; --panel: #141414; --panel2: #1c1c1c; --line: #262626; --fg: #c4c4c4; --muted: #8a8a8a;
+  --accent: #f7b400; --accent-fg: #0f0f0f; --button: #f7b400; --line-hl: #1a1a1a;
+  --accent-soft: rgba(247, 180, 0, .12); --accent-line: rgba(247, 180, 0, .45); --good: #f7b400; --bad: #d73d32;
+  --sel: rgba(247, 180, 0, .26); --sel-line: #f7b400; --sel-near: rgba(247, 180, 0, .11);
+  --k-kw: #f7b400; --k-type: #ffcf4d; --k-builtin: #e8a33c; --k-id: #d6d6d6; --k-num: #ff8a65; --k-str: #9fcf8a;
+  --k-punct: #8a8a8a; --k-tag: #f7b400; --k-attr: #ffcf4d; --k-dir: #d73d32; --k-comment: #666666; --k-text: #c4c4c4;
   --hws: rgba(255, 255, 255, .06); --hws-fg: rgba(139, 148, 158, .55);
   --name-bg: rgba(139, 148, 158, .14); --name-fg: #a0a6ad; --name-line: rgba(139, 148, 158, .35);
   --wrap-bar: rgba(139, 148, 158, .3);
@@ -23,20 +23,22 @@ button, input { font: inherit; color: inherit; }
 kbd { font: 11px var(--mono); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 3px; padding: 0 4px; background: var(--panel2); }
 
 .top { position: sticky; top: 0; z-index: 7; flex: none; display: flex; align-items: center; gap: 16px; padding: 8px 14px;
-  background: var(--panel); border-bottom: 1px solid var(--line); }
+  background: linear-gradient(180deg, #1a1608, var(--panel)); border-bottom: 1px solid var(--accent-line); }
 .brand { font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.logo { color: var(--accent); }
+.logo svg { display: block; width: 22px; height: 16px; }
+.brand { display: flex; align-items: center; gap: 8px; }
+.logo { flex: none; } #title { overflow: hidden; text-overflow: ellipsis; }
 .stats { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; }
-.stat { display: inline-flex; align-items: baseline; gap: 6px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel2); white-space: nowrap; }
+.stat { display: inline-flex; align-items: baseline; gap: 6px; padding: 2px 8px; border: 1px solid rgba(247, 180, 0, .25); border-radius: 999px; background: var(--panel2); white-space: nowrap; }
 .stat b { font: 600 12px var(--mono); font-variant-numeric: tabular-nums; }
 .stat span { color: var(--muted); font-size: 12px; }
 .stat { cursor: default; }
-.stat b.good { color: #7ee787; } .stat b.bad { color: #ff7b72; }
+.stat b.good { color: var(--good); } .stat b.bad { color: var(--bad); }
 .stat .stat-sep { align-self: stretch; width: 1px; margin: 2px 2px; background: var(--line); }
 .stat .info { align-self: center; margin-left: -2px; }
 .actions button, .seg button { border: 1px solid var(--line); background: var(--panel2); padding: 3px 10px; border-radius: 6px; cursor: pointer; }
 .actions button:hover, .seg button:hover { border-color: var(--muted); }
-.actions button.done { background: var(--button); color: var(--accent-fg); border-color: var(--accent); }
+.actions button.done { background: var(--button); color: var(--accent-fg); border-color: var(--accent); font-weight: 600; }
 
 .app { position: relative; display: grid; grid-template-columns: var(--side, 300px) minmax(0, 1fr); flex: 1; min-height: 0; }
 /* the side panel hidden (the menu button) */
@@ -60,7 +62,7 @@ kbd { font: 11px var(--mono); border: 1px solid var(--line); border-bottom-width
 .seg button { border-radius: 0; margin-left: -1px; padding: 2px 9px; }
 .seg button:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
 .seg button:last-child { border-radius: 0 6px 6px 0; }
-.seg button.on { background: var(--button); color: var(--accent-fg); border-color: var(--button); position: relative; }
+.seg button.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); position: relative; }
 #find, #dict { width: 100%; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); font-family: var(--mono); }
 #find:focus, #dict:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .find-nav { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
