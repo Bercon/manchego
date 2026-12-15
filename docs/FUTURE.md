@@ -101,9 +101,7 @@ builds then check that the result holds from the start.
 
 ## Build speed
 
-- **Use every thread outside the search.** The search keeps 93–97% of the threads busy, but a build
-  spends about 2 s in the passes on one thread and about 3 s polishing with gaps (INCENDIUM and
-  core_critical). Noticeable on short builds.
+- **Use every thread outside the search** (plan item 10 has the measurements and the steps).
 
 ## Features
 
@@ -150,8 +148,29 @@ question; only what survives gets a couple of full builds from the start.
    makes it worth asking again.
 9. ~~Many walks at first, then the best.~~ Skipped: pruning to the better half gave about 1 byte
    per build ([EXPERIMENTS.md](EXPERIMENTS.md)).
-10. **Threads outside the search** (Build speed, above). About 5 s of a short build run mostly on
-    one thread; it matters for `--steps 10k` builds, not for the size.
+10. **Threads outside the search** (not started; to be done after review). A `--steps 10k` build
+    of a 4K intro takes about 45 s, of which about 5 s is outside the walks, much of it on a few
+    of the 32 threads:
+    - **Before the walks, about 2–2.5 s:** a `--no-search` build of INCENDIUM takes 2.5 s using
+      9.2 s of CPU, so about 4 threads on average. It holds the passes that compress candidates
+      one after another: the measured passes (`float-loops` and the like, each a few candidate
+      pages), the script compressor's four variants (with and without sequences and joined
+      declarations) and the WebGL alias choice. Each of those is a handful of independent pages,
+      so costing them with the search's pool (or `polish::par_map`) at once would take most of it
+      to one compression's time.
+    - **The consistent start and the quick polish, about 2.5 s on INCENDIUM:** already parallel
+      (about 22 threads busy); their rounds end with improving moves applied and costed one at a
+      time, which could be costed together in a second parallel round.
+    - **After the walks, 1.3–2.9 s:** the written file's twenty streams (both modes, ten block
+      sizes, `compress::compress_page`) are compressed one after another, about 0.3 s; the heat
+      map, the report and the debug pages are written after that on one thread. The streams in
+      parallel, and the report's heat map beside them.
+    - **The walks' tail:** walks end their steps at different times; the last ones run on few
+      threads. Small.
+
+    The measure is the wall time of `--steps 10k` builds of the nine examples, which should drop
+    by about 3 s each with the sizes unchanged byte for byte (every one of these is
+    deterministic).
 11. ~~Encoder settings swept on the finished page.~~ Measured: on the 27 final pages (200k
     checkpoints, wide polish), none of 125 settings beat the default on any page
     ([EXPERIMENTS.md](EXPERIMENTS.md)).
