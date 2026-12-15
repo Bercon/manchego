@@ -5,6 +5,6 @@ parameters: "parameters.yaml"
 shaders:
     common: "common.glsl"
     scene: "scene.glsl"
-output: {dir: "build", name: "minimal"}
+output: {dir: "build", name: "minimal", title: "Minimal"}
 budget: 1024
 export: {start: click, duration: 60, width: 1280, height: 720}

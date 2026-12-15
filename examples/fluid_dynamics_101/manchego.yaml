@@ -3,7 +3,7 @@ js:
     main: "src/intro.js"
 shaders:
     scene: "src/scene.glsl"
-output: {dir: "build", name: "fluid_dynamics_101"}
+output: {dir: "build", name: "fluid_dynamics_101", title: "Fluid Dynamics 101"}
 source:
     webgl_context: p
 opt:

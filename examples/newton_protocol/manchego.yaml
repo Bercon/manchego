@@ -8,7 +8,7 @@ shaders:
     scene: "src/scene.glsl"
     blur: "src/blur.glsl"
     post: "src/post.glsl"
-output: {dir: "build", name: "newton_protocol"}
+output: {dir: "build", name: "newton_protocol", title: "Newton Protocol"}
 source:
     webgl_context: gl
 opt:

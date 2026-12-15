@@ -698,7 +698,7 @@ pub fn finish_build(project: &Project, o: &Options, p: Prepared, searched: Optio
     let heat = compress::MODES.iter().map(|&m| crate::heat::heat(payload.as_bytes(), m)).min_by_key(|h| h.stream_bytes);
     let files = report_files(project, if program.lang == Lang::Wgsl { crate::report::Lang::Wgsl } else { crate::report::Lang::Glsl })?;
     let intro = crate::report::intro::Intro {
-        title: &project.name,
+        title: &project.title,
         src: &src,
         page: &payload,
         parts: &part_names,

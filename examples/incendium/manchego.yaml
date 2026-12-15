@@ -16,7 +16,7 @@ shaders:
     restrict: "src/wgsl/restrict.wgsl"
     solve: "src/wgsl/solve.wgsl"
     interpolate: "src/wgsl/interpolate.wgsl"
-output: {dir: "build", name: "incendium"}
+output: {dir: "build", name: "incendium", title: "INCENDIUM"}
 source:
     substituted_letters: ZWXYQ
 opt:

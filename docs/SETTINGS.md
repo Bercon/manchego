@@ -9,7 +9,7 @@ All of manchego's settings in one place: the keys of the project file (`manchego
 - [How settings work](#how-settings-work)
 - [Command line](#command-line): `PROJECT`, `--<setting>`, `--steps`, `--no-search`, `--polish`, `--no-polish`, `--seed`, `--walks`, `--queue`, `--threads`, `--clean`, `--quiet`, `--verbose`, `--debug`, `--checkpoints`, `--resume`
 - [Project and sources](#project-and-sources): `api`, `budget`, `parameters`, `html`, `js`, `shaders`
-- [output](#output): `dir`, `name`, `bootstrap`
+- [output](#output): `dir`, `name`, `title`, `bootstrap`
 - [source](#source): `substituted_letters`, `names`, `webgl_context`, `js_pure_calls`
 - [opt](#opt): `js.*`, `html.minify`, `skip_passes`, `skip_moves`, `keep_short_names`, `short_name_release`, `group_local_names`, `local_group_moves`, `clone_names`, `literal_spellings`, `webgl_aliases`
 - [brotli](#brotli): `zopfli_passes`, `zopfli_candidates`, `refine_iterations`
@@ -160,6 +160,10 @@ Default `build`. The output folder. The build writes these files:
 ### `output.name`
 
 Default `intro`. The file name without `.cmd`; no `/` or `\`.
+
+### `output.title`
+
+Default empty: the same as `output.name`. The intro's name as people read it, with spaces, capitals and punctuation (`Knits & Sips`), for the report's heading and its browser tab. The file names keep using `output.name`.
 
 ### `output.bootstrap`
 
@@ -548,7 +552,7 @@ One token has one value. When the shaders and the script need different values, 
 | `budget` | `4096` | [Project and sources](#budget) |
 | `parameters` | none | [Project and sources](#parameters) |
 | `html`, `js`, `shaders` | required | [Project and sources](#html) |
-| `output.dir`, `.name`, `.bootstrap` | `build`, `intro`, `cmd` | [output](#output) |
+| `output.dir`, `.name`, `.title`, `.bootstrap` | `build`, `intro`, empty, `cmd` | [output](#output) |
 | `source.substituted_letters` | `""` | [source](#sourcesubstituted_letters) |
 | `source.names` | none | [source](#sourcenames) |
 | `source.webgl_context` | `g` | [source](#sourcewebgl_context) |

@@ -8,7 +8,7 @@ shaders:
     blur: "src/blur.glsl"
     combine: "src/combine.glsl"
     post: "src/post.glsl"
-output: {dir: "build", name: "core_critical"}
+output: {dir: "build", name: "core_critical", title: "Core Critical"}
 source:
     webgl_context: gl
 opt:

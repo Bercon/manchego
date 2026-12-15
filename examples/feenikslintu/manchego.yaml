@@ -15,7 +15,7 @@ shaders:
     restrict: "src/wgsl/restrict.wgsl"
     solve: "src/wgsl/solve.wgsl"
     interpolate: "src/wgsl/interpolate.wgsl"
-output: {dir: "build", name: "feenikslintu"}
+output: {dir: "build", name: "feenikslintu", title: "Feenikslintu"}
 source:
     substituted_letters: ZWXYQ
 opt:

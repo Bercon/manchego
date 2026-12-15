@@ -3,6 +3,6 @@ js:
     main: "src/intro.js"
 shaders:
     scene: "src/scene.glsl"
-output: {dir: "build", name: "kornell_box"}
+output: {dir: "build", name: "kornell_box", title: "Kornell Box"}
 budget: 1024
 export: {start: click, duration: 77}  # no audio: the clock starts at the click

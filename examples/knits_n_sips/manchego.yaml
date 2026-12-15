@@ -5,7 +5,7 @@ shaders:
     common: "src/common.glsl"
     scene: "src/scene.glsl"
     post: "src/post.glsl"
-output: {dir: "build", name: "knits_n_sips"}
+output: {dir: "build", name: "knits_n_sips", title: "Knits & Sips"}
 source:
     webgl_context: gl
 opt:

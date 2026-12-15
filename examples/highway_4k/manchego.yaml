@@ -4,7 +4,7 @@ js:
 shaders:
     scene: "src/scene.glsl"
     post: "src/post.glsl"
-output: {dir: "build", name: "highway_4k"}
+output: {dir: "build", name: "highway_4k", title: "Highway 4k"}
 source:
     webgl_context: gl
 opt:

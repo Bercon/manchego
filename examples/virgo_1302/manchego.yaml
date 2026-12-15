@@ -8,7 +8,7 @@ shaders:
     merge: "src/merge.glsl"
     render: "src/render.glsl"
     blur: "src/blur.glsl"
-output: {dir: "build", name: "virgo_1302"}
+output: {dir: "build", name: "virgo_1302", title: "VIRGO 1302"}
 source:
     webgl_context: gl
 opt:

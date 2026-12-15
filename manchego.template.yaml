@@ -40,6 +40,9 @@ output:
     # The file name, without .cmd (or .html.br).
     name: "intro"
 
+    # The intro's name as people read it, shown in the report; empty: the file name.
+    title: ""
+
     # The entry: cmd, the self-extracting <name>.cmd (the Brotli page behind a one-line Windows
     # bootstrap); cmd_safe and cmd_safe_if, also <name>_safe.cmd, whose header returns to the
     # console it was started from (6 bytes bigger; two variants of the header); none, the Brotli

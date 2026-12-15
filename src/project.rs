@@ -580,6 +580,8 @@ impl Default for AliasesConfig {
 pub struct OutputConfig {
     pub dir: String,
     pub name: String,
+    /// the intro's name as people read it, for the report (empty: the name)
+    pub title: String,
     /// cmd: the self-extracting <name>.cmd; cmd_safe / cmd_safe_if: also <name>_safe.cmd, which
     /// returns to the console it was started from; none: the Brotli stream as <name>.html.br, for
     /// a compo that takes the compressed page as the entry
@@ -588,7 +590,7 @@ pub struct OutputConfig {
 
 impl Default for OutputConfig {
     fn default() -> OutputConfig {
-        OutputConfig { dir: "build".into(), name: "intro".into(), bootstrap: "cmd".into() }
+        OutputConfig { dir: "build".into(), name: "intro".into(), title: String::new(), bootstrap: "cmd".into() }
     }
 }
 
@@ -763,7 +765,10 @@ pub struct Project {
     pub js_compress_variants: bool,
     pub aliases: AliasConfig,
     pub out_dir: PathBuf,
+    /// the output files' name: <name>.cmd, <name>_report.html, ...
     pub name: String,
+    /// the intro's name as the report shows it (output.title, else the name)
+    pub title: String,
     /// the entry: <name>.cmd behind the bootstrap (true), or the bare stream as <name>.html.br
     pub bootstrap: bool,
     /// also <name>_safe.cmd, with this header (compress::META or META_IF)
@@ -1047,6 +1052,7 @@ impl Project {
             js_compress_variants: opt.js.compress_variants,
             aliases,
             out_dir: root.join(&cfg.output.dir),
+            title: if cfg.output.title.is_empty() { cfg.output.name.clone() } else { cfg.output.title },
             name: cfg.output.name,
             bootstrap,
             safe,
