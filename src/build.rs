@@ -367,6 +367,11 @@ pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o:
         if let Some(spec) = &o.merge {
             starts = merge_starts(starts, spec, o.merge_rule, &search_cost, so.seed)?;
         }
+        if let Ok(path) = std::env::var("MANCHEGO_HEAT_CREDIT") {
+            let best = starts.iter().min_by_key(|s| search_cost.cost(&mut (*s).clone())).unwrap();
+            let label = std::env::var("MANCHEGO_HEAT_LABEL").unwrap_or_default();
+            crate::search::credit::measure(best, &search_cost, o.search.threads, &path, &label)?;
+        }
     }
     let (mut runs, w) = if o.polish_only {
         // the checkpoint's walks as they are, for the polish

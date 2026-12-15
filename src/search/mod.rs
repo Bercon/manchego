@@ -3,6 +3,7 @@
 pub mod optimizer;
 pub mod checkpoint;
 pub mod clones;
+pub mod credit;
 pub mod merge;
 pub mod polish;
 pub mod profile;

@@ -39,14 +39,6 @@ builds then check that the result holds from the start.
   the child and for each parent, it beats them consistently. Checkpoints at 100k make it cheap.
 - **Large neighbourhood search on linked groups:** all options of a small group (two loop counters'
   names, a run of statements) tried exhaustively at once.
-- **Several moves per compression.** Brotli is 90–94% of a candidate's time, and every candidate is
-  one compression for one move. A candidate could carry several moves on separate parts of the
-  page instead. The heat map gives each byte's cost in Brotli's parse, so each move's change can be
-  read from its own bytes, and only the moves whose bytes got cheaper are kept, checked together
-  by one more compression. Moves interact through copies (a change can make a copy elsewhere
-  cheaper or dearer), so the credit is only an estimate; the check keeps the cost exact. First
-  measure on checkpoints how well a move's credit in a batch predicts its cost alone. Early in the
-  search, big batches would take the leaps; later, small ones or single moves.
 - **A cheap cost to screen candidates.** Quality 9 or 10 ranked candidates too badly to replace
   quality 11 (rank correlation 0.36–0.88), but it could screen: draw several moves, rank them
   cheaply, and compress only the best at quality 11. Worth it only if the screening costs much less
@@ -130,12 +122,8 @@ question; only what survives gets a couple of full builds from the start.
    the most common order of repeated statement pairs. Each is a start pass, so `--no-search`
    builds measure it without seed noise in seconds; then 20k-step builds on three seeds check that
    the search keeps the gain. Cheap, deterministic, and it helps every build length.
-3. **Measure the heat credit, then several moves per compression** (Search, above). The biggest
-   possible speed-up: Brotli is 90–94% of a step. First, on the checkpoints and with no search
-   change: apply k random moves (k = 2, 4, 8) to matured states, credit each move with its bytes'
-   heat change, and compare that credit with the move's real cost alone. If the credit ranks moves
-   well (rank correlation clearly above the 0.36–0.88 of quality 9–10), build batched candidates
-   and compare at equal time from the 25k and 50k checkpoints, where leaps should pay most.
+3. ~~Measure the heat credit, then several moves per compression.~~ Measured: the heat credit
+   predicts a move's cost too badly for batches to pay ([EXPERIMENTS.md](EXPERIMENTS.md)).
 4. **Screen candidates with a cheap cost** (Search, above). Draw several moves, rank them by
    quality 9 or 10 (or by the heat credit of item 3), and compress only the best at quality 11.
    Equal-time benchmark on the checkpoints; worth it only if it beats plain steps at 25k–100k.
