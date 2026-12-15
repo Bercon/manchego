@@ -259,11 +259,14 @@ def about(name):
     if name == 'minimal':
         return {'title': 'Minimal', 'about': 'The getting started example: a WebGL 1 shader in a 1 KB page'}
     readme = open(os.path.join(ROOT, 'README.md'), encoding='utf-8').read()
-    m = re.search(r'^\| \[([^\]]+)\]\(examples/' + re.escape(name) + r'/?\) \| (\d+) \| ([^|]+) \| (\d+) \|', readme, re.M)
+    m = re.search(r'^\| \[([^\]]+)\]\(examples/' + re.escape(name) + r'/?\) \| (\d+) \| ([^|]+) \| (\d+)&nbsp;→', readme, re.M)
     if not m:
         sys.exit(f'process_examples: README.md\'s results table has no row for {name}, as '
-                 f'| [Title](examples/{name}/) | year | what it is | original bytes | ...')
-    return {'title': m.group(1), 'year': int(m.group(2)), 'about': m.group(3).strip(), 'original': int(m.group(4))}
+                 f'| [Title](examples/{name}/) | year | what it is | original&nbsp;→&nbsp;**manchego** | ...')
+    # the README keeps a cell on one line with &nbsp;: the page wants the plain text
+    from html import unescape
+    plain = lambda s: unescape(s).replace('\xa0', ' ')
+    return {'title': plain(m.group(1)), 'year': int(m.group(2)), 'about': plain(m.group(3).strip()), 'original': int(m.group(4))}
 
 
 def repo_url():

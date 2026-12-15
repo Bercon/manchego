@@ -68,17 +68,17 @@ The original productions¹ used various different compression techniques. Manche
 
 Every example is built by GitHub Actions on each change and published at **[bercon.github.io/manchego](https://bercon.github.io/manchego/)**: run the packed intros in your browser, open their reports, or download the `.cmd` files.
 
-| Intro | Year | What it is | Original | Manchego | Time | Try it |
-|---|---|---|---:|---:|---:|---|
-| [Kornell Box](examples/kornell_box/) | 2013 | 1 KB WebGL 1 cornell box | 1024 | 920 | 12 s | [Run](https://bercon.github.io/manchego/kornell_box/kornell_box_uncompressed.html) · [Report](https://bercon.github.io/manchego/kornell_box/kornell_box_report.html) |
-| [Highway 4k](examples/highway_4k/) | 2013 | 4 KB WebGL 1 motorcycle race | 4096 | 3616 | 60 s | [Run](https://bercon.github.io/manchego/highway_4k/highway_4k_uncompressed.html) · [Report](https://bercon.github.io/manchego/highway_4k/highway_4k_report.html) |
-| [Core Critical](examples/core_critical/) | 2018 | 4 KB WebGL 1 space expedition | 4096 | 3855 | 117 s | [Run](https://bercon.github.io/manchego/core_critical/core_critical_uncompressed.html) · [Report](https://bercon.github.io/manchego/core_critical/core_critical_report.html) |
-| [Newton Protocol](examples/newton_protocol/) | 2019 | 4 KB WebGL 2 shiny spheres | 4096 | 3762 | 64 s | [Run](https://bercon.github.io/manchego/newton_protocol/newton_protocol_uncompressed.html) · [Report](https://bercon.github.io/manchego/newton_protocol/newton_protocol_report.html) |
-| [Fluid Dynamics 101](examples/fluid_dynamics_101/) | 2019 | 1 KB WebGL 1 fluid sim | 1024 | 996 | 14 s | [Run](https://bercon.github.io/manchego/fluid_dynamics_101/fluid_dynamics_101_uncompressed.html) · [Report](https://bercon.github.io/manchego/fluid_dynamics_101/fluid_dynamics_101_report.html) |
-| [VIRGO 1302](examples/virgo_1302/) | 2020 | 4 KB WebGL 2 twin black holes | 4096 | 3888 | 68 s | [Run](https://bercon.github.io/manchego/virgo_1302/virgo_1302_uncompressed.html) · [Report](https://bercon.github.io/manchego/virgo_1302/virgo_1302_report.html) |
-| [Knits & Sips](examples/knits_n_sips/) | 2023 | 4 KB WebGL 1 teapot still | 4095 | 3757 | 64 s | [Run](https://bercon.github.io/manchego/knits_n_sips/knits_n_sips_uncompressed.html) · [Report](https://bercon.github.io/manchego/knits_n_sips/knits_n_sips_report.html) |
-| [Feenikslintu](examples/feenikslintu/) | 2025 | 4 KB WebGPU phoenix still | 4095 | 3909 | 83 s | [Run](https://bercon.github.io/manchego/feenikslintu/feenikslintu_uncompressed.html) · [Report](https://bercon.github.io/manchego/feenikslintu/feenikslintu_report.html) |
-| [INCENDIUM](examples/incendium/) | 2025 | 4 KB WebGPU smoke and fire sim | 4093 | 3951 | 92 s | [Run](https://bercon.github.io/manchego/incendium/incendium_uncompressed.html) · [Report](https://bercon.github.io/manchego/incendium/incendium_report.html) |
+| Intro | Year | What it is | Bytes | Time | Try it |
+|---|---|---|---:|---:|---|
+| [Kornell&nbsp;Box](examples/kornell_box/) | 2013 | 1&nbsp;KB&nbsp;WebGL&nbsp;1&nbsp;cornell&nbsp;box | 1024&nbsp;→&nbsp;**920** | 12&nbsp;s | [Run](https://bercon.github.io/manchego/kornell_box/kornell_box_uncompressed.html)&nbsp;·&nbsp;[Report](https://bercon.github.io/manchego/kornell_box/kornell_box_report.html) |
+| [Highway&nbsp;4k](examples/highway_4k/) | 2013 | 4&nbsp;KB&nbsp;WebGL&nbsp;1&nbsp;motorcycle&nbsp;race | 4096&nbsp;→&nbsp;**3616** | 60&nbsp;s | [Run](https://bercon.github.io/manchego/highway_4k/highway_4k_uncompressed.html)&nbsp;·&nbsp;[Report](https://bercon.github.io/manchego/highway_4k/highway_4k_report.html) |
+| [Core&nbsp;Critical](examples/core_critical/) | 2018 | 4&nbsp;KB&nbsp;WebGL&nbsp;1&nbsp;space&nbsp;expedition | 4096&nbsp;→&nbsp;**3855** | 117&nbsp;s | [Run](https://bercon.github.io/manchego/core_critical/core_critical_uncompressed.html)&nbsp;·&nbsp;[Report](https://bercon.github.io/manchego/core_critical/core_critical_report.html) |
+| [Newton&nbsp;Protocol](examples/newton_protocol/) | 2019 | 4&nbsp;KB&nbsp;WebGL&nbsp;2&nbsp;shiny&nbsp;spheres | 4096&nbsp;→&nbsp;**3762** | 64&nbsp;s | [Run](https://bercon.github.io/manchego/newton_protocol/newton_protocol_uncompressed.html)&nbsp;·&nbsp;[Report](https://bercon.github.io/manchego/newton_protocol/newton_protocol_report.html) |
+| [Fluid&nbsp;Dynamics&nbsp;101](examples/fluid_dynamics_101/) | 2019 | 1&nbsp;KB&nbsp;WebGL&nbsp;1&nbsp;fluid&nbsp;sim | 1024&nbsp;→&nbsp;**996** | 14&nbsp;s | [Run](https://bercon.github.io/manchego/fluid_dynamics_101/fluid_dynamics_101_uncompressed.html)&nbsp;·&nbsp;[Report](https://bercon.github.io/manchego/fluid_dynamics_101/fluid_dynamics_101_report.html) |
+| [VIRGO&nbsp;1302](examples/virgo_1302/) | 2020 | 4&nbsp;KB&nbsp;WebGL&nbsp;2&nbsp;twin&nbsp;black&nbsp;holes | 4096&nbsp;→&nbsp;**3888** | 68&nbsp;s | [Run](https://bercon.github.io/manchego/virgo_1302/virgo_1302_uncompressed.html)&nbsp;·&nbsp;[Report](https://bercon.github.io/manchego/virgo_1302/virgo_1302_report.html) |
+| [Knits&nbsp;&amp;&nbsp;Sips](examples/knits_n_sips/) | 2023 | 4&nbsp;KB&nbsp;WebGL&nbsp;1&nbsp;teapot&nbsp;still | 4095&nbsp;→&nbsp;**3757** | 64&nbsp;s | [Run](https://bercon.github.io/manchego/knits_n_sips/knits_n_sips_uncompressed.html)&nbsp;·&nbsp;[Report](https://bercon.github.io/manchego/knits_n_sips/knits_n_sips_report.html) |
+| [Feenikslintu](examples/feenikslintu/) | 2025 | 4&nbsp;KB&nbsp;WebGPU&nbsp;phoenix&nbsp;still | 4095&nbsp;→&nbsp;**3909** | 83&nbsp;s | [Run](https://bercon.github.io/manchego/feenikslintu/feenikslintu_uncompressed.html)&nbsp;·&nbsp;[Report](https://bercon.github.io/manchego/feenikslintu/feenikslintu_report.html) |
+| [INCENDIUM](examples/incendium/) | 2025 | 4&nbsp;KB&nbsp;WebGPU&nbsp;smoke&nbsp;&amp;&nbsp;fire&nbsp;sim | 4093&nbsp;→&nbsp;**3951** | 92&nbsp;s | [Run](https://bercon.github.io/manchego/incendium/incendium_uncompressed.html)&nbsp;·&nbsp;[Report](https://bercon.github.io/manchego/incendium/incendium_report.html) |
 
 ¹ Many originals no longer run in modern browsers and have been fixed. The fixes cost more bytes than the original hacks, so if anything they handicap Manchego.
 
@@ -112,7 +112,6 @@ MIT, see [LICENSE](LICENSE). The vendored Brotli encoder in `vendor/brotli/` kee
 
 AI has been used while developing Manchego.
 
-<br>
 <br>
 <br>
 
