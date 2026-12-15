@@ -31,12 +31,10 @@ builds then check that the result holds from the start.
   `src/heat.rs`). Map the copied byte ranges back to the state's parts, weight each pair of parts by
   the copies between them, and use that as the linkage for partition crossover or GOMEA, or for
   moves that change linked parts together.
-- **Recombining walks.** `SearchState::differences` and `adopt` give the parts two states differ in,
-  and take them over. The landscape says recombination shouldn't pay, and path-relinking merges
-  between chains were 3–5 bytes worse, but neither used the heat map. A merge could take each part
-  from the parent whose bytes for it are cheaper in its own heat map, from two walks or from four.
-  The child may start bigger than its parents; the test is whether, after another 10k steps for
-  the child and for each parent, it beats them consistently. Checkpoints at 100k make it cheap.
+- ~~**Recombining walks.**~~ Tried: a child that takes each part from the parent whose bytes for
+  it are cheaper in its own heat map ends above its better parent on most builds, even after 50k
+  more steps ([EXPERIMENTS.md](EXPERIMENTS.md)). Gray-box linkage and partition crossover would
+  recombine the same funnels, so they wait for a reason to expect otherwise.
 - **Large neighbourhood search on linked groups:** all options of a small group (two loop counters'
   names, a run of statements) tried exhaustively at once.
 - **A cheap cost to screen candidates.** Quality 9 or 10 ranked candidates too badly to replace
@@ -127,11 +125,8 @@ per build, so a total under about 10 bytes is "no effect". Search changes are fi
 polish benchmark's checkpoints (`build/polish_bench`, `--resume`), at equal time where speed is in
 question; only what survives gets a couple of full builds from the start.
 
-1. **Finish the merge benchmark** (running: `tools/merge_bench.py`, from the 50k and 100k
-   checkpoints). Merged children start 17–40 bytes above their parents, and the heat rule picked
-   barely better than random. Keep recombination only if children end below their better parent
-   on most builds after 50k steps; otherwise record it as tried and drop it with the other
-   recombination ideas (gray-box linkage, partition crossover).
+1. ~~Finish the merge benchmark.~~ Measured: merged children end 4–9 bytes per build above their
+   better parent after 50k more steps, and lose on 19–26 of 27 builds ([EXPERIMENTS.md](EXPERIMENTS.md)).
 2. ~~Consistent spellings as the start.~~ Done: a greedy pass of group moves before the walks,
    136 bytes smaller over 27 builds at 20k ([EXPERIMENTS.md](EXPERIMENTS.md)). More group moves
    to try are under Names, above.
