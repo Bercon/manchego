@@ -37,10 +37,11 @@ builds then check that the result holds from the start.
   recombine the same funnels, so they wait for a reason to expect otherwise.
 - **Large neighbourhood search on linked groups:** all options of a small group (two loop counters'
   names, a run of statements) tried exhaustively at once.
-- **A cheap cost to screen candidates.** Quality 9 or 10 ranked candidates too badly to replace
-  quality 11 (rank correlation 0.36–0.88), but it could screen: draw several moves, rank them
-  cheaply, and compress only the best at quality 11. Worth it only if the screening costs much less
-  than the compressions it saves; measure at equal time.
+- **A cheap cost to screen candidates.** Quality 9 ranks a move's cost well enough to screen
+  (rank correlation 0.49–0.62), but at 32 threads it costs as much as quality 11: each call clears
+  a hash table of megabytes, and the threads together are limited by memory bandwidth. A screen
+  could pay only with a small hash table (a vendor patch for quality 9's bucket and block sizes,
+  for pages of a few KB) or a cost that allocates nothing per call.
 - **Other uses of the heat map:** order the wide polish's moves by the heat of the bytes they
   change, or leave out moves on cold bytes, to cut its time; tell the author which parts of the
   source cost the most.
@@ -132,9 +133,9 @@ question; only what survives gets a couple of full builds from the start.
    to try are under Names, above.
 3. ~~Measure the heat credit, then several moves per compression.~~ Measured: the heat credit
    predicts a move's cost too badly for batches to pay ([EXPERIMENTS.md](EXPERIMENTS.md)).
-4. **Screen candidates with a cheap cost** (Search, above). Draw several moves, rank them by
-   quality 9 or 10 (or by the heat credit of item 3), and compress only the best at quality 11.
-   Equal-time benchmark on the checkpoints; worth it only if it beats plain steps at 25k–100k.
+4. ~~Screen candidates with a cheap cost.~~ Measured: under the search's full load a quality-9
+   call takes as long as a quality-11 one, so screening three moves costs three times the time
+   per step ([EXPERIMENTS.md](EXPERIMENTS.md)).
 5. ~~Speed up the wide polish with the heat map.~~ Measured: costing only the hottest share of
    the pair moves keeps most of the gain at 50k (a quarter: 92%) but not at 200k (58–72%), and no
    share comes near a cheap polish for every build: a twentieth still takes 2–3 s for about half
