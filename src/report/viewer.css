@@ -2,11 +2,11 @@
   /* Manchego: near-black and greys, the cheese's yellow as the accent, paprika red for what's over */
   color-scheme: dark;
   --bg: #0f0f0f; --panel: #141414; --panel2: #1c1c1c; --line: #262626; --fg: #c4c4c4; --muted: #8a8a8a;
-  --accent: #f7b400; --accent-fg: #0f0f0f; --button: #f7b400; --line-hl: #1a1a1a;
-  --accent-soft: rgba(247, 180, 0, .12); --accent-line: rgba(247, 180, 0, .45); --good: #f7b400; --bad: #d73d32;
-  --sel: rgba(247, 180, 0, .26); --sel-line: #f7b400; --sel-near: rgba(247, 180, 0, .11);
-  --k-kw: #f7b400; --k-type: #ffcf4d; --k-builtin: #e8a33c; --k-id: #d6d6d6; --k-num: #ff8a65; --k-str: #9fcf8a;
-  --k-punct: #8a8a8a; --k-tag: #f7b400; --k-attr: #ffcf4d; --k-dir: #d73d32; --k-comment: #666666; --k-text: #c4c4c4;
+  --accent: #efb117; --accent-fg: #0f0f0f; --button: #efb117; --line-hl: #1a1a1a;
+  --accent-soft: rgba(239, 177, 23, .12); --accent-line: rgba(239, 177, 23, .45); --good: #efb117; --bad: #d73d32;
+  --sel: rgba(239, 177, 23, .26); --sel-line: #efb117; --sel-near: rgba(239, 177, 23, .11);
+  --k-kw: #efb117; --k-type: #f8cc5e; --k-builtin: #e8a33c; --k-id: #d6d6d6; --k-num: #ff8a65; --k-str: #9fcf8a;
+  --k-punct: #8a8a8a; --k-tag: #efb117; --k-attr: #f8cc5e; --k-dir: #d73d32; --k-comment: #666666; --k-text: #c4c4c4;
   --hws: rgba(255, 255, 255, .06); --hws-fg: rgba(139, 148, 158, .55);
   --name-bg: rgba(139, 148, 158, .14); --name-fg: #a0a6ad; --name-line: rgba(139, 148, 158, .35);
   --wrap-bar: rgba(139, 148, 158, .3);
@@ -23,13 +23,13 @@ button, input { font: inherit; color: inherit; }
 kbd { font: 11px var(--mono); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 3px; padding: 0 4px; background: var(--panel2); }
 
 .top { position: sticky; top: 0; z-index: 7; flex: none; display: flex; align-items: center; gap: 16px; padding: 8px 14px;
-  background: linear-gradient(180deg, #1a1608, var(--panel)); border-bottom: 1px solid var(--accent-line); }
+  background: linear-gradient(180deg, #1e170e, var(--panel)); border-bottom: 1px solid var(--accent-line); }
 .brand { font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .logo { display: block; width: 28px; height: auto; }
 .brand { display: flex; align-items: center; gap: 8px; }
 .logo { flex: none; } #title { overflow: hidden; text-overflow: ellipsis; }
 .stats { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; }
-.stat { display: inline-flex; align-items: baseline; gap: 6px; padding: 2px 8px; border: 1px solid rgba(247, 180, 0, .25); border-radius: 999px; background: var(--panel2); white-space: nowrap; }
+.stat { display: inline-flex; align-items: baseline; gap: 6px; padding: 2px 8px; border: 1px solid rgba(239, 177, 23, .25); border-radius: 999px; background: var(--panel2); white-space: nowrap; }
 .stat b { font: 600 12px var(--mono); font-variant-numeric: tabular-nums; }
 .stat span { color: var(--muted); font-size: 12px; }
 .stat { cursor: default; }

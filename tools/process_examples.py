@@ -310,17 +310,17 @@ def index_html(index):
 <title>Manchego examples</title>
 <link rel="icon" href="{logo_url(64)}">
 <style>
-:root {{ color-scheme: dark; --bg: #0f0f0f; --panel: #141414; --line: #262626; --fg: #c4c4c4; --muted: #8a8a8a; --accent: #f7b400;
+:root {{ color-scheme: dark; --bg: #0f0f0f; --panel: #141414; --line: #262626; --fg: #c4c4c4; --muted: #8a8a8a; --accent: #efb117;
   --mono: "Cascadia Code", Consolas, ui-monospace, Menlo, monospace; --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }}
-body {{ margin: 0; background: radial-gradient(1200px 500px at 50% -200px, rgba(247, 180, 0, .10), transparent), var(--bg); color: var(--fg); font: 15px/1.5 var(--sans); }}
+body {{ margin: 0; background: radial-gradient(1200px 500px at 50% -200px, rgba(217, 169, 92, .12), transparent), var(--bg); color: var(--fg); font: 15px/1.5 var(--sans); }}
 main {{ max-width: 1100px; margin: 0 auto; padding: 32px 20px 48px; }}
 h1 {{ display: flex; align-items: center; gap: 12px; margin: 0 0 6px; font-size: 26px; color: #eee; }} h1 img {{ flex: none; }}
 .lead {{ margin: 0 0 8px; color: var(--muted); max-width: 70ch; }}
 a {{ color: var(--accent); }}
 .grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }}
-article {{ display: flex; flex-direction: column; background: linear-gradient(180deg, #171511, var(--panel)); border: 1px solid rgba(247, 180, 0, .18);
-  border-top: 3px solid rgba(247, 180, 0, .5); border-radius: 10px; padding: 16px 18px; }}
-article:hover {{ border-color: rgba(247, 180, 0, .5); border-top-color: rgba(247, 180, 0, .75); }}
+article {{ display: flex; flex-direction: column; background: linear-gradient(180deg, #1d160e, var(--panel)); border: 1px solid rgba(203, 161, 106, .2);
+  border-top: 3px solid #a97443; border-radius: 10px; padding: 16px 18px; }}
+article:hover {{ border-color: rgba(203, 161, 106, .5); border-top-color: var(--accent); }}
 h2 {{ margin: 0 0 6px; font-size: 18px; color: #eee; }}
 .about {{ margin: 0 0 12px; color: var(--muted); font-size: 14px; flex: 1; }}
 .size {{ margin: 0 0 12px; }} .orig {{ margin: -10px 0 12px; color: var(--muted); font-size: 13px; }} .size b {{ font: 600 22px var(--mono); color: var(--accent); font-variant-numeric: tabular-nums; }}
