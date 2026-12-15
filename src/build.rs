@@ -266,7 +266,7 @@ pub fn setup_search(mut state: SearchState, src: &page::PageSources, rename: boo
             c.local_groups = crate::search::clones::clone_groups(&state, None);
             starts.push(("by clones", c));
         }
-        let costs: Vec<usize> = starts.iter().map(|(_, s)| cost.cost(&mut s.clone())).collect();
+        let costs: Vec<usize> = crate::search::optimizer::par_map(&starts, starts.len(), |(_, s)| cost.cost(&mut s.clone()));
         let best = (0..starts.len()).min_by_key(|&i| costs[i]).unwrap();
         let line: Vec<String> = starts.iter().zip(&costs).map(|((how, _), c)| format!("{c} {how}")).collect();
         crate::note!("Local names: {}", line.join(", "));

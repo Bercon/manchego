@@ -300,13 +300,16 @@ impl PageSources {
     /// The compressor option set (js::VARIANTS) whose page compresses smallest with this shader
     /// code (each with its best aliases), set in js_variant; the .cmd sizes, VARIANTS' order.
     pub fn pick_js_variant(&mut self, code: &[String], uniforms: &[(String, String)], modes: &[crate::compress::Mode]) -> Result<Vec<usize>> {
-        let mut sizes = Vec::new();
-        for v in 0..crate::js::VARIANTS.len() {
-            self.js_variant = v;
-            let aliases = best_aliases(self, code, uniforms)?;
-            let (_, page) = build_page(self, code, false, &aliases, JsNames::AsWritten, uniforms)?;
-            sizes.push(crate::compress::cost(&page, modes));
-        }
+        // the variants at once, each on its own copy of the sources
+        let variants: Vec<usize> = (0..crate::js::VARIANTS.len()).collect();
+        let sizes = crate::search::optimizer::par_map(&variants, variants.len(), |&v| -> Result<usize> {
+            let mut src = self.clone();
+            src.js_variant = v;
+            let aliases = best_aliases(&src, code, uniforms)?;
+            let (_, page) = build_page(&src, code, false, &aliases, JsNames::AsWritten, uniforms)?;
+            Ok(crate::compress::cost(&page, modes))
+        });
+        let sizes = sizes.into_iter().collect::<Result<Vec<usize>>>()?;
         // the first smallest: Oxc's own choice on a tie
         self.js_variant = (0..sizes.len()).min_by_key(|&v| (sizes[v], v)).unwrap();
         Ok(sizes)
@@ -728,10 +731,14 @@ pub fn alias_candidates(src: &PageSources, code: &[String], uniforms: &[(String,
             candidates.extend(group.take(cfg.candidates).map(|(_, a)| a.clone()));
         }
     }
-    let mut sized: Vec<(usize, usize, Aliases)> = Vec::new();
-    for (k, a) in candidates.into_iter().enumerate() {
-        let size = crate::compress::cost(&build_page(src, code, false, &a, JsNames::AsWritten, uniforms)?.1, &crate::compress::MODES);
-        sized.push((size, k, a));
+    // their pages costed at once
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let sizes = crate::search::optimizer::par_map(&candidates, threads, |a| -> Result<usize> {
+        Ok(crate::compress::cost(&build_page(src, code, false, a, JsNames::AsWritten, uniforms)?.1, &crate::compress::MODES))
+    });
+    let mut sized: Vec<(usize, usize, Aliases)> = Vec::with_capacity(candidates.len());
+    for (k, (size, a)) in sizes.into_iter().zip(candidates).enumerate() {
+        sized.push((size?, k, a));
     }
     sized.sort_by_key(|s| (s.0, s.1));
     Ok(sized.into_iter().map(|s| s.2).collect())

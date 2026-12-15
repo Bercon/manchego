@@ -287,13 +287,14 @@ pub fn compress_page(html: &str) -> Result<Vec<u8>> {
         return Err("meta bootstrap: the page is over the 64 KB Brotli window it uses".into());
     }
     let lgblocks: Vec<i32> = std::iter::once(0).chain(16..=24).collect();
+    // the streams at once, the first smallest in this order
+    let tries: Vec<(Mode, i32)> = MODES.iter().flat_map(|&m| lgblocks.iter().map(move |&lb| (m, lb))).collect();
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let streams = crate::search::optimizer::par_map(&tries, threads, |&(mode, lb)| stream(&data, mode, lb));
     let mut best: Option<Vec<u8>> = None;
-    for mode in MODES {
-        for &lb in &lgblocks {
-            let s = stream(&data, mode, lb);
-            if best.as_ref().is_none_or(|b| s.len() < b.len()) {
-                best = Some(s);
-            }
+    for s in streams {
+        if best.as_ref().is_none_or(|b| s.len() < b.len()) {
+            best = Some(s);
         }
     }
     Ok(best.unwrap())
