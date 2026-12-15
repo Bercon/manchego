@@ -136,14 +136,11 @@ question; only what survives gets a couple of full builds from the start.
    each on, against plain steps at equal time. Cheap: no code to write.
 7. **Fewer neutral moves.** With costs in bits fewer candidates tie; accept the remaining ties
    with probability 1, 0.5 and 0.1 from the 50k checkpoints. A setting and a short benchmark.
-8. **Walks on different encoder settings.** Per-page settings saved 94 bytes on unsearched pages
-   against 49 for the best single one, but a stronger encoder on a searched page gains nothing: the
-   page is fitted to its setting. So the setting must be chosen during the search: give each walk
-   one of the settings race's best few, and keep the best walk. Needs full builds (checkpoints are
-   fitted to the default setting); the cost is none per step.
-9. **Many walks at first, then the best** (Search, above). Pruning to the better half gave about
-   1 byte per build, so expect little; test 16 walks at 2 threads halved to 8 at 4 threads only if
-   items 3–4 make early steps cheaper.
+8. ~~Walks on different encoder settings.~~ Skipped: earlier fresh builds on other encoder
+   settings found none better than the default `p3_1000`, so this waits until a search change
+   makes it worth asking again.
+9. ~~Many walks at first, then the best.~~ Skipped: pruning to the better half gave about 1 byte
+   per build ([EXPERIMENTS.md](EXPERIMENTS.md)).
 10. **Threads outside the search** (Build speed, above). About 5 s of a short build run mostly on
     one thread; it matters for `--steps 10k` builds, not for the size.
 11. **Encoder settings swept on the finished page** (wide polish only). The best of 465 encoder
