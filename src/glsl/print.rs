@@ -333,7 +333,7 @@ impl<'a> Printer<'a> {
         }
     }
 
-    fn stmt(&mut self, m: &Module, s: Id) {
+    pub(crate) fn stmt(&mut self, m: &Module, s: Id) {
         match m.node(s) {
             Node::Mark { .. } => {}
             Node::Choice { options, hidden } if is_stmt_choice(m, s) => {

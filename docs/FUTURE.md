@@ -61,11 +61,27 @@ builds then check that the result holds from the start.
   no place in the state; that needs a move giving a whole cluster one name.
 - **Other hidden similarity:** operand order, statement order and alternatives also hide repeated
   code. The same approach (a canonical form, then align the copies) would apply.
-- **Consistent spellings as the start.** Some choices compress better the same way everywhere, and
-  that can be set before the search: commutative operands in one order across the code, so that
-  `x*t*.5`, `x*.5` and `x*a*.5` all end in the same `*.5`; every loop counter the same name where
-  scopes allow; the most common order of a repeated statement pair. The search could still undo
-  each one. Check with `--no-search` builds (no seed noise) and short builds.
+- **More consistent spellings at the start.** The consistent start (INTERNALS.md) makes operand
+  order and the order of independent statements the same everywhere. Other choices that may pay
+  only when made the same way everywhere, each a group move for the same start pass, measured
+  with `--no-search` builds (no seed noise) and then 20k builds on three seeds:
+  - **Shared preambles:** the statements several functions or shaders begin with (a global ID
+    turned into coordinates, a camera's vectors) first, in one order, wherever their dependencies
+    allow; today a run is sorted only within itself.
+  - **Declaration order across shaders:** uniforms, constants, structs and helper functions in the
+    same order in every shader, and the script's matching calls (uniform lookups, buffer
+    bindings) in that order too.
+  - **Field order:** struct and uniform-block fields in one order wherever the same struct or
+    block appears.
+  - **Names:** one name for every loop counter where scopes allow, and the same local name for
+    locals with the same initializer in different functions (`vec2 uv=...` everywhere).
+  - **Alternatives and swizzles:** every alternative with the same options set to the same
+    option (`.xy` against `.rg`, an alternative spelling of a common expression), not one at a
+    time.
+  - **Terms:** a `#reorder` sum or product's terms sorted by the same rule as statements.
+  - **Comma bodies:** all on or all off.
+  - **Page order:** shaders that share the most code next to each other, so their repeats fall
+    within the short copy distances.
 - **`clone_names` without search:** knits_n_sips's `--no-search` build grows 16 bytes with it, since
   there is no cost to check the start against.
 
@@ -116,12 +132,9 @@ question; only what survives gets a couple of full builds from the start.
    barely better than random. Keep recombination only if children end below their better parent
    on most builds after 50k steps; otherwise record it as tried and drop it with the other
    recombination ideas (gray-box linkage, partition crossover).
-2. **Consistent spellings as the start** (Names, above). The search moves one part at a time, so
-   it rarely reaches a choice that only pays when made the same way everywhere: commutative
-   operands in one order (`*.5` always last), one name for every loop counter where scopes allow,
-   the most common order of repeated statement pairs. Each is a start pass, so `--no-search`
-   builds measure it without seed noise in seconds; then 20k-step builds on three seeds check that
-   the search keeps the gain. Cheap, deterministic, and it helps every build length.
+2. ~~Consistent spellings as the start.~~ Done: a greedy pass of group moves before the walks,
+   136 bytes smaller over 27 builds at 20k ([EXPERIMENTS.md](EXPERIMENTS.md)). More group moves
+   to try are under Names, above.
 3. ~~Measure the heat credit, then several moves per compression.~~ Measured: the heat credit
    predicts a move's cost too badly for batches to pay ([EXPERIMENTS.md](EXPERIMENTS.md)).
 4. **Screen candidates with a cheap cost** (Search, above). Draw several moves, rank them by

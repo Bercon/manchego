@@ -340,6 +340,12 @@ pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o:
     so.checkpoints = o.checkpoints.is_some();
     // the walks' starts: the setup's start, or a checkpoint's walks (each checked to cost what
     // it cost when saved)
+    let mut state = state;
+    if o.resume.is_none() {
+        let before = search_cost.cost(&mut state);
+        let after = crate::search::polish::consistent_start(&mut state, search_cost.as_ref(), o.search.threads);
+        crate::note!("Consistent start: {} to {} bytes", before.div_ceil(unit), after.div_ceil(unit));
+    }
     let mut starts = vec![state];
     let mut base_step = 0;
     if let Some(path) = &o.resume {

@@ -11,7 +11,7 @@ use crate::search::optimizer::{par_map, CostFn};
 use crate::annotations::GroupKind;
 use crate::search::state::{flip_operands, swap_choice, toggle_comma, MoveKind, PairKind, SearchState};
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum Move {
     Op(usize),
     Choice(usize, usize),
@@ -24,12 +24,17 @@ pub enum Move {
     Parens,
     /// a wide move: a pair swap or a relocation (SearchState::pair_moves)
     Pair(PairKind, usize, usize),
+    /// a group move: these operand pairs flipped at once (op_groups)
+    Flips(std::sync::Arc<Vec<usize>>),
+    /// every statement run sorted by one rule (sort_runs)
+    SortRuns(u8),
 }
 
 impl Move {
-    fn kind(self) -> MoveKind {
+    fn kind(&self) -> MoveKind {
         match self {
-            Move::Op(_) => MoveKind::Operands,
+            Move::Op(_) | Move::Flips(_) => MoveKind::Operands,
+            Move::SortRuns(_) => MoveKind::Statements,
             Move::Choice(..) | Move::Parens => MoveKind::Choices,
             Move::Comma(_) => MoveKind::Commas,
             Move::Fields(_) => MoveKind::FieldSet,
@@ -85,6 +90,8 @@ fn all_moves(state: &SearchState) -> Vec<Move> {
 pub fn try_apply(state: &mut SearchState, mv: Move) -> Option<Move> {
     match mv {
         Move::Pair(k, i, j) => state.swap_pair(k, i, j).then_some(mv),
+        // not its own inverse: undone by restoring the state
+        Move::SortRuns(_) => Some(apply(state, mv)),
         _ => Some(apply(state, mv)),
     }
 }
@@ -97,6 +104,14 @@ pub fn apply(state: &mut SearchState, mv: Move) -> Move {
             state.swap_pair(k, i, j);
         }
         Move::Op(i) => flip_operands(&mut state.module, a.operands[i]),
+        Move::SortRuns(rule) => {
+            sort_runs(state, rule);
+        }
+        Move::Flips(ref f) => {
+            for &i in f.iter() {
+                flip_operands(&mut state.module, a.operands[i]);
+            }
+        }
         Move::Choice(i, k) => swap_choice(&mut state.module, a.choices[i], k),
         Move::Comma(i) => toggle_comma(&mut state.module, a.comma_blocks[i]),
         Move::Fields(k) => {
@@ -121,9 +136,9 @@ pub fn apply(state: &mut SearchState, mv: Move) -> Move {
 /// orders, and relocations), so the wide polish ends where the single changes alone would, or
 /// lower. The wide moves are many (pairs), so that polish takes about as long as a 20k search.
 pub fn polish(state: &mut SearchState, cost: &dyn CostFn, threads: usize, wide: bool) -> usize {
-    let c = descend(state, cost, threads, false);
+    let c = descend(state, cost, threads, false, false);
     if wide {
-        descend(state, cost, threads, true)
+        descend(state, cost, threads, true, false)
     } else {
         c
     }
@@ -131,17 +146,18 @@ pub fn polish(state: &mut SearchState, cost: &dyn CostFn, threads: usize, wide: 
 
 /// Greedy descent: every change costed at once, then the improving ones made best first, each
 /// kept only if the cost still falls with the ones before it; until none helps.
-fn descend(state: &mut SearchState, cost: &dyn CostFn, threads: usize, wide: bool) -> usize {
+fn descend(state: &mut SearchState, cost: &dyn CostFn, threads: usize, wide: bool, groups_only: bool) -> usize {
     let mut best = cost.cost(state);
     loop {
-        let mut ms = moves(state);
+        let mut ms = if groups_only { group_moves_of(state) } else { moves(state) };
         if wide {
-            ms.extend(state.pair_moves().into_iter().map(|(k, i, j)| Move::Pair(k, i, j)));
+            let pairs: Vec<Move> = state.pair_moves().into_iter().map(|(k, i, j)| Move::Pair(k, i, j)).collect();
+            ms.extend(pairs);
         }
         let base = &*state;
-        let costs = par_map(&ms, threads, |&mv| {
+        let costs = par_map(&ms, threads, |mv| {
             let mut s = base.clone();
-            match try_apply(&mut s, mv) {
+            match try_apply(&mut s, mv.clone()) {
                 Some(_) => cost.cost(&mut s),
                 None => usize::MAX,
             }
@@ -151,8 +167,8 @@ fn descend(state: &mut SearchState, cost: &dyn CostFn, threads: usize, wide: boo
         let mut found = false;
         for (_, k) in improving {
             // a wide move is undone by restoring the state (relocations aren't their own inverse)
-            let saved = matches!(ms[k], Move::Pair(..)).then(|| state.clone());
-            let Some(undo) = try_apply(state, ms[k]) else { continue };
+            let saved = matches!(ms[k], Move::Pair(..) | Move::SortRuns(_)).then(|| state.clone());
+            let Some(undo) = try_apply(state, ms[k].clone()) else { continue };
             let c = cost.cost(state);
             if c < best {
                 best = c;
@@ -165,6 +181,121 @@ fn descend(state: &mut SearchState, cost: &dyn CostFn, threads: usize, wide: boo
         }
         if !found {
             return best;
+        }
+    }
+}
+
+/// The group moves: operand flips and statement sorts that make a spelling the same everywhere.
+fn group_moves_of(state: &SearchState) -> Vec<Move> {
+    let mut out: Vec<Move> = Vec::new();
+    if state.shader_on(MoveKind::Operands) {
+        out.extend(op_groups(state).into_iter().map(|f| Move::Flips(std::sync::Arc::new(f))));
+    }
+    if state.shader_on(MoveKind::Statements) && !state.a.stmt_runs.is_empty() {
+        out.extend((0..4).map(Move::SortRuns));
+    }
+    out
+}
+
+/// The start made consistent: the group moves alone, greedily, before the walks. The walks
+/// change one part at a time, so they rarely reach a spelling that pays only when it is the same
+/// everywhere; on mature walks the group moves find nothing more, so the polish leaves them out.
+/// Returns the cost.
+pub fn consistent_start(state: &mut SearchState, cost: &dyn CostFn, threads: usize) -> usize {
+    descend(state, cost, threads, false, true)
+}
+
+/// The operand group moves: for every operand text that appears in two or more swappable binaries
+/// of one operator family, the flips that put it on the left everywhere, and those that put it on
+/// the right (when either changes something). So `.5*x` and `y*.5` can both become `x*.5`, `y*.5`
+/// in one move, a spelling that only pays when it is the same everywhere.
+pub fn op_groups(state: &SearchState) -> Vec<Vec<usize>> {
+    use std::collections::HashMap;
+    let m = &state.module;
+    let text = |e| {
+        let mut p = crate::glsl::print::Printer::new(false, None);
+        p.expr(m, e, false);
+        crate::glsl::print::join(&p.out)
+    };
+    // (family, text) -> (operand index, the text is on the left)
+    let mut groups: HashMap<(&'static str, String), Vec<(usize, bool)>> = HashMap::new();
+    for (i, &e) in state.a.operands.iter().enumerate() {
+        if let Node::Binary { op, left, right } = m.node(e) {
+            let family = match *op {
+                "<" | ">" => "<>",
+                "<=" | ">=" => "<=>=",
+                o => o,
+            };
+            let (l, r) = (text(*left), text(*right));
+            if l == r {
+                continue;
+            }
+            groups.entry((family, l)).or_default().push((i, true));
+            groups.entry((family, r)).or_default().push((i, false));
+        }
+    }
+    let mut keys: Vec<_> = groups.keys().cloned().collect();
+    keys.sort();
+    let mut out = Vec::new();
+    for k in keys {
+        let g = &groups[&k];
+        if g.len() < 2 {
+            continue;
+        }
+        for left in [true, false] {
+            let f: Vec<usize> = g.iter().filter(|&&(_, on_left)| on_left != left).map(|&(i, _)| i).collect();
+            // a flip of one alone is already a single move
+            if f.len() >= 2 {
+                out.push(f);
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Sorts every statement run (its statements are pairwise independent) by one rule over their
+/// printed text, the same in every run, so statements that repeat across functions and shaders
+/// come in the same order: 0 by text, 1 by text descending, 2 by the order a text first appears
+/// in the runs (later runs follow earlier ones), 3 by the order it last appears (earlier follow
+/// later).
+pub fn sort_runs(state: &mut SearchState, rule: u8) {
+    use std::collections::HashMap;
+    let a = state.a.clone();
+    let text = |m: &crate::glsl::ast::Module, s| {
+        let mut p = crate::glsl::print::Printer::new(false, None);
+        p.stmt(m, s);
+        crate::glsl::print::join(&p.out)
+    };
+    let mut texts: Vec<Vec<String>> = Vec::new();
+    for &(block, lo, hi) in &a.stmt_runs {
+        let Node::Block { stmts, .. } = state.module.node(block) else { unreachable!() };
+        texts.push(stmts[lo..hi].iter().map(|&s| text(&state.module, s)).collect());
+    }
+    let mut first: HashMap<&str, usize> = HashMap::new();
+    let mut n = 0;
+    let order: Vec<&Vec<String>> = if rule == 3 { texts.iter().rev().collect() } else { texts.iter().collect() };
+    for run in order {
+        for t in run {
+            first.entry(t.as_str()).or_insert_with(|| {
+                n += 1;
+                n
+            });
+        }
+    }
+    for (k, &(block, lo, hi)) in a.stmt_runs.iter().enumerate() {
+        let mut idx: Vec<usize> = (0..hi - lo).collect();
+        let t = &texts[k];
+        match rule {
+            0 => idx.sort_by(|&x, &y| t[x].cmp(&t[y])),
+            1 => idx.sort_by(|&x, &y| t[y].cmp(&t[x])),
+            _ => idx.sort_by_key(|&x| first[t[x].as_str()]),
+        }
+        let Node::Block { stmts, .. } = state.module.node_mut(block) else { unreachable!() };
+        let old: Vec<_> = stmts[lo..hi].to_vec();
+        for (i, &x) in idx.iter().enumerate() {
+            stmts[lo + i] = old[x];
         }
     }
 }
