@@ -36,6 +36,11 @@ pub struct Options {
     pub resume: Option<std::path::PathBuf>,
     /// with resume and `--steps 0`: no walks, only the polish of the checkpoint's walks
     pub polish_only: bool,
+    /// `--merge SPEC` with resume: the walks' starts, comma-separated, each a checkpoint walk by
+    /// its rank (0 the best) or `+`-joined ranks for their child (search::merge)
+    pub merge: Option<String>,
+    /// `--merge-rule heat|random`
+    pub merge_rule: crate::search::merge::Rule,
     pub search: SearchOptions,
     /// the options the build was run with that matter to a rebuild (for report.html): the command
     /// line without the project file, the output folder and the export's options
@@ -52,6 +57,8 @@ impl Default for Options {
             checkpoints: None,
             resume: None,
             polish_only: false,
+            merge: None,
+            merge_rule: crate::search::merge::Rule::Heat,
             search: SearchOptions::default(),
             command: Vec::new(),
         }
@@ -268,6 +275,33 @@ pub fn setup_search(mut state: SearchState, src: &page::PageSources, rename: boo
     Ok(SearchSetup { choices, cost, start: state })
 }
 
+/// The walks' starts by a `--merge` spec, from a checkpoint's walks (search::merge).
+fn merge_starts(walks: Vec<SearchState>, spec: &str, rule: crate::search::merge::Rule, cost: &crate::search::PageCost, seed: u64) -> Result<Vec<SearchState>> {
+    let mut ranked: Vec<(usize, SearchState)> = walks.into_iter().map(|mut s| (cost.cost(&mut s), s)).collect();
+    ranked.sort_by_key(|w| w.0);
+    let mut starts = Vec::new();
+    for (g, group) in spec.split(',').enumerate() {
+        let ranks: Vec<usize> = group
+            .split('+')
+            .map(|r| r.trim().parse::<usize>().ok().filter(|&r| r < ranked.len()))
+            .collect::<Option<_>>()
+            .ok_or_else(|| format!("--merge {spec}: {group}: walk ranks 0 to {} joined by +", ranked.len() - 1))?;
+        if ranks.len() == 1 {
+            starts.push(ranked[ranks[0]].1.clone());
+            continue;
+        }
+        let parents: Vec<SearchState> = ranks.iter().map(|&r| ranked[r].1.clone()).collect();
+        let m = crate::search::merge::merge(&parents, cost, rule, seed.wrapping_add(g as u64));
+        let mut child = m.child;
+        let c = cost.cost(&mut child);
+        let pc: Vec<String> = ranks.iter().map(|&r| ranked[r].0.to_string()).collect();
+        let taken: Vec<String> = m.taken.iter().map(|t| t.to_string()).collect();
+        crate::note!("Merge {group} ({rule:?}): {} parts, taken {}; child costs {c}, parents {}", m.parts, taken.join("/"), pc.join("/"));
+        starts.push(child);
+    }
+    Ok(starts)
+}
+
 /// How many of the best walks the wide polish polishes: the smallest after its polish wins.
 /// Walks end in different funnels, and the polish gains differ between them (docs/EXPERIMENTS.md).
 const POLISH_WALKS: usize = 3;
@@ -330,6 +364,9 @@ pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o:
         }
         base_step = c.step;
         crate::note!("Resumed from {}: {} walks at step {}", path.display(), starts.len(), c.step);
+        if let Some(spec) = &o.merge {
+            starts = merge_starts(starts, spec, o.merge_rule, &search_cost, so.seed)?;
+        }
     }
     let (mut runs, w) = if o.polish_only {
         // the checkpoint's walks as they are, for the polish
