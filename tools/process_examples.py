@@ -318,9 +318,9 @@ h1 {{ display: flex; align-items: center; gap: 12px; margin: 0 0 6px; font-size:
 .lead {{ margin: 0 0 8px; color: var(--muted); max-width: 70ch; }}
 a {{ color: var(--accent); }}
 .grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }}
-article {{ display: flex; flex-direction: column; background: linear-gradient(180deg, #1d160e, var(--panel)); border: 1px solid rgba(203, 161, 106, .2);
-  border-top: 3px solid #a97443; border-radius: 10px; padding: 16px 18px; }}
-article:hover {{ border-color: rgba(203, 161, 106, .5); border-top-color: var(--accent); }}
+article {{ display: flex; flex-direction: column; background: linear-gradient(180deg, #171511, var(--panel)); border: 1px solid rgba(239, 177, 23, .18);
+  border-top: 3px solid rgba(239, 177, 23, .5); border-radius: 10px; padding: 16px 18px; }}
+article:hover {{ border-color: rgba(239, 177, 23, .5); border-top-color: rgba(239, 177, 23, .75); }}
 h2 {{ margin: 0 0 6px; font-size: 18px; color: #eee; }}
 .about {{ margin: 0 0 12px; color: var(--muted); font-size: 14px; flex: 1; }}
 .size {{ margin: 0 0 12px; }} .orig {{ margin: -10px 0 12px; color: var(--muted); font-size: 13px; }} .size b {{ font: 600 22px var(--mono); color: var(--accent); font-variant-numeric: tabular-nums; }}
