@@ -109,3 +109,53 @@ builds then check that the result holds from the start.
 - **A smaller bootstrap:** the cuts and ideas are in [BOOTSTRAP.md](BOOTSTRAP.md#can-we-make-it-even-smaller).
 - **highway_4k is 25 bytes bigger** at the default 20k steps than at 200k. Worth a look, and a 200k
   run of all examples.
+
+## Short term Speed & Compression improvement plan
+
+The next experiments in order, the most promising per hour of work first. Each is decided on
+evidence that beats the noise: a result counts when it holds in total over the 27 builds (three
+seeds, the nine examples) and wins on clearly more builds than it loses. Seed noise is a few bytes
+per build, so a total under about 10 bytes is "no effect". Search changes are first tried on the
+polish benchmark's checkpoints (`build/polish_bench`, `--resume`), at equal time where speed is in
+question; only what survives gets a couple of full builds from the start.
+
+1. **Finish the merge benchmark** (running: `tools/merge_bench.py`, from the 50k and 100k
+   checkpoints). Merged children start 17–40 bytes above their parents, and the heat rule picked
+   barely better than random. Keep recombination only if children end below their better parent
+   on most builds after 50k steps; otherwise record it as tried and drop it with the other
+   recombination ideas (gray-box linkage, partition crossover).
+2. **Consistent spellings as the start** (Names, above). The search moves one part at a time, so
+   it rarely reaches a choice that only pays when made the same way everywhere: commutative
+   operands in one order (`*.5` always last), one name for every loop counter where scopes allow,
+   the most common order of repeated statement pairs. Each is a start pass, so `--no-search`
+   builds measure it without seed noise in seconds; then 20k-step builds on three seeds check that
+   the search keeps the gain. Cheap, deterministic, and it helps every build length.
+3. **Measure the heat credit, then several moves per compression** (Search, above). The biggest
+   possible speed-up: Brotli is 90–94% of a step. First, on the checkpoints and with no search
+   change: apply k random moves (k = 2, 4, 8) to matured states, credit each move with its bytes'
+   heat change, and compare that credit with the move's real cost alone. If the credit ranks moves
+   well (rank correlation clearly above the 0.36–0.88 of quality 9–10), build batched candidates
+   and compare at equal time from the 25k and 50k checkpoints, where leaps should pay most.
+4. **Screen candidates with a cheap cost** (Search, above). Draw several moves, rank them by
+   quality 9 or 10 (or by the heat credit of item 3), and compress only the best at quality 11.
+   Equal-time benchmark on the checkpoints; worth it only if it beats plain steps at 25k–100k.
+5. **Speed up the wide polish with the heat map** (Other uses of the heat map, above). It takes
+   12–22 s per build, a fixed cost of every 100k+ build. Order its pair swaps and relocations by the
+   heat of the bytes they change and stop a round early on cold ones; on the checkpoints the test
+   is the same pages (within noise) in less time, with `tools/polish_bench.py`'s quick and wide
+   modes as the reference.
+6. **The experimental features in long walks.** Kicks, heat-targeted moves and copy-linked moves
+   were judged on short builds or one long search. Resume the 100k checkpoints for 50k steps with
+   each on, against plain steps at equal time. Cheap: no code to write.
+7. **Fewer neutral moves.** With costs in bits fewer candidates tie; accept the remaining ties
+   with probability 1, 0.5 and 0.1 from the 50k checkpoints. A setting and a short benchmark.
+8. **Walks on different encoder settings.** Per-page settings saved 94 bytes on unsearched pages
+   against 49 for the best single one, but a stronger encoder on a searched page gains nothing: the
+   page is fitted to its setting. So the setting must be chosen during the search: give each walk
+   one of the settings race's best few, and keep the best walk. Needs full builds (checkpoints are
+   fitted to the default setting); the cost is none per step.
+9. **Many walks at first, then the best** (Search, above). Pruning to the better half gave about
+   1 byte per build, so expect little; test 16 walks at 2 threads halved to 8 at 4 threads only if
+   items 3–4 make early steps cheaper.
+10. **Threads outside the search** (Build speed, above). About 5 s of a short build run mostly on
+    one thread; it matters for `--steps 10k` builds, not for the size.
