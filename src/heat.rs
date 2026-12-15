@@ -73,11 +73,6 @@ impl Heat {
         let (lo, hi) = (lo.min(self.bits.len()), hi.min(self.bits.len()));
         if hi <= lo { 0.0 } else { self.bits[lo..hi].iter().map(|&b| b as f64).sum::<f64>() / (hi - lo) as f64 }
     }
-    /// The share of literal bytes in `lo..hi`.
-    pub fn literal_share(&self, lo: usize, hi: usize) -> f64 {
-        let (lo, hi) = (lo.min(self.kind.len()), hi.min(self.kind.len()));
-        if hi <= lo { 0.0 } else { self.kind[lo..hi].iter().filter(|&&k| k == Kind::Literal).count() as f64 / (hi - lo) as f64 }
-    }
 }
 
 /// The window's largest distance (lgwin 16): dictionary references count from past it.

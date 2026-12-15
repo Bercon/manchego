@@ -144,18 +144,15 @@ pub fn wgsl_spelling(canonical: &str) -> Option<String> {
         "bool" => "bool".into(),
         _ => {
             let k = canonical.chars().last()?;
-            if let Some(h) = canonical.strip_suffix(k).filter(|_| matches!(k, '2' | '3' | '4')) {
-                match h {
-                    "vec" => format!("vec{k}f"),
-                    "ivec" => format!("vec{k}i"),
-                    "uvec" => format!("vec{k}u"),
-                    "bvec" => format!("vec{k}<bool>"),
-                    "mat" => format!("mat{k}x{k}f"),
-                    _ if h.starts_with("mat") && h.len() == 5 => format!("{canonical}f"),
-                    _ => return None,
-                }
-            } else {
-                return None;
+            let h = canonical.strip_suffix(k).filter(|_| matches!(k, '2' | '3' | '4'))?;
+            match h {
+                "vec" => format!("vec{k}f"),
+                "ivec" => format!("vec{k}i"),
+                "uvec" => format!("vec{k}u"),
+                "bvec" => format!("vec{k}<bool>"),
+                "mat" => format!("mat{k}x{k}f"),
+                _ if h.starts_with("mat") && h.len() == 5 => format!("{canonical}f"),
+                _ => return None,
             }
         }
     })

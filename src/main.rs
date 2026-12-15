@@ -41,10 +41,6 @@ const USAGE: &str = "usage: manchego [PROJECT] [options]
                      --checkpoint-every N every N steps (25k)
   --resume FILE      the walks start from a checkpoint's walks (the same project and settings);
                      with --steps 0 only the polish runs on them
-  --merge SPEC       with --resume, the walks' starts (experimental): comma-separated, each a
-                     checkpoint walk by its rank (0 the best), or ranks joined by + for their
-                     child, which takes each part from one of them (--merge-rule heat: the one
-                     whose bytes for it are cheapest in its heat map; random)
   --debug LIST       comma-separated: moves (the moves' statistics), profile (time each step of
                      the candidates), history (data/history.csv: best and current cost over the
                      steps), no-cost-cache (compress every candidate, also those costed before)
@@ -99,7 +95,7 @@ fn stop_on_ctrl_c() {
 /// The options that take no value.
 const FLAGS: [&str; 8] = ["--no-search", "--polish", "--no-polish", "--clean", "--quiet", "--verbose", "--no-audio", "--headed"];
 /// The options with a value that are not settings of the project file.
-const VALUED: [&str; 11] = ["--debug", "--export", "--video", "--audio", "--export-frames", "--chrome", "--checkpoints", "--checkpoint-every", "--resume", "--merge", "--merge-rule"];
+const VALUED: [&str; 9] = ["--debug", "--export", "--video", "--audio", "--export-frames", "--chrome", "--checkpoints", "--checkpoint-every", "--resume"];
 /// The search's shortcuts: their setting.
 const SHORTCUTS: [(&str, &str); 5] =
     [("--steps", "search.steps"), ("--seed", "search.seed"), ("--walks", "search.walks"), ("--queue", "search.queue"), ("--threads", "search.threads")];
@@ -206,17 +202,6 @@ fn run(args: Args) {
     // with --resume, --steps 0 is the polish of the checkpoint's walks alone
     o.polish_only = resume.is_some() && project.search.steps == Steps::Count(0);
     o.no_search = project.search.steps == Steps::Count(0) && resume.is_none();
-    o.merge = args.value("--merge").map(String::from);
-    if o.merge.is_some() && resume.is_none() {
-        fail("--merge: only with --resume FILE");
-    }
-    if let Some(r) = args.value("--merge-rule") {
-        match manchego::search::merge::Rule::parse(r) {
-            Some(rule) if o.merge.is_some() => o.merge_rule = rule,
-            Some(_) => fail("--merge-rule: only with --merge"),
-            None => fail(&format!("--merge-rule {r}: heat or random")),
-        }
-    }
     o.resume = resume;
     o.checkpoints = args.value("--checkpoints").map(PathBuf::from);
     if let Some(every) = args.value("--checkpoint-every") {
@@ -262,12 +247,6 @@ fn run(args: Args) {
     // a resumed build starts from the checkpoint: its rebuild needs the file
     if let Some(r) = &o.resume {
         command.extend(["--resume".to_string(), r.display().to_string()]);
-    }
-    if let Some(m) = &o.merge {
-        command.extend(["--merge".to_string(), m.clone()]);
-        if o.merge_rule == manchego::search::merge::Rule::Random {
-            command.extend(["--merge-rule".to_string(), "random".to_string()]);
-        }
     }
     o.command = command;
     let hardware = std::thread::available_parallelism().map_or(1, |n| n.get());
@@ -369,10 +348,10 @@ fn run(args: Args) {
     let took = format!("Build took {:.0} s, final size {size} bytes ({fit})", began.elapsed().as_secs_f64());
     manchego::note!("{took}");
     write(&data_dir.join("build.log"), manchego::log::take().as_bytes());
-    if let Some(safe_cmd) = &out.safe_cmd {
-        if safe_cmd.len() > budget {
-            println!("Warning: {} is {} bytes over the budget", safe_path.display(), safe_cmd.len() - budget);
-        }
+    if let Some(safe_cmd) = &out.safe_cmd
+        && safe_cmd.len() > budget
+    {
+        println!("Warning: {} is {} bytes over the budget", safe_path.display(), safe_cmd.len() - budget);
     }
     if !quiet {
         println!("Wrote files to {}", out_dir.display());

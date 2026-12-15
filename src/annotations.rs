@@ -54,8 +54,9 @@ pub struct Group {
 }
 
 /// The move kinds a group the build found belongs to (search::state::MoveKind has the same).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum SiteKind {
+    #[default]
     Statements,
     Decls,
     Operands,
@@ -81,12 +82,6 @@ pub struct AutoSite {
     pub forms: Vec<(String, String, String)>,
     /// an alternative of one member: the spellings it may print as (the member is alts[0])
     pub alts: Vec<String>,
-}
-
-impl Default for SiteKind {
-    fn default() -> SiteKind {
-        SiteKind::Statements
-    }
 }
 
 impl AutoSite {
@@ -692,8 +687,8 @@ fn first_brace(text: &str, from: usize) -> Option<usize> {
         let r = &text[k..];
         if r.starts_with("//") {
             k = r.find('\n').map_or(text.len(), |e| k + e);
-        } else if r.starts_with("/*") {
-            k = r[2..].find("*/").map_or(text.len(), |e| k + 2 + e + 2);
+        } else if let Some(rest) = r.strip_prefix("/*") {
+            k = rest.find("*/").map_or(text.len(), |e| k + 2 + e + 2);
         } else if r.starts_with('{') {
             return Some(k);
         } else {

@@ -643,9 +643,6 @@ impl PageTemplate {
     }
 }
 
-/// The candidates compressed per group (letter count, first letter or not): the best by estimated
-/// savings.
-
 /// The aliases whose page compresses smallest with this code: none, or the letter indices (one
 /// or two after the first letter, as the config allows) and the methods they rename.
 pub fn best_aliases(src: &PageSources, code: &[String], uniforms: &[(String, String)]) -> Result<Aliases> {

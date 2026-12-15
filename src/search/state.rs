@@ -200,8 +200,6 @@ impl MoveKind {
     }
 }
 
-/// Per move kind: a factor on its weight (the adaptive weights).
-
 /// The fixed part of a search state.
 #[derive(Debug)]
 pub struct Analysis {
@@ -249,8 +247,9 @@ pub struct Analysis {
     pub name_groups: Vec<Vec<(usize, usize)>>,
 }
 
-/// A part of the state that two states of one search may differ in, and one may take from the
-/// other on its own (SearchState::adopt), for recombining states (docs/FUTURE.md).
+/// A part of the state that two states of one search may differ in (the tests'
+/// SearchState::differences).
+#[cfg(test)]
 #[derive(Clone, Debug)]
 pub enum Part {
     Node(Id),
@@ -695,7 +694,6 @@ impl SearchState {
         self
     }
 
-    /// Swap members i and j of page group g (an alternative: i = 0 picks member j).
     /// The tree nodes the moves change in place (a block's statements and comma flag, a choice's
     /// options, a binary's operands), each a part on its own.
     pub(crate) fn part_nodes(&self) -> Vec<Id> {
@@ -708,6 +706,7 @@ impl SearchState {
     }
 
     /// The parts `other` (a state of the same search) differs in.
+    #[cfg(test)]
     pub fn differences(&self, other: &SearchState) -> Vec<Part> {
         let node = |s: &SearchState, n: Id| format!("{:?}", s.module.node(n));
         let mut d: Vec<Part> = self.part_nodes().into_iter().filter(|&n| node(self, n) != node(other, n)).map(Part::Node).collect();
@@ -734,34 +733,6 @@ impl SearchState {
         ];
         d.extend(parts.into_iter().filter(|p| p.1).map(|p| p.0));
         d
-    }
-
-    /// Takes part `p` from `other` (a state of the same search).
-    pub fn adopt(&mut self, other: &SearchState, p: &Part) {
-        match *p {
-            Part::Node(n) => *self.module.node_mut(n) = other.module.node(n).clone(),
-            Part::Terms(k) => {
-                for &n in &self.a.terms[k].clone() {
-                    *self.module.node_mut(n) = other.module.node(n).clone();
-                }
-            }
-            Part::Page(g) => self.page_choices[g] = other.page_choices[g].clone(),
-            Part::Decls => self.module.decls = other.module.decls.clone(),
-            Part::CondParens => self.module.cond_parens = other.module.cond_parens,
-            Part::ModuleNames => self.module_rank = other.module_rank.clone(),
-            Part::LocalNames => self.local_groups = other.local_groups.clone(),
-            Part::Fields => self.fields = other.fields.clone(),
-            Part::FieldSet => {
-                self.field_set = other.field_set;
-                self.apply_field_set();
-            }
-            Part::JsNames => self.js_names = other.js_names.clone(),
-            Part::Alias => self.alias = other.alias,
-            Part::Released => {
-                self.released_names = other.released_names.clone();
-                self.released_js = other.released_js.clone();
-            }
-        }
     }
 
     /// The linked groups for `randomize`: one per top-level declaration (sorted by id, so the
@@ -864,6 +835,7 @@ impl SearchState {
         changed
     }
 
+    /// Swap members i and j of page group g (an alternative: i = 0 picks member j).
     pub fn swap_page(&mut self, g: usize, i: usize, j: usize) {
         self.page_choices[g].swap(i, j);
     }
@@ -1546,8 +1518,8 @@ impl SearchState {
         if self.js_local_moves() {
             let all = crate::js::js_short_names();
             let top = (self.js_names.iter().max().unwrap() + 8).min(all.len());
-            for v in 0..self.js_names.len() {
-                out.extend((0..top).filter(|&t| t != self.js_names[v]).map(|t| (PairKind::JsRename, v, t)));
+            for (v, &cur) in self.js_names.iter().enumerate() {
+                out.extend((0..top).filter(|&t| t != cur).map(|t| (PairKind::JsRename, v, t)));
             }
         }
         if self.rename && self.shader_on(MoveKind::LocalNames) && self.group_moves > 0.0 {
@@ -2449,10 +2421,8 @@ fn add_select_returns(m: &mut Module) {
                     }
                 }
             }
-            if changed {
-                if let Node::Block { stmts, .. } = m.node_mut(block) {
-                    *stmts = out;
-                }
+            if changed && let Node::Block { stmts, .. } = m.node_mut(block) {
+                *stmts = out;
             }
         }
     }
@@ -2858,41 +2828,6 @@ mod tests {
         let m = parse_program_lang(Lang::Wgsl, &[("common", ""), ("pass", &src)], "Q").unwrap();
         let s = SearchState::new(m, true, true).unwrap();
         s.a.stmt_runs.iter().map(|&(_, lo, hi)| (lo, hi)).collect()
-    }
-
-    #[test]
-    fn adopting_every_difference_gives_the_same_state() {
-        use crate::glsl::ast::Lang;
-        use crate::glsl::program::parse_program_lang;
-        let src = "var<private> h:f32;var<private> k:f32;fn f(x:f32)->f32{return x*2.+1.;}
-@compute @workgroup_size(1) fn c(){
- var a=1.;var b=2.;
- /*@REORDER*/
- h+=a; /*@AND*/
- h*=2.; /*@AND*/
- h-=a*b; /*@END_REORDER*/
- k=f(a)+b+.0001+(h /*| h*1. */);
- if(a<b){k=0.;}
-}
-";
-        let m = parse_program_lang(Lang::Wgsl, &[("common", ""), ("pass", src)], "Q").unwrap();
-        let mut m = m;
-        m.literal_spellings = true;
-        let base = SearchState::new(m, true, true).unwrap();
-        let text = |s: &SearchState| crate::wgsl::print::print_decls(&s.module, &s.module.decls, None);
-        let mut rand = crate::rng::Rng::new(7);
-        let mut other = base.clone();
-        for _ in 0..200 {
-            other.mutate(&mut rand);
-        }
-        let diff = base.differences(&other);
-        assert!(!diff.is_empty());
-        let mut s = base.clone();
-        for p in &diff {
-            s.adopt(&other, p);
-        }
-        assert!(s.differences(&other).is_empty(), "{:?}", s.differences(&other));
-        assert_eq!(text(&s), text(&other));
     }
 
     #[test]

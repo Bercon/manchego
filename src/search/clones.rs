@@ -200,58 +200,6 @@ pub fn clone_groups(state: &SearchState, rand: Option<&mut Rng>) -> Vec<Vec<(usi
     groups
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::glsl::ast::Lang;
-    use crate::glsl::program::parse_program_lang;
-
-    #[test]
-    fn tokens_of_printed_code() {
-        assert_eq!(tokens("var b=vec3i(g)+.5;x.yz-=1e3"), vec!["var", "b", "=", "vec3i", "(", "g", ")", "+", ".5", ";", "x", ".", "yz", "-", "=", "1e3"]);
-    }
-
-    #[test]
-    fn copies_share_names() {
-        // the same code with other names in two functions; a third function unlike them
-        let src = "@group(0) @binding(0) var<storage,read_write> buf:array<f32>;\
-            fn first(index:u32)->f32{var total=buf[index]*2.+buf[index+1];var other=total*total;return other-total;}\
-            fn second(where_:u32)->f32{var sum=buf[where_]*2.+buf[where_+1];var tmp=sum*sum;return tmp-sum;}\
-            fn third(q:f32)->f32{var z=q;return sin(z)*3.;}\
-            @compute @workgroup_size(1) fn c(){buf[0]=first(1)+second(2)+third(3.);}";
-        let m = parse_program_lang(Lang::Wgsl, &[("common", ""), ("pass", src)], "Q").unwrap();
-        let mut s = SearchState::new(m, true, true).unwrap();
-        s.ungroup_locals();
-        s.local_groups = clone_groups(&s, None);
-        s.apply_names();
-        let text = crate::wgsl::print::print_decls(&s.module, &s.module.decls, None);
-        let body = |f: &str| {
-            let at = text.find(&format!("fn {f}(")).unwrap_or_else(|| panic!("{f}: {text}"));
-            let open = at + text[at..].find('(').unwrap();
-            text[open..open + text[open..].find('}').unwrap()].to_string()
-        };
-        // the two copies print alike: function names differ, nothing else
-        let fns: Vec<&str> = text.split("fn ").skip(1).filter(|f| f.contains("*2.+")).map(|f| f.split('(').next().unwrap()).collect();
-        assert_eq!(fns.len(), 2, "{text}");
-        assert_eq!(body(fns[0]), body(fns[1]), "{text}");
-        // a seed gives a valid grouping too: no function twice in a group, every local once
-        let mut r = Rng::new(7);
-        let g = clone_groups(&s, Some(&mut r));
-        let mut seen = std::collections::HashSet::new();
-        for grp in &g {
-            let mut fs: Vec<usize> = grp.iter().map(|m| m.0).collect();
-            fs.sort();
-            fs.dedup();
-            assert_eq!(fs.len(), grp.len());
-            for m in grp {
-                assert!(seen.insert(m.1));
-            }
-        }
-        assert_eq!(seen.len(), s.a.local_order.iter().map(|l| l.len()).sum::<usize>());
-    }
-
-}
-
 /// The script's clone partners: per variable, the variables at the same offsets of equal runs of
 /// K tokens in the script's name template (its holes `$MJk$` masked), strongest first, at most 8.
 /// The same weighing as links(): a run with n copies weighs 1/(n-1) per pair.
@@ -304,4 +252,55 @@ pub fn js_partners(template: &str, vars: usize) -> Vec<Vec<usize>> {
             p.into_iter().take(8).map(|x| x.0).collect()
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::glsl::ast::Lang;
+    use crate::glsl::program::parse_program_lang;
+
+    #[test]
+    fn tokens_of_printed_code() {
+        assert_eq!(tokens("var b=vec3i(g)+.5;x.yz-=1e3"), vec!["var", "b", "=", "vec3i", "(", "g", ")", "+", ".5", ";", "x", ".", "yz", "-", "=", "1e3"]);
+    }
+
+    #[test]
+    fn copies_share_names() {
+        // the same code with other names in two functions; a third function unlike them
+        let src = "@group(0) @binding(0) var<storage,read_write> buf:array<f32>;\
+            fn first(index:u32)->f32{var total=buf[index]*2.+buf[index+1];var other=total*total;return other-total;}\
+            fn second(where_:u32)->f32{var sum=buf[where_]*2.+buf[where_+1];var tmp=sum*sum;return tmp-sum;}\
+            fn third(q:f32)->f32{var z=q;return sin(z)*3.;}\
+            @compute @workgroup_size(1) fn c(){buf[0]=first(1)+second(2)+third(3.);}";
+        let m = parse_program_lang(Lang::Wgsl, &[("common", ""), ("pass", src)], "Q").unwrap();
+        let mut s = SearchState::new(m, true, true).unwrap();
+        s.ungroup_locals();
+        s.local_groups = clone_groups(&s, None);
+        s.apply_names();
+        let text = crate::wgsl::print::print_decls(&s.module, &s.module.decls, None);
+        let body = |f: &str| {
+            let at = text.find(&format!("fn {f}(")).unwrap_or_else(|| panic!("{f}: {text}"));
+            let open = at + text[at..].find('(').unwrap();
+            text[open..open + text[open..].find('}').unwrap()].to_string()
+        };
+        // the two copies print alike: function names differ, nothing else
+        let fns: Vec<&str> = text.split("fn ").skip(1).filter(|f| f.contains("*2.+")).map(|f| f.split('(').next().unwrap()).collect();
+        assert_eq!(fns.len(), 2, "{text}");
+        assert_eq!(body(fns[0]), body(fns[1]), "{text}");
+        // a seed gives a valid grouping too: no function twice in a group, every local once
+        let mut r = Rng::new(7);
+        let g = clone_groups(&s, Some(&mut r));
+        let mut seen = std::collections::HashSet::new();
+        for grp in &g {
+            let mut fs: Vec<usize> = grp.iter().map(|m| m.0).collect();
+            fs.sort();
+            fs.dedup();
+            assert_eq!(fs.len(), grp.len());
+            for m in grp {
+                assert!(seen.insert(m.1));
+            }
+        }
+        assert_eq!(seen.len(), s.a.local_order.iter().map(|l| l.len()).sum::<usize>());
+    }
 }

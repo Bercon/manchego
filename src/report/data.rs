@@ -100,8 +100,7 @@ pub fn files(r: &Report) -> Vec<(String, String)> {
     let mut lines_tsv = String::from("file\tline\tbytes\ttext\n");
     let mut all_lines: Vec<(f64, usize, usize)> = Vec::new();
     for (n, d) in r.docs.iter().enumerate() {
-        for line in 1..=docs[n].lines.len() {
-            let cost = line_costs[n][line];
+        for (line, &cost) in line_costs[n].iter().enumerate().take(docs[n].lines.len() + 1).skip(1) {
             writeln!(lines_tsv, "{}\t{line}\t{cost:.2}\t{}", d.label, cell(line_text(n, line))).unwrap();
             if cost > 0.0 {
                 all_lines.push((cost, n, line));

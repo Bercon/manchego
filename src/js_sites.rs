@@ -653,7 +653,7 @@ impl Finder<'_, '_, '_> {
                 let before = self.cx.js[..s.span.start as usize].trim_end().bytes().last();
                 let tag = before.is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$' | b')' | b']' | b'}' | b'\'' | b'"' | b'`'));
                 let mut alts = vec![raw.to_string()];
-                for o in [b'"', b'\'', b'`'] {
+                for o in *b"\"'`" {
                     if o != q && !(o == b'`' && tag) {
                         alts.push(format!("{}{body}{}", o as char, o as char));
                     }
@@ -850,8 +850,8 @@ pub(crate) fn mark_sites(js: &str, base: usize, mut sites: Vec<Site>) -> Found {
         let g = base + k;
         let n = s.members.len();
         events.push((s.start(), (2, k), marker(g, 0)));
-        for i in 1..n {
-            events.push((s.members[i].0, (1, k), marker(g, i)));
+        for (i, m) in s.members.iter().enumerate().skip(1) {
+            events.push((m.0, (1, k), marker(g, i)));
         }
         events.push((s.end(), (0, usize::MAX - k), marker(g, n)));
     }
@@ -917,8 +917,8 @@ mod tests {
         let mut choices = ann.identity();
         assert_eq!(ann.resolve(&found.text, &choices).unwrap(), js);
         // the statements trade places, both operand pairs too
-        for g in 3..6 {
-            choices[g] = vec![1, 0];
+        for c in &mut choices[3..6] {
+            *c = vec![1, 0];
         }
         assert_eq!(ann.resolve(&found.text, &choices).unwrap(), "g(d>c);f(b*a)");
     }

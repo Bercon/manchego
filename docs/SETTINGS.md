@@ -92,8 +92,6 @@ A matured state is a quick start for trying a feature that works on such states,
 
 A checkpoint holds a state as its difference from the search's start. The start depends on the project, its settings and the code, so resume with the same ones. The build checks that each walk costs what it cost when saved, and refuses a checkpoint that doesn't. The polish alone of a build's last checkpoint gives that build's page again. The rebuild command of a resumed build includes `--resume`.
 
-`--merge SPEC` (experimental, with `--resume`) sets the walks' starts from the checkpoint's walks: comma-separated, one per walk, each a walk by its rank in the checkpoint (`0` the best) or ranks joined by `+` for their child. A child starts from the first of them and takes each part the parents differ in (a statement order, a choice, the local names, ...) from one parent: with `--merge-rule heat` (the default) the one whose own bytes for that part are cheapest in its heat map, with `random` one at random. For example `--merge 0+1,0+1,0,1,0,1,2,3`. The build log gives each child's cost and how many parts it took from each parent ([FUTURE.md](FUTURE.md), recombining walks).
-
 ### `--debug LIST`
 
 For measuring the search, not for normal builds. Comma-separated:

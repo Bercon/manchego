@@ -1275,6 +1275,25 @@ fn alias_config(c: &AliasesConfig) -> Result<AliasConfig> {
     Ok(AliasConfig { mode: AliasMode::parse(&c.mode)?, letters: AliasLetters::parse(&letters)?, loop_var: c.loop_var.clone(), candidates: c.candidates })
 }
 
+/// A short_name_release value: a share of the moves, under 1, and only with keep_short_names.
+pub fn check_release(x: f64, keep_short: bool, what: &str) -> Result<f64> {
+    if !(0.0..1.0).contains(&x) {
+        return Err(format!("{what}: {x} is not a share of the moves (0 up to, not including, 1)"));
+    }
+    if x > 0.0 && !keep_short {
+        return Err(format!("{what}: {x} without keep_short_names: true releases nothing"));
+    }
+    Ok(x)
+}
+
+/// A share of moves: 0 to 1.
+pub fn check_share(x: f64, what: &str) -> Result<f64> {
+    if !(0.0..=1.0).contains(&x) {
+        return Err(format!("{what}: {x}: a share of the moves, 0 to 1"));
+    }
+    Ok(x)
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -1654,23 +1673,4 @@ mod tests {
         let p = load_with("parameters_template", BASE, &examples).unwrap();
         assert_eq!((p.constants.len(), p.shader_tokens.len(), p.js_tokens.len()), (3, 4, 4));
     }
-}
-
-/// A short_name_release value: a share of the moves, under 1, and only with keep_short_names.
-pub fn check_release(x: f64, keep_short: bool, what: &str) -> Result<f64> {
-    if !(0.0..1.0).contains(&x) {
-        return Err(format!("{what}: {x} is not a share of the moves (0 up to, not including, 1)"));
-    }
-    if x > 0.0 && !keep_short {
-        return Err(format!("{what}: {x} without keep_short_names: true releases nothing"));
-    }
-    Ok(x)
-}
-
-/// A share of moves: 0 to 1.
-pub fn check_share(x: f64, what: &str) -> Result<f64> {
-    if !(0.0..=1.0).contains(&x) {
-        return Err(format!("{what}: {x}: a share of the moves, 0 to 1"));
-    }
-    Ok(x)
 }
