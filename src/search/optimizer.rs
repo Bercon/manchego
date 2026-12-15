@@ -33,101 +33,6 @@ pub trait CostFn: Send + Sync {
         let _ = parent;
         Some(self.cost(state))
     }
-    /// The page bytes of a state (sets its names), when the cost targets moves by heat.
-    fn page_of(&self, state: &mut SearchState) -> Option<Vec<u8>> {
-        let _ = state;
-        None
-    }
-    /// cost_if_changed for a state whose page (page_of) is already made.
-    fn cost_page(&self, state: &mut SearchState, page: Vec<u8>, parent: Option<crate::search::PageKey>) -> Option<usize> {
-        let _ = page;
-        self.cost_if_changed(state, parent)
-    }
-    /// A costed state's page and its heat (bits per byte in sixteenths, and the stream's copies),
-    /// when the cost keeps them.
-    fn heat_of(&self, state: &SearchState) -> Option<(Arc<Vec<u8>>, Arc<crate::search::HeatEntry>)> {
-        let _ = state;
-        None
-    }
-}
-
-/// The move kinds heat-targeted moves choose among (docs/EXPERIMENTS.md, the heat study).
-pub const HEAT_TARGETED: [MoveKind; 3] = [MoveKind::Statements, MoveKind::LocalNames, MoveKind::Fields];
-
-/// The mean heat (bits per byte) of the parent's bytes that `child` changes; a pure insertion or
-/// deletion takes the 8 bytes around it. None when nothing changed.
-pub fn changed_heat(parent: &[u8], heat: &[u8], child: &[u8]) -> Option<f64> {
-    let pre = parent.iter().zip(child).take_while(|(a, b)| a == b).count();
-    if pre == parent.len() && pre == child.len() {
-        return None;
-    }
-    let max_suf = parent.len().min(child.len()) - pre;
-    let suf = parent.iter().rev().zip(child.iter().rev()).take(max_suf).take_while(|(a, b)| a == b).count();
-    let (lo, hi) = (pre, parent.len() - suf);
-    let h = |i: usize| heat.get(i).copied().unwrap_or(0) as f64 / 16.0;
-    let (sum, n) = if parent.len() == child.len() {
-        (lo..hi).filter(|&i| parent[i] != child[i]).fold((0.0, 0), |(s, n), i| (s + h(i), n + 1))
-    } else if hi > lo {
-        ((lo..hi).map(h).sum(), hi - lo)
-    } else {
-        let (a, b) = (lo.saturating_sub(4), (lo + 4).min(parent.len()));
-        ((a..b).map(h).sum(), b - a)
-    };
-    Some(if n == 0 { 0.0 } else { sum / n as f64 })
-}
-
-/// Copy-linked moves so far: tried (a move of a linked kind drew a link), met a copy, placed a
-/// second move there.
-pub static LINK_STATS: [std::sync::atomic::AtomicUsize; 3] =
-    [std::sync::atomic::AtomicUsize::new(0), std::sync::atomic::AtomicUsize::new(0), std::sync::atomic::AtomicUsize::new(0)];
-
-/// The bytes of `parent` that `child` changes, as a range of `child` (an insertion or deletion:
-/// the byte on each side). None when nothing changed.
-pub fn changed_range(parent: &[u8], child: &[u8]) -> Option<(usize, usize)> {
-    let pre = parent.iter().zip(child).take_while(|(a, b)| a == b).count();
-    if pre == parent.len() && pre == child.len() {
-        return None;
-    }
-    let max_suf = parent.len().min(child.len()) - pre;
-    let suf = parent.iter().rev().zip(child.iter().rev()).take(max_suf).take_while(|(a, b)| a == b).count();
-    let hi = child.len() - suf;
-    Some(if hi > pre { (pre, hi) } else { (pre.saturating_sub(1), (pre + 1).min(child.len())) })
-}
-
-/// For a copy-linked move: the bytes at the other end of a copy (`copies`: position, length,
-/// distance in `parent`) whose source or target the move from `parent` to `child` changes, as a
-/// range of `child`; one such copy at random. None when the move meets no copy.
-pub fn linked_region(parent: &[u8], copies: &[(u32, u32, u32)], child: &[u8], rand: &mut Rng) -> Option<(usize, usize)> {
-    let pre = parent.iter().zip(child).take_while(|(a, b)| a == b).count();
-    if pre == parent.len() && pre == child.len() {
-        return None;
-    }
-    let max_suf = parent.len().min(child.len()) - pre;
-    let suf = parent.iter().rev().zip(child.iter().rev()).take(max_suf).take_while(|(a, b)| a == b).count();
-    // the changed bytes in the parent, an insertion as the bytes on each side
-    let (lo, hi) = if parent.len() - suf > pre { (pre, parent.len() - suf) } else { (pre.saturating_sub(1), (pre + 1).min(parent.len())) };
-    let mut ends: Vec<(usize, usize)> = Vec::new();
-    for &(at, len, d) in copies {
-        let (at, len, d) = (at as usize, len as usize, d as usize);
-        let (t, s) = (at, at - d);
-        for (from, to) in [(t, s), (s, t)] {
-            let (a, b) = (lo.max(from), hi.min(from + len));
-            if a < b {
-                let (x, y) = (to + (a - from), to + (b - from));
-                // the other end, outside the change itself
-                if y <= lo || x >= hi {
-                    ends.push((x, y));
-                }
-            }
-        }
-    }
-    if ends.is_empty() {
-        return None;
-    }
-    let (x, y) = ends[rand.below(ends.len())];
-    // in the child's positions: past the change, shifted by its length difference
-    let shift = |i: usize| if i >= hi { (i + child.len()).saturating_sub(parent.len()) } else { i };
-    Some((shift(x), shift(y)))
 }
 
 #[derive(Clone, Debug)]
@@ -152,10 +57,6 @@ pub struct Options {
     pub progress: bool,
     /// Print the move kinds' statistics at the end.
     pub stats: bool,
-    /// experimental: stall-triggered kicks: a walk whose best hasn't improved for this many steps
-    /// (0: never) restarts from its best after `kick_moves` random moves, its acceptance rule reset
-    pub kick_after: usize,
-    pub kick_moves: usize,
     /// experimental: restarts (run_restarts): a search episode ends when its best hasn't improved for this many
     /// steps (0: one episode, no restarts); the next starts afresh from the start state, or with
     /// `strains` from the best state so far
@@ -168,13 +69,6 @@ pub struct Options {
     /// a move whose page is its parent's is drawn again (from the same seeded generator), up to
     /// this many times (3: about a fifth of the moves change nothing); 0: costed as it is
     pub remutate: usize,
-    /// heat-targeted moves: a statement, local name or field move is the hottest of this many
-    /// (Pool::with_target; 0 or 1: off)
-    pub heat_target: usize,
-    /// copy-linked moves: half of the statement, local name and field moves get a second move of
-    /// the same kind, the one of this many that changes the bytes at the other end of a Brotli
-    /// copy from the first move's bytes (Pool::with_target, linked_region; 0 or 1: off)
-    pub link_moves: usize,
     /// restarts regroup the locals by clones (search::clones), each with a seed of its own:
     /// every other fresh restart, and the first strain of each round
     pub clone_names: bool,
@@ -215,10 +109,6 @@ impl Default for Options {
             progress: true,
             stats: false,
             remutate: 3,
-            heat_target: 0,
-            link_moves: 0,
-            kick_after: 0,
-            kick_moves: 20,
             restart: 0,
             strains: 0,
             strain_share: 0.0,
@@ -284,14 +174,6 @@ pub struct Pool {
 
 impl Pool {
     pub fn new(threads: usize, cost: Arc<dyn CostFn>, remutate: usize) -> Pool {
-        Pool::with_target(threads, cost, remutate, 0, 0)
-    }
-
-    /// `target` > 1: a move of a HEAT_TARGETED kind is the hottest of `target` moves of that kind
-    /// (changed_heat over the parent's heat; the cost must keep pages, CostFn::heat_of).
-    ///
-    /// `link` > 1: half of the moves of those kinds get a linked second move (Options::link_moves).
-    pub fn with_target(threads: usize, cost: Arc<dyn CostFn>, remutate: usize, target: usize, link: usize) -> Pool {
         let (task_tx, task_rx) = mpsc::channel::<Task>();
         let (done_tx, done_rx) = mpsc::channel::<Done>();
         let task_rx = Arc::new(Mutex::new(task_rx));
@@ -308,78 +190,22 @@ impl Pool {
                     let mut c = None;
                     if let Some(seed) = seed {
                         let mut rand = Rng::new(seed);
-                        // a move, and its page when targeting made it already
-                        let draw_one = |rand: &mut Rng| -> (Box<SearchState>, MoveKind, Option<Vec<u8>>) {
+                        let draw = |rand: &mut Rng| -> (Box<SearchState>, MoveKind) {
                             let mut child = time(Step::Clone, || Box::new((*parent).clone()));
-                            if target < 2 {
-                                let k = time(Step::Mutate, || child.mutate(rand));
-                                return (child, k, None);
-                            }
-                            let Some(k) = child.pick_kind(rand) else { return (child, MoveKind::Decls, None) };
-                            let heat = if HEAT_TARGETED.contains(&k) { cost.heat_of(&parent) } else { None };
-                            let Some((page, heat)) = heat else {
-                                time(Step::Mutate, || child.apply_move(k, rand));
-                                return (child, k, None);
-                            };
-                            let mut best: Option<(f64, Box<SearchState>, Vec<u8>)> = None;
-                            for j in 0..target {
-                                let mut c = if j == 0 { std::mem::replace(&mut child, Box::new((*parent).clone())) } else { Box::new((*parent).clone()) };
-                                time(Step::Mutate, || c.apply_move(k, rand));
-                                let Some(p) = cost.page_of(&mut c) else { return (c, k, None) };
-                                let h = changed_heat(&page, &heat.bits, &p).unwrap_or(-1.0);
-                                if best.as_ref().is_none_or(|b| h > b.0) {
-                                    best = Some((h, c, p));
-                                }
-                            }
-                            let (_, c, p) = best.unwrap();
-                            (c, k, Some(p))
+                            let k = time(Step::Mutate, || child.mutate(rand));
+                            (child, k)
                         };
-                        // copy-linked: a second move of the kind, the one of `link` whose changed
-                        // bytes meet the other end of a copy that the first move's bytes take part in
-                        let draw = |rand: &mut Rng| -> (Box<SearchState>, MoveKind, Option<Vec<u8>>) {
-                            let (mut c, k, p) = draw_one(rand);
-                            if link < 2 || !HEAT_TARGETED.contains(&k) || rand.below(2) != 0 {
-                                return (c, k, p);
-                            }
-                            let Some((page, heat)) = cost.heat_of(&parent) else { return (c, k, p) };
-                            let Some(p) = p.or_else(|| cost.page_of(&mut c)) else { return (c, k, None) };
-                            LINK_STATS[0].fetch_add(1, Ordering::Relaxed);
-                            let Some(region) = linked_region(&page, &heat.copies, &p, rand) else { return (c, k, Some(p)) };
-                            LINK_STATS[1].fetch_add(1, Ordering::Relaxed);
-                            let mut best: Option<(usize, Box<SearchState>, Vec<u8>)> = None;
-                            for _ in 0..link {
-                                let mut c2 = Box::new((*c).clone());
-                                time(Step::Mutate, || c2.apply_move(k, rand));
-                                let Some(p2) = cost.page_of(&mut c2) else { break };
-                                let Some((lo, hi)) = changed_range(&p, &p2) else { continue };
-                                let meet = hi.min(region.1).saturating_sub(lo.max(region.0));
-                                if meet > 0 && best.as_ref().is_none_or(|b| meet > b.0) {
-                                    best = Some((meet, c2, p2));
-                                }
-                            }
-                            match best {
-                                Some((_, c2, p2)) => {
-                                    LINK_STATS[2].fetch_add(1, Ordering::Relaxed);
-                                    (c2, k, Some(p2))
-                                }
-                                None => (c, k, Some(p)),
-                            }
-                        };
-                        let cost_drawn = |child: &mut Box<SearchState>, page: Option<Vec<u8>>| match page {
-                            Some(p) => cost.cost_page(child, p, parent.page_key),
-                            None => cost.cost_if_changed(child, parent.page_key),
-                        };
-                        let (ch, k, page) = draw(&mut rand);
+                        let (ch, k) = draw(&mut rand);
                         (child, kind) = (ch, Some(k));
-                        c = cost_drawn(&mut child, page);
+                        c = cost.cost_if_changed(&mut child, parent.page_key);
                         // moves that change nothing visible are drawn again
                         for _ in 0..remutate {
                             if c.is_some() {
                                 break;
                             }
-                            let (ch, k, page) = draw(&mut rand);
+                            let (ch, k) = draw(&mut rand);
                             (child, kind) = (ch, Some(k));
-                            c = cost_drawn(&mut child, page);
+                            c = cost.cost_if_changed(&mut child, parent.page_key);
                         }
                     }
                     drop(parent);
@@ -468,8 +294,6 @@ pub fn run(state: SearchState, pool: &Pool, o: &Options) -> Run {
     let mut current = first.clone();
     let mut rule = Rule::new(o, cost);
     let mut tick = 0;
-    // kicks: the walk's best since its last kick, its cost, the step it last improved, a kick in flight
-    let mut kick = (first.clone(), cost, 0, false);
     let mut history = vec![(0, cost, cost)];
     let mut times = vec![began.elapsed().as_secs_f64()];
     let mut last_print = Instant::now();
@@ -483,47 +307,26 @@ pub fn run(state: SearchState, pool: &Pool, o: &Options) -> Run {
         let (cand, cand_cost, kind) = q.get();
         let improved = cand_cost < best_cost;
         let cand = Arc::new(*cand);
-        if kind.is_none() && kick.3 {
-            // the kicked state: taken whatever its cost, the rule starts again from it
-            kick.3 = false;
-            kick.2 = g;
-            current = cand.clone();
-            rule = Rule::new(o, cand_cost);
-            tick = 0;
-        } else {
-            let mut new = rule.current;
-            if let Some(kind) = kind {
-                let st = &mut stats[kind as usize];
-                st.0 += 1;
-                st.1 += if (cand_cost as f64) < new { 1.0 } else if cand_cost as f64 == new { 0.5 } else { 0.0 };
-                st.2 += ((cand_cost as f64) < new) as usize;
-                st.3 += (cand_cost as f64 == new) as usize;
-            }
-            if rule.accepts(cand_cost as f64) {
-                current = cand.clone();
-                new = cand_cost as f64;
-            }
-            rule.update(tick, new);
-            tick += 1;
+        let mut new = rule.current;
+        if let Some(kind) = kind {
+            let st = &mut stats[kind as usize];
+            st.0 += 1;
+            st.1 += if (cand_cost as f64) < new { 1.0 } else if cand_cost as f64 == new { 0.5 } else { 0.0 };
+            st.2 += ((cand_cost as f64) < new) as usize;
+            st.3 += (cand_cost as f64 == new) as usize;
         }
+        if rule.accepts(cand_cost as f64) {
+            current = cand.clone();
+            new = cand_cost as f64;
+        }
+        rule.update(tick, new);
+        tick += 1;
         if improved {
             best = cand.clone();
             best_cost = cand_cost;
             last_improved = g;
         }
-        if cand_cost < kick.1 {
-            kick = (cand.clone(), cand_cost, g, kick.3);
-        }
-        if o.kick_after > 0 && !kick.3 && g - kick.2 >= o.kick_after {
-            let mut kicked = (*kick.0).clone();
-            for _ in 0..o.kick_moves {
-                kicked.mutate(&mut q.rand);
-            }
-            kick.3 = true;
-            q.put(&Arc::new(kicked), false);
-        } else {
-            q.put(&current, true);
-        }
+        q.put(&current, true);
         let cur = rule.current as usize;
         if improved || g % 50 == 49 {
             history.push((g + 1, best_cost, cur));
@@ -780,40 +583,3 @@ pub fn par_map<T: Sync, R: Send>(items: &[T], threads: usize, f: impl Fn(&T) -> 
     out.into_iter().map(|m| m.into_inner().unwrap().unwrap()).collect()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn changed_ranges() {
-        assert_eq!(changed_range(b"abcdef", b"abcdef"), None);
-        assert_eq!(changed_range(b"abcdef", b"abXdef"), Some((2, 3)));
-        assert_eq!(changed_range(b"abcdef", b"abXYdef"), Some((2, 4)));
-        // a deletion: the bytes on each side in the child
-        assert_eq!(changed_range(b"abcdef", b"abdef"), Some((1, 3)));
-    }
-
-    #[test]
-    fn linked_regions() {
-        // "for(i=0;" at 0 is copied to 20 (distance 20, 8 bytes)
-        let parent = b"for(i=0;i<9;i++)x+=1for(i=0;i<9;i++)y+=2".to_vec();
-        let copies = [(20u32, 8u32, 20u32)];
-        let mut r = Rng::new(1);
-        // renaming the first i: the other end is the copy at 20.., in the child's positions
-        let mut child = parent.clone();
-        child[4] = b'j';
-        assert_eq!(linked_region(&parent, &copies, &child, &mut r), Some((24, 25)));
-        // a change in the copy's target: its source
-        let mut child = parent.clone();
-        child[24] = b'j';
-        assert_eq!(linked_region(&parent, &copies, &child, &mut r), Some((4, 5)));
-        // a longer name before the target shifts it (an insertion: the bytes on each side)
-        let mut child = parent.clone();
-        child.splice(4..5, b"ii".iter().copied());
-        assert_eq!(linked_region(&parent, &copies, &child, &mut r), Some((25, 27)));
-        // no copy there
-        let mut child = parent.clone();
-        child[17] = b'z';
-        assert_eq!(linked_region(&parent, &copies, &child, &mut r), None);
-    }
-}

@@ -152,7 +152,6 @@ pub fn load_state(start: &SearchState, saved: &SavedState) -> Result<SearchState
         s.apply_field_set();
     }
     s.page_key = None;
-    s.page = None;
     Ok(s)
 }
 

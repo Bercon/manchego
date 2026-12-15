@@ -108,7 +108,6 @@ pub fn merge(parents: &[SearchState], cost: &PageCost, rule: Rule, seed: u64) ->
         }
     }
     child.page_key = None;
-    child.page = None;
     Merged { child, taken, parts: parts.len() }
 }
 

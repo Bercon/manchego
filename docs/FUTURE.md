@@ -47,9 +47,9 @@ builds then check that the result holds from the start.
   source cost the most.
 - **Fewer neutral moves:** accept equal-size candidates only with a probability. The search costs
   bits now, so fewer candidates tie; whether the remaining ties should pass less often is untested.
-- **The experimental features at long budgets:** kicks, heat-targeted moves and copy-linked moves were
-  measured mostly at 10 s or with one long search, not in walks of 100k+ steps. Restarts would need
-  much longer episodes (around 100k) or a smaller strain share.
+- **Restarts at long budgets:** restarts and strains were measured mostly at 10 s or with one long
+  search, not in walks of 100k+ steps; they would need much longer episodes (around 100k) or a
+  smaller strain share.
 - **Tuning by racing** (irace) whichever search wins, with many seeds.
 
 ## Names
@@ -140,7 +140,7 @@ question; only what survives gets a couple of full builds from the start.
    the gain ([EXPERIMENTS.md](EXPERIMENTS.md)). The wide polish stays as it is.
 6. ~~The experimental features in long walks.~~ Measured: from the 100k checkpoints at equal
    time, kicks were 11 bytes worse over 18 builds and heat-targeted and copy-linked moves within
-   the noise ([EXPERIMENTS.md](EXPERIMENTS.md)). They stay experimental settings.
+   the noise ([EXPERIMENTS.md](EXPERIMENTS.md)). All three are removed from the code.
 7. ~~Fewer neutral moves.~~ Measured: accepting ties with probability 0.5 or 0.1 left the search
    10–17 bytes bigger over 27 builds ([EXPERIMENTS.md](EXPERIMENTS.md)).
 8. ~~Walks on different encoder settings.~~ Skipped: earlier fresh builds on other encoder

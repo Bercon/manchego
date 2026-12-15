@@ -2,7 +2,7 @@
 
     python tools/search_bench.py --project examples/incendium/manchego.yaml \
         --steps 300000 --seeds 1-10 --target 4020 --csv bench.csv \
-        -c default: -c "heat:--experimental.heat_target 3"
+        -c default: -c "restart:--experimental.restart 20000"
 
 Each -c is NAME:ARGS (ARGS: extra manchego options, may be empty; a -e there overrides
 the common --steps: to compare configs of different speed at equal wall time, give the slower one

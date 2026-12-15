@@ -101,52 +101,6 @@ impl CostCache {
     }
 }
 
-/// The heat (heat.rs: bits per page byte, in sixteenths, at most 255) of the pages costed lately,
-/// by page key. The heat is a pure function of the page, so the cache only saves time; a full
-/// shard is cleared.
-pub struct HeatCache {
-    shards: Vec<Mutex<HashMap<PageKey, Arc<HeatEntry>>>>,
-}
-
-/// A page's heat as the cache keeps it.
-pub struct HeatEntry {
-    /// bits per page byte, in sixteenths, at most 255
-    pub bits: Vec<u8>,
-    /// the stream's copies: (page position, length, distance); the source is position - distance
-    pub copies: Vec<(u32, u32, u32)>,
-}
-
-/// Pages a heat cache keeps (about 10-13 KB each).
-const HEAT_CAPACITY: usize = 8192;
-
-impl Default for HeatCache {
-    fn default() -> HeatCache {
-        HeatCache { shards: (0..SHARDS).map(|_| Mutex::new(HashMap::new())).collect() }
-    }
-}
-
-impl HeatCache {
-    fn get(&self, key: PageKey) -> Option<Arc<HeatEntry>> {
-        self.shards[key.0 as usize % SHARDS].lock().unwrap().get(&key).cloned()
-    }
-    fn put(&self, key: PageKey, heat: &crate::heat::Heat) -> Arc<HeatEntry> {
-        let bits = heat.bits.iter().map(|&b| (b * 16.0).round().min(255.0) as u8).collect::<Vec<u8>>();
-        let copies = heat
-            .refs
-            .iter()
-            .filter(|r| r.kind == crate::heat::Kind::Copy && r.distance <= r.at)
-            .map(|r| (r.at as u32, r.len as u32, r.distance as u32))
-            .collect();
-        let q = Arc::new(HeatEntry { bits, copies });
-        let mut map = self.shards[key.0 as usize % SHARDS].lock().unwrap();
-        if map.len() >= HEAT_CAPACITY / SHARDS {
-            map.clear();
-        }
-        map.insert(key, q.clone());
-        q
-    }
-}
-
 /// The .cmd size of the release page with the state's names and orders,
 /// the smallest over `modes` (both Brotli modes by default). One page template per WebGL alias
 /// choice (the state's `alias` picks one); with `script`, the templates have holes for the
@@ -157,16 +111,13 @@ pub struct PageCost {
     pub modes: Vec<compress::Mode>,
     /// None: every page compressed (`--debug no-cost-cache`)
     pub cache: Option<CostCache>,
-    /// Some: states keep their page bytes, and every page compressed also gets its heat
-    /// (heat-targeted moves, `experimental.heat_target`)
-    pub heat: Option<HeatCache>,
     /// costs in bits (compress::bits_cost) instead of bytes: the search's finer objective
     pub bits: bool,
 }
 
 impl PageCost {
     pub fn new(templates: Vec<PageTemplate>, script: Option<Arc<ScriptNames>>) -> PageCost {
-        PageCost { templates, script, modes: compress::MODES.to_vec(), cache: Some(CostCache::default()), heat: None, bits: false }
+        PageCost { templates, script, modes: compress::MODES.to_vec(), cache: Some(CostCache::default()), bits: false }
     }
 
     /// The script's variable names for this state (empty without a script).
@@ -193,27 +144,14 @@ impl PageCost {
 impl PageCost {
     fn cost_of(&self, state: &mut SearchState, data: Vec<u8>, key: PageKey) -> usize {
         let parent = state.page_key.replace(key);
-        let c = {
-            let brotli = || match &self.heat {
-                // the first mode's stream through the logged encoder (the same stream), its heat kept
-                Some(hc) => time(Step::Brotli, || {
-                    let h = crate::heat::heat(&data, self.modes[0]);
-                    hc.put(key, &h);
-                    let rest = self.modes[1..].iter().map(|&m| compress::stream(&data, m, 0).len());
-                    compress::bootstrapped_size(rest.chain([h.stream_bytes]).min().unwrap(), compress::DEFAULT)
-                }),
-                None if self.bits => time(Step::Brotli, || compress::bits_cost(&data, &self.modes)),
-                None => time(Step::Brotli, || compress::bytes_cost(&data, &self.modes)),
-            };
-            match &self.cache {
-                Some(cache) => cache.get(key, parent, brotli),
-                None => brotli(),
-            }
+        let brotli = || match self.bits {
+            true => time(Step::Brotli, || compress::bits_cost(&data, &self.modes)),
+            false => time(Step::Brotli, || compress::bytes_cost(&data, &self.modes)),
         };
-        if self.heat.is_some() {
-            state.page = Some(Arc::new(data));
+        match &self.cache {
+            Some(cache) => cache.get(key, parent, brotli),
+            None => brotli(),
         }
-        c
     }
 }
 
@@ -225,19 +163,8 @@ impl CostFn for PageCost {
     }
     fn cost_if_changed(&self, state: &mut SearchState, parent: Option<PageKey>) -> Option<usize> {
         let data = self.page(state);
-        self.cost_page(state, data, parent)
-    }
-    fn page_of(&self, state: &mut SearchState) -> Option<Vec<u8>> {
-        self.heat.is_some().then(|| self.page(state))
-    }
-    fn cost_page(&self, state: &mut SearchState, data: Vec<u8>, parent: Option<PageKey>) -> Option<usize> {
         let key = time(Step::Key, || page_key(&data));
         (Some(key) != parent).then(|| self.cost_of(state, data, key))
-    }
-    fn heat_of(&self, state: &SearchState) -> Option<(Arc<Vec<u8>>, Arc<HeatEntry>)> {
-        let (hc, page, key) = (self.heat.as_ref()?, state.page.clone()?, state.page_key?);
-        let heat = hc.get(key).unwrap_or_else(|| hc.put(key, &crate::heat::heat(&page, self.modes[0])));
-        Some((page, heat))
     }
 }
 

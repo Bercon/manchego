@@ -14,7 +14,7 @@ All of manchego's settings in one place: the keys of the project file (`manchego
 - [opt](#opt): `js.*`, `html.minify`, `skip_passes`, `skip_moves`, `keep_short_names`, `short_name_release`, `group_local_names`, `local_group_moves`, `clone_names`, `literal_spellings`, `webgl_aliases`
 - [brotli](#brotli): `zopfli_passes`, `zopfli_candidates`, `refine_iterations`
 - [search](#search): `steps`, `seed`, `walks`, `queue`, `threads`, `polish`
-- [experimental](#experimental): `restart`, `strains`, `strain_share`, `kick_after`, `kick_moves`, `heat_target`, `link_moves`
+- [experimental](#experimental): `restart`, `strains`, `strain_share`
 - [export](#export): the `export` section, `--export`, `--video`, `--audio`, `--no-audio`, `--export-frames`, `--headed`, `--chrome`
 - [parameters.yaml](#parametersyaml): `constants`, `tokens`
 - [Index](#index)
@@ -443,23 +443,6 @@ With `strains: S`, each round after the first searches S strains of the best sta
 
 `restart: 4000, strains: 3` helped INCENDIUM at 30 s builds. `seed: 1, restart: 8000, strains: 3` at 300 000 steps gave its best result in the days of one long search.
 
-### `experimental.kick_after`, `experimental.kick_moves`
-
-Off by default; `kick_moves` defaults to `20`. A walk whose best hasn't improved for `kick_after` steps restarts from its best after `kick_moves` random moves, its acceptance rule reset. It helped INCENDIUM a little on short builds, and not intros that were still improving.
-
-### `experimental.heat_target`
-
-Off by default (`0`; `1` is off too). A statement, local name or field move is the one of K random candidates whose changed bytes Brotli codes with the most bits, aiming moves at the expensive parts of the page. About 1.6× the time per step.
-
-### `experimental.link_moves`
-
-Off by default (`0`; `1` is off too). Copy-linked moves: half of the statement, local name and field moves get a second move of the same kind.
-- The build matches the first move's changed bytes against the parent page's Brotli copies (the heat data).
-- For a copy whose source or target they touch, the second move is the one of K random candidates that changes the bytes at the copy's other end. Both copies can then change alike, instead of one breaking the copy.
-- When no candidate lands there, the first move stays alone.
-
-The build prints how many moves drew a link, met a copy and placed a second move. A blind second move rarely lands. On INCENDIUM about 10% of the copies met at K 4, 27% at K 16 and 48% at K 64, at 1.1×, 1.5× and 3.7× the time per step. How it measured: [EXPERIMENTS.md](EXPERIMENTS.md#search-algorithms).
-
 ## export
 
 `--export DIR`, `--video FILE` and `--audio FILE.wav` record the built intro after the build, in Chrome or Edge, a frame at a time on a virtual clock. The recording is deterministic. The project's `export` section holds its settings, each overridable by path (`--export.duration 30`). Without one of the three outputs there is no export, and any other export option or override is an error. [How the recording works](#how-the-recording-works) explains the clock and its limits.
@@ -588,8 +571,6 @@ One token has one value. When the shaders and the script need different values, 
 | `search.threads` (`--threads`) | all | [search](#searchthreads) |
 | `search.polish` (`--polish`, `--no-polish`) | `auto` | [search](#searchpolish) |
 | `experimental.restart`, `.strains`, `.strain_share` | off | [experimental](#experimentalrestart-experimentalstrains-experimentalstrain_share) |
-| `experimental.kick_after`, `.kick_moves` | off, `20` | [experimental](#experimentalkick_after-experimentalkick_moves) |
-| `experimental.heat_target`, `.link_moves` | off | [experimental](#experimentalheat_target) |
 | `export.type`, `.fps`, `.duration`, `.width`, `.height`, `.start`, `.clock` | `intro`, `60`, audio length, `1920`, `1080`, `audio`, `chrome` | [export](#the-export-section) |
 | `--export`, `--video`, `--audio`, `--no-audio` | off | [export](#--export-dir) |
 | `--export-frames`, `--headed`, `--chrome` | off | [export](#--export-frames-list) |

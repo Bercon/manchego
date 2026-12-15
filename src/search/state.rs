@@ -333,9 +333,6 @@ pub struct SearchState {
     pub group_moves: f64,
     /// the key of the page this state was last costed as (PageCost), None before
     pub page_key: Option<crate::search::PageKey>,
-    /// the page bytes it was last costed as, kept only when the search targets moves by heat
-    /// (PageCost::keep_pages)
-    pub page: Option<Arc<Vec<u8>>>,
 }
 
 fn is_swizzle_name(s: &str, lang: Lang) -> bool {
@@ -598,7 +595,6 @@ impl SearchState {
             group_locals: false,
             group_moves: 0.0,
             page_key: None,
-            page: None,
         };
         state.apply_field_set();
         Ok(state)

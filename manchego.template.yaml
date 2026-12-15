@@ -200,21 +200,6 @@ experimental:
     # The share randomized in a strain, above 0 and at most 1. 0: 1 / strains.
     strain_share: 0
 
-    # A walk whose best hasn't improved for this many steps restarts from its best after
-    # kick_moves random moves. 0: off.
-    kick_after: 0
-
-    # The random moves of a kick.
-    kick_moves: 20
-
-    # A statement, local name or field move is the one of this many whose changed bytes Brotli
-    # codes with the most bits. 0: off.
-    heat_target: 0
-
-    # Half of the statement, local name and field moves get a second move, the one of this many
-    # that changes the bytes at the other end of a Brotli copy the first move touched. 0: off.
-    link_moves: 0
-
 # manchego --export DIR or --video FILE: record the built intro in Chrome, a frame at a time on a
 # virtual clock.
 export:

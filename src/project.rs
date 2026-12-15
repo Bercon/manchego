@@ -441,15 +441,11 @@ pub struct ExperimentalConfig {
     pub restart: usize,
     pub strains: usize,
     pub strain_share: f64,
-    pub kick_after: usize,
-    pub kick_moves: usize,
-    pub heat_target: usize,
-    pub link_moves: usize,
 }
 
 impl Default for ExperimentalConfig {
     fn default() -> ExperimentalConfig {
-        ExperimentalConfig { restart: 0, strains: 0, strain_share: 0.0, kick_after: 0, kick_moves: 20, heat_target: 0, link_moves: 0 }
+        ExperimentalConfig { restart: 0, strains: 0, strain_share: 0.0 }
     }
 }
 
