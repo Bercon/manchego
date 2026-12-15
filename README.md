@@ -1,4 +1,4 @@
-# <img src="assets/logo/manchego-256.webp" width="96" height="84" alt=""> Manchego
+# <img src="assets/logo/manchego-128.webp" width="48" height="42" alt=""> Manchego
 
 A size-optimizing packer for WebGL 1, WebGL 2 and WebGPU intros. It takes an intro's HTML page, its JavaScript and its shaders (GLSL fragment shaders, or WGSL for WebGPU) and writes the smallest self-extracting file it can find: a Brotli-compressed page behind a one-line Windows `.cmd` bootstrap. Made for 1 and 4 KB intros, where every byte counts and a few minutes (or hours) of search are well spent. This works in three stages:
 
@@ -111,3 +111,12 @@ MIT, see [LICENSE](LICENSE). The vendored Brotli encoder in `vendor/brotli/` kee
 ## AI disclosure
 
 AI has been used while developing Manchego.
+
+<br>
+<br>
+<br>
+
+<p align="center">
+  <img src="assets/logo/manchego-256.webp" width="96" height="84" alt="">
+</p>
+
