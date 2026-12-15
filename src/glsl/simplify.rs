@@ -355,6 +355,8 @@ fn wgsl_int_literals(m: &mut Module) -> bool {
         }
     };
     let float_ctor = |name: &str| matches!(name, "f32" | "vec2f" | "vec3f" | "vec4f") || name.contains("<f32>") || (name.starts_with("mat") && name.ends_with('f'));
+    let concrete = crate::glsl::tree::Concrete::new(m);
+    let wgsl_concrete = |m: &Module, e: Id| concrete.is(m, e);
     let mut todo: Vec<Id> = Vec::new();
     for f in functions(m) {
         let Node::Function { ret, body, .. } = m.node(f).clone() else { unreachable!() };
@@ -415,6 +417,8 @@ fn wgsl_constructors(m: &mut Module) -> bool {
     if m.lang != Lang::Wgsl {
         return false;
     }
+    // the constants and functions stay as they are below (only constructor names change)
+    let concrete = crate::glsl::tree::Concrete::new(m);
     let mut changed = false;
     for f in functions(m) {
         for n in walk(m, fbody(m, f)) {
@@ -431,7 +435,7 @@ fn wgsl_constructors(m: &mut Module) -> bool {
                     args.clear();
                 }
                 changed = true;
-            } else if args.len() >= 2 && args.iter().any(|&a| wgsl_concrete(m, a)) {
+            } else if args.len() >= 2 && args.iter().any(|&a| concrete.is(m, a)) {
                 let short = name[..4].to_string();
                 if let Node::Type { name, .. } = m.node_mut(callee) {
                     *name = short;

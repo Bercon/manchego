@@ -346,29 +346,48 @@ pub use crate::glsl::dce::names_in;
 /// an abstract int or float whose type would come from where it lands rather than from the
 /// function's return type.
 pub fn wgsl_concrete(m: &Module, e: Id) -> bool {
-    // constants (module or local) may be abstract, a substituted letter becomes a literal
-    let consts: HashSet<&str> = m
-        .decls
-        .iter()
-        .flat_map(|&d| walk(m, d))
-        .filter_map(|d| match m.node(d) {
-            Node::VarDecl { kind: "const", name, .. } => Some(name.as_str()),
+    Concrete::new(m).is(m, e)
+}
+
+/// wgsl_concrete for many expressions of one module: the module's constants and functions
+/// gathered once (a walk of the whole module), not once per expression. Valid while no constant
+/// or function is added, removed or renamed.
+pub struct Concrete {
+    consts: HashSet<String>,
+    funcs: HashSet<String>,
+}
+
+impl Concrete {
+    pub fn new(m: &Module) -> Concrete {
+        // constants (module or local) may be abstract, a substituted letter becomes a literal
+        let consts = m
+            .decls
+            .iter()
+            .flat_map(|&d| walk(m, d))
+            .filter_map(|d| match m.node(d) {
+                Node::VarDecl { kind: "const", name, .. } => Some(name.clone()),
+                _ => None,
+            })
+            .collect();
+        let funcs = m.decls.iter().filter_map(|&d| match m.node(d) {
+            Node::Function { name, .. } => Some(name.clone()),
             _ => None,
+        }).collect();
+        Concrete { consts, funcs }
+    }
+
+    /// wgsl_concrete(m, e)
+    pub fn is(&self, m: &Module, e: Id) -> bool {
+        walk(m, e).into_iter().any(|n| match m.node(n) {
+            Node::Ident { name } => {
+                !matches!(name.as_str(), "true" | "false")
+                    && !self.consts.contains(name.as_str())
+                    && !(name.len() == 1 && m.substituted_letters.contains(name.as_str()))
+            }
+            Node::Call { callee, .. } => self.funcs.contains(m.type_name(*callee)),
+            _ => false,
         })
-        .collect();
-    let funcs: HashSet<&str> = m.decls.iter().filter_map(|&d| match m.node(d) {
-        Node::Function { name, .. } => Some(name.as_str()),
-        _ => None,
-    }).collect();
-    walk(m, e).into_iter().any(|n| match m.node(n) {
-        Node::Ident { name } => {
-            !matches!(name.as_str(), "true" | "false")
-                && !consts.contains(name.as_str())
-                && !(name.len() == 1 && m.substituted_letters.contains(name.as_str()))
-        }
-        Node::Call { callee, .. } => funcs.contains(m.type_name(*callee)),
-        _ => false,
-    })
+    }
 }
 
 /// WGSL: a literal standing for a value of type ptype wherever it lands: as it is when its type
