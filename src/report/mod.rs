@@ -257,8 +257,9 @@ pub struct Report {
 const VIEWER_HTML: &str = include_str!("viewer.html");
 const VIEWER_CSS: &str = include_str!("viewer.css");
 const VIEWER_JS: &str = include_str!("viewer.js");
-/// The wedge of manchego: the header's logo and the tab's icon
-const LOGO_SVG: &str = include_str!("../../docs/manchego.svg");
+/// The logo, a wheel of manchego (assets/logo, made by tools/make_logos.py): the header's and the
+/// tab's icon, 64 px wide to stay sharp on high-DPI screens
+const LOGO_64: &[u8] = include_bytes!("../../assets/logo/manchego-64.webp");
 
 impl Report {
     /// The report of `page`, lexed and laid out; embedded: code regions the build put inside the
@@ -410,8 +411,8 @@ impl Report {
         let data = self.to_json().to_string().replace('<', "\\u003c");
         VIEWER_HTML
             .replace("/*TITLE*/", &escape_html(&self.title))
-            .replace("/*ICON*/", &logo_icon())
-            .replace("/*LOGO*/", &logo_inline())
+            .replace("/*ICON*/", &webp_url(LOGO_64))
+            .replace("/*LOGO*/", &webp_url(LOGO_64))
             .replace("/*CSS*/", VIEWER_CSS)
             .replace("/*JS*/", viewer_js())
             .replace("/*DATA*/", &data)
@@ -517,27 +518,10 @@ fn escape_html(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
-/// The logo's SVG on one line: no comments, no whitespace between tags, no fixed size
-fn logo_compact() -> String {
-    let mut out = String::new();
-    let mut rest = LOGO_SVG;
-    while let Some(i) = rest.find("<!--") {
-        out.push_str(&rest[..i]);
-        rest = rest[i..].find("-->").map_or("", |j| &rest[i + j + 3..]);
-    }
-    out.push_str(rest);
-    out.lines().map(str::trim).collect::<String>().replace(r#" width="62" height="46""#, "")
-}
-
-/// The logo for the header, sized by the CSS
-fn logo_inline() -> String {
-    logo_compact().replacen("<svg ", r#"<svg aria-hidden="true" "#, 1)
-}
-
-/// The logo as a data URL for the tab's icon
-fn logo_icon() -> String {
-    let svg = logo_compact().replace('"', "'").replace('%', "%25").replace('#', "%23").replace('<', "%3C").replace('>', "%3E");
-    format!("data:image/svg+xml,{svg}")
+/// A WebP image as a data URL, for the report to carry its images inside it
+fn webp_url(bytes: &[u8]) -> String {
+    use base64::Engine;
+    format!("data:image/webp;base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 
 #[cfg(test)]

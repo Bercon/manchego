@@ -273,20 +273,12 @@ def repo_url():
     return f'https://github.com/{m.group(1)}' if m else None
 
 
-def logo_svg():
-    """docs/manchego.svg, the wedge of manchego, on one line for inlining"""
-    svg = open(os.path.join(ROOT, 'docs', 'manchego.svg'), encoding='utf-8').read()
-    svg = re.sub(r'<!--.*?-->', '', svg, flags=re.S)
-    svg = ''.join(line.strip() for line in svg.splitlines())
-    return svg.replace(' width="62" height="46"', ' aria-hidden="true"', 1)
-
-
-def logo_icon():
-    """The logo as a data URL for the tab's icon"""
-    svg = logo_svg().replace(' aria-hidden="true"', '').replace('"', "'")
-    for c, q in (('%', '%25'), ('#', '%23'), ('<', '%3C'), ('>', '%3E')):
-        svg = svg.replace(c, q)
-    return 'data:image/svg+xml,' + svg
+def logo_url(width):
+    """assets/logo/manchego-<width>.webp (tools/make_logos.py makes it) as a data URL, so the page
+    carries its logo inside it"""
+    import base64
+    data = open(os.path.join(ROOT, 'assets', 'logo', f'manchego-{width}.webp'), 'rb').read()
+    return 'data:image/webp;base64,' + base64.b64encode(data).decode()
 
 
 def index_html(index):
@@ -316,13 +308,13 @@ def index_html(index):
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Manchego examples</title>
-<link rel="icon" href="{logo_icon()}">
+<link rel="icon" href="{logo_url(64)}">
 <style>
 :root {{ color-scheme: dark; --bg: #0f0f0f; --panel: #141414; --line: #262626; --fg: #c4c4c4; --muted: #8a8a8a; --accent: #f7b400;
   --mono: "Cascadia Code", Consolas, ui-monospace, Menlo, monospace; --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }}
 body {{ margin: 0; background: radial-gradient(1200px 500px at 50% -200px, rgba(247, 180, 0, .10), transparent), var(--bg); color: var(--fg); font: 15px/1.5 var(--sans); }}
 main {{ max-width: 1100px; margin: 0 auto; padding: 32px 20px 48px; }}
-h1 {{ display: flex; align-items: center; gap: 12px; margin: 0 0 6px; font-size: 26px; color: #eee; }} h1 svg {{ width: 40px; height: 30px; flex: none; }}
+h1 {{ display: flex; align-items: center; gap: 12px; margin: 0 0 6px; font-size: 26px; color: #eee; }} h1 img {{ flex: none; }}
 .lead {{ margin: 0 0 8px; color: var(--muted); max-width: 70ch; }}
 a {{ color: var(--accent); }}
 .grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }}
@@ -343,7 +335,7 @@ footer {{ margin-top: 28px; color: var(--muted); font-size: 13px; }}
 </head>
 <body>
 <main>
-<h1>{logo_svg()} Manchego examples</h1>
+<h1><img src="{logo_url(128)}" alt="" width="64" height="56"> Manchego examples</h1>
 <p class="lead">1 KB and 4 KB intros packed by {repo_link}. <b>Run it</b> opens the packed page in your browser;
 the <b>Report</b> shows where every bit goes; the <b>.cmd</b> is the self-extracting entry for Windows.
 The pages are rebuilt on every change, while the table in README.md isn't, so its sizes may differ slightly from these.</p>
