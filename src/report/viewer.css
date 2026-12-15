@@ -25,9 +25,8 @@ kbd { font: 11px var(--mono); border: 1px solid var(--line); border-bottom-width
 .top { position: sticky; top: 0; z-index: 7; flex: none; display: flex; align-items: center; gap: 16px; padding: 8px 14px;
   background: linear-gradient(180deg, #1e170e, var(--panel)); border-bottom: 1px solid var(--accent-line); }
 .brand { font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.logo { display: block; width: 28px; height: auto; }
-.brand { display: flex; align-items: center; gap: 8px; }
-.logo { flex: none; } #title { overflow: hidden; text-overflow: ellipsis; }
+/* the logo at the header's far right, after the buttons */
+.logo { display: block; flex: none; width: 28px; height: auto; margin-left: -4px; }
 .stats { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; }
 .stat { display: inline-flex; align-items: baseline; gap: 6px; padding: 2px 8px; border: 1px solid rgba(239, 177, 23, .25); border-radius: 999px; background: var(--panel2); white-space: nowrap; }
 .stat b { font: 600 12px var(--mono); font-variant-numeric: tabular-nums; }
