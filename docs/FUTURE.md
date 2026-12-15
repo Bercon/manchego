@@ -156,10 +156,6 @@ question; only what survives gets a couple of full builds from the start.
    per build ([EXPERIMENTS.md](EXPERIMENTS.md)).
 10. **Threads outside the search** (Build speed, above). About 5 s of a short build run mostly on
     one thread; it matters for `--steps 10k` builds, not for the size.
-11. **Encoder settings swept on the finished page** (wide polish only). The best of 465 encoder
-    settings saved only 2 bytes over 11 searched pages ([BROTLI.md](BROTLI.md)), since a page is
-    fitted to its setting, but the sweep is nearly free where the wide polish runs: about 7.5 s of
-    thread time, 0.25–0.5 s on 32 threads, in builds of several minutes. Any setting's stream
-    decodes in the bootstrap, a different setting is kept only when its stream is smaller, and the
-    report and rebuild command record it. First measure on the polish benchmark's 27 final pages
-    which settings ever win; if a few cover the gains, sweep only those.
+11. ~~Encoder settings swept on the finished page.~~ Measured: on the 27 final pages (200k
+    checkpoints, wide polish), none of 125 settings beat the default on any page
+    ([EXPERIMENTS.md](EXPERIMENTS.md)).

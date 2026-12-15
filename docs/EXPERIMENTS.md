@@ -121,6 +121,7 @@ Measured and left out:
 - **15 quality-11 limits raised, 465 settings per page:** 2 bytes on 11 searched pages, 94 on 10
   unsearched ones. Tree depth, compare length, splitter iterations and histogram limits change no
   stream at all.
+- **Encoder settings swept on the finished page** (125 settings: Zopfli passes 1–5, candidates 3–8, refining 50–3000, both modes and every block size; the 27 final pages of the polish benchmark's 200k checkpoints after the wide polish): no setting beat the default on any page. The nearest, refining 3000, was 26 bytes bigger in total; stronger ones were bigger still. A searched page is fitted to its encoder. Not built.
 - **Zopfli candidates 8** (`brotli.zopfli_candidates`): no better per step than passes 3 with refining 1000, and 20% fewer steps.
 - **More Zopfli passes** (4, 8): no better than 3, at 1.5–3.6× the time.
 - **A fork reusing matches over the unchanged prefix:** not done. Match finding is at most 18% of a
