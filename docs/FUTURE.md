@@ -127,11 +127,10 @@ question; only what survives gets a couple of full builds from the start.
 4. **Screen candidates with a cheap cost** (Search, above). Draw several moves, rank them by
    quality 9 or 10 (or by the heat credit of item 3), and compress only the best at quality 11.
    Equal-time benchmark on the checkpoints; worth it only if it beats plain steps at 25k–100k.
-5. **Speed up the wide polish with the heat map** (Other uses of the heat map, above). It takes
-   12–22 s per build, a fixed cost of every 100k+ build. Order its pair swaps and relocations by the
-   heat of the bytes they change and stop a round early on cold ones; on the checkpoints the test
-   is the same pages (within noise) in less time, with `tools/polish_bench.py`'s quick and wide
-   modes as the reference.
+5. ~~Speed up the wide polish with the heat map.~~ Measured: costing only the hottest share of
+   the pair moves keeps most of the gain at 50k (a quarter: 92%) but not at 200k (58–72%), and no
+   share comes near a cheap polish for every build: a twentieth still takes 2–3 s for about half
+   the gain ([EXPERIMENTS.md](EXPERIMENTS.md)). The wide polish stays as it is.
 6. **The experimental features in long walks.** Kicks, heat-targeted moves and copy-linked moves
    were judged on short builds or one long search. Resume the 100k checkpoints for 50k steps with
    each on, against plain steps at equal time. Cheap: no code to write.
