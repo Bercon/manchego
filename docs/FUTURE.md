@@ -101,7 +101,7 @@ builds then check that the result holds from the start.
 
 ## Build speed
 
-- **Use every thread outside the search** (plan item 10 has the measurements and the steps).
+- **The polish rounds and the walks' tail** are what is left outside the walks' own steps (plan item 10).
 
 ## Features
 
@@ -148,29 +148,28 @@ question; only what survives gets a couple of full builds from the start.
    makes it worth asking again.
 9. ~~Many walks at first, then the best.~~ Skipped: pruning to the better half gave about 1 byte
    per build ([EXPERIMENTS.md](EXPERIMENTS.md)).
-10. **Threads outside the search** (not started; to be done after review). A `--steps 10k` build
-    of a 4K intro takes about 45 s, of which about 5 s is outside the walks, much of it on a few
-    of the 32 threads:
-    - **Before the walks, about 2–2.5 s:** a `--no-search` build of INCENDIUM takes 2.5 s using
-      9.2 s of CPU, so about 4 threads on average. It holds the passes that compress candidates
-      one after another: the measured passes (`float-loops` and the like, each a few candidate
-      pages), the script compressor's four variants (with and without sequences and joined
-      declarations) and the WebGL alias choice. Each of those is a handful of independent pages,
-      so costing them with the search's pool (or `polish::par_map`) at once would take most of it
-      to one compression's time.
-    - **The consistent start and the quick polish, about 2.5 s on INCENDIUM:** already parallel
-      (about 22 threads busy); their rounds end with improving moves applied and costed one at a
-      time, which could be costed together in a second parallel round.
-    - **After the walks, 1.3–2.9 s:** the written file's twenty streams (both modes, ten block
-      sizes, `compress::compress_page`) are compressed one after another, about 0.3 s; the heat
-      map, the report and the debug pages are written after that on one thread. The streams in
-      parallel, and the report's heat map beside them.
-    - **The walks' tail:** walks end their steps at different times; the last ones run on few
-      threads. Small.
-
-    The measure is the wall time of `--steps 10k` builds of the nine examples, which should drop
-    by about 3 s each with the sizes unchanged byte for byte (every one of these is
-    deterministic).
+10. ~~Threads outside the search.~~ Done: a `--steps 1` build of the nine examples takes 17.4 s in
+    total instead of 35.6 s, 1.5–2.7 s less on each 4K intro, with the same pages (one: below).
+    - **The shader passes:** most of their time was not threads but `wgsl_concrete`, which walked
+      the whole module for every expression it checked; gathered once per rewrite, INCENDIUM's
+      passes take 0.4 s instead of 2.1 s.
+    - **Compressed at once:** the script compressor's four variants, the WebGL alias candidates,
+      the local name starts and the written file's twenty streams (each a handful of independent
+      pages): 1.0–1.2 s less on the WebGL examples.
+    - **The consistent start and the polish:** after a round's costing, the improving moves were
+      confirmed one compression at a time. Now `threads` of them are costed at once on the current
+      state and the first that improves is kept, a batch per kept move; the same moves are kept as
+      one at a time (byte-identical pages on the nine examples against a build that confirms them
+      one at a time). Confirming them as a chain (each batch state with the moves before it made)
+      was slower: most improving moves are dropped once another is kept, and 32 compressions at
+      once take about 2.5 times as long each as one.
+    - **A stale page key fixed:** a move tried and undone one at a time left the state's page key
+      at the undone page, so a walk starting there took its first unchanged moves for changes. On
+      the nine examples at 10k steps only CORE CRITICAL changed (3858 to 3852 bytes, another walk
+      won).
+    - **Left:** the polish's own rounds (each costs every move, already about 22 threads busy) and
+      the walks' tail (the slowest walk takes 1–5% longer than the average; giving its threads to
+      the others would change what they do).
 11. ~~Encoder settings swept on the finished page.~~ Measured: on the 27 final pages (200k
     checkpoints, wide polish), none of 125 settings beat the default on any page
     ([EXPERIMENTS.md](EXPERIMENTS.md)).

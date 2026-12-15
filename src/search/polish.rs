@@ -164,25 +164,42 @@ fn descend(state: &mut SearchState, cost: &dyn CostFn, threads: usize, wide: boo
         });
         let mut improving: Vec<(usize, usize)> = costs.iter().enumerate().filter(|(_, c)| **c < best).map(|(k, &c)| (c, k)).collect();
         improving.sort();
-        let mut found = false;
-        for (_, k) in improving {
-            // a wide move is undone by restoring the state (relocations aren't their own inverse)
-            let saved = matches!(ms[k], Move::Pair(..) | Move::SortRuns(_)).then(|| state.clone());
-            let Some(undo) = try_apply(state, ms[k].clone()) else { continue };
-            let c = cost.cost(state);
-            if c < best {
-                best = c;
-                found = true;
-            } else if let Some(s) = saved {
-                *state = s;
-            } else {
-                apply(state, undo);
-            }
-        }
-        if !found {
+        let order: Vec<usize> = improving.into_iter().map(|(_, k)| k).collect();
+        let before = best;
+        best = keep_improving(state, cost, threads, &ms, &order, best);
+        if best == before {
             return best;
         }
     }
+}
+
+/// The moves of `order` made one after another, each kept only if the cost falls below the best
+/// so far with the ones kept before it; returns the new best. The same moves are kept as when
+/// they are tried one at a time, but `threads` are costed at once, each on the current state: the
+/// first of them that improves is kept (those before it don't improve on this state, so one at a
+/// time they would have been dropped), and the next batch starts after it on the new state.
+/// Mostly a few of the improving moves are kept, so this takes a batch per kept move rather than
+/// a compression per move.
+fn keep_improving(state: &mut SearchState, cost: &dyn CostFn, threads: usize, ms: &[Move], order: &[usize], mut best: usize) -> usize {
+    let mut rest = order;
+    while !rest.is_empty() {
+        let n = rest.len().min(threads.max(1));
+        let base = &*state;
+        let tried = par_map(&rest[..n], threads, |&k| {
+            let mut s = base.clone();
+            try_apply(&mut s, ms[k].clone()).map(|_| (cost.cost(&mut s), s))
+        });
+        let first = tried.into_iter().enumerate().find_map(|(i, t)| t.filter(|(c, _)| *c < best).map(|(c, s)| (i, c, s)));
+        match first {
+            Some((i, c, s)) => {
+                best = c;
+                *state = s;
+                rest = &rest[i + 1..];
+            }
+            None => rest = &rest[n..],
+        }
+    }
+    best
 }
 
 /// The group moves: operand flips and statement sorts that make a spelling the same everywhere.
