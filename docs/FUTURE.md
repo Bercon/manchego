@@ -140,9 +140,9 @@ question; only what survives gets a couple of full builds from the start.
    the pair moves keeps most of the gain at 50k (a quarter: 92%) but not at 200k (58–72%), and no
    share comes near a cheap polish for every build: a twentieth still takes 2–3 s for about half
    the gain ([EXPERIMENTS.md](EXPERIMENTS.md)). The wide polish stays as it is.
-6. **The experimental features in long walks.** Kicks, heat-targeted moves and copy-linked moves
-   were judged on short builds or one long search. Resume the 100k checkpoints for 50k steps with
-   each on, against plain steps at equal time. Cheap: no code to write.
+6. ~~The experimental features in long walks.~~ Measured: from the 100k checkpoints at equal
+   time, kicks were 11 bytes worse over 18 builds and heat-targeted and copy-linked moves within
+   the noise ([EXPERIMENTS.md](EXPERIMENTS.md)). They stay experimental settings.
 7. ~~Fewer neutral moves.~~ Measured: accepting ties with probability 0.5 or 0.1 left the search
    10–17 bytes bigger over 27 builds ([EXPERIMENTS.md](EXPERIMENTS.md)).
 8. ~~Walks on different encoder settings.~~ Skipped: earlier fresh builds on other encoder
