@@ -319,7 +319,7 @@ def index_html(index):
 <link rel="icon" href="{logo_icon()}">
 <style>
 :root {{ color-scheme: dark; --bg: #0f0f0f; --panel: #141414; --line: #262626; --fg: #c4c4c4; --muted: #8a8a8a; --accent: #f7b400;
-  --mono: Consolas, "Cascadia Code", ui-monospace, Menlo, monospace; --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }}
+  --mono: "Cascadia Code", Consolas, ui-monospace, Menlo, monospace; --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }}
 body {{ margin: 0; background: radial-gradient(1200px 500px at 50% -200px, rgba(247, 180, 0, .10), transparent), var(--bg); color: var(--fg); font: 15px/1.5 var(--sans); }}
 main {{ max-width: 1100px; margin: 0 auto; padding: 32px 20px 48px; }}
 h1 {{ display: flex; align-items: center; gap: 12px; margin: 0 0 6px; font-size: 26px; color: #eee; }} h1 svg {{ width: 40px; height: 30px; flex: none; }}
