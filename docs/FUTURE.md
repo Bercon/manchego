@@ -74,11 +74,10 @@ builds then check that the result holds from the start.
     block appears.
   - **Names:** one name for every loop counter where scopes allow, and the same local name for
     locals with the same initializer in different functions (`vec2 uv=...` everywhere).
-  - **Alternatives and swizzles:** every alternative with the same options set to the same
-    option (`.xy` against `.rg`, an alternative spelling of a common expression), not one at a
-    time.
+  - ~~**Alternatives and swizzles:**~~ Tried for the alternatives: no gain in the start
+    ([EXPERIMENTS.md](EXPERIMENTS.md)). Swizzle letters are already one global choice.
   - **Terms:** a `#reorder` sum or product's terms sorted by the same rule as statements.
-  - **Comma bodies:** all on or all off.
+  - ~~**Comma bodies:** all on or all off.~~ Tried: no gain in the start ([EXPERIMENTS.md](EXPERIMENTS.md)).
   - **Page order:** shaders that share the most code next to each other, so their repeats fall
     within the short copy distances.
 - **`clone_names` without search:** knits_n_sips's `--no-search` build grows 16 bytes with it, since
