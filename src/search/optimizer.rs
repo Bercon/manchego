@@ -452,14 +452,18 @@ pub fn run_walks(starts: &[SearchState], o: &Options, pool_of: &(dyn Fn(usize) -
     (runs, best)
 }
 
-/// One walk: `run_restarts` for half the steps, then the quick polish of its best, then the
-/// other half from the polished state (on its own seed), as one Run. The polish takes the walk to
-/// the bottom of its funnel for the single changes, where the walk's moves rarely get on their
-/// own; from there it goes on further than it would have without (docs/EXPERIMENTS.md). Not with
-/// restarts or without a step count. The polish is the same on any number of threads, so a walk
-/// gives the same alone as among others.
+/// The parts of a walk (run_walk): a quick polish between each two.
+const WALK_PARTS: usize = 4;
+
+/// One walk: `run_restarts` for a quarter of the steps (WALK_PARTS), then the quick polish of its
+/// best, then the next quarter from the polished state (on a seed of its own), and so on, as one
+/// Run. The polish takes the walk to the bottom of its funnel for the single changes, where the
+/// walk's moves rarely get on their own; from there it goes on further than it would have without
+/// (docs/EXPERIMENTS.md). Not with restarts or without a step count. The polish is the same on any
+/// number of threads, so a walk gives the same alone as among others.
 pub fn run_walk(state: SearchState, pool: &Pool, o: &Options) -> Run {
-    let at = o.steps / 2;
+    let parts = WALK_PARTS;
+    let at = o.steps / parts;
     if o.restart > 0 || at == 0 {
         return run_restarts(state, pool, o);
     }
@@ -467,34 +471,36 @@ pub fn run_walk(state: SearchState, pool: &Pool, o: &Options) -> Run {
     let mut first = o.clone();
     first.steps = at;
     let mut r = run_restarts(state, pool, &first);
-    // the first half's end is a checkpoint only where the steps make one
-    if r.checkpoints.last().is_some_and(|c| c.0 == at) && (o.checkpoint_every == 0 || !at.is_multiple_of(o.checkpoint_every)) {
-        r.checkpoints.pop();
+    for k in 1..parts {
+        // a part's end is a checkpoint only where the steps make one
+        if r.checkpoints.last().is_some_and(|c| c.0 == r.steps) && (o.checkpoint_every == 0 || !r.steps.is_multiple_of(o.checkpoint_every)) {
+            r.checkpoints.pop();
+        }
+        if stopped() {
+            return r;
+        }
+        let mut s = r.best.clone();
+        crate::search::polish::polish(&mut s, pool.cost.as_ref(), pool.threads, false);
+        let mut next = o.clone();
+        next.steps = if k + 1 == parts { o.steps - r.steps } else { at };
+        next.seed = o.seed.wrapping_add(0x9e37_79b9_7f4a_7c15u64.wrapping_mul(k as u64));
+        if let Some((b, i, before)) = &o.board {
+            next.board = Some((b.clone(), *i, before + r.steps));
+        }
+        let r2 = run_restarts(s, pool, &next);
+        let offset = began.elapsed().as_secs_f64() - r2.seconds;
+        for (&(step, best, cur), &t) in r2.history.iter().zip(&r2.times) {
+            r.history.push((r.steps + step, best.min(r.best_cost), cur));
+            r.times.push(offset + t);
+        }
+        for (step, t, c, st) in r2.checkpoints {
+            r.checkpoints.push((r.steps + step, offset + t, c, st));
+        }
+        r.steps += r2.steps;
+        // each part starts from the polished best, so it ends at or below the one before
+        r.best = r2.best;
+        r.best_cost = r2.best_cost;
     }
-    if stopped() {
-        return r;
-    }
-    let mut s = r.best.clone();
-    crate::search::polish::polish(&mut s, pool.cost.as_ref(), pool.threads, false);
-    let mut second = o.clone();
-    second.steps = o.steps - at;
-    second.seed = o.seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
-    if let Some((b, i, before)) = &o.board {
-        second.board = Some((b.clone(), *i, before + r.steps));
-    }
-    let r2 = run_restarts(s, pool, &second);
-    let offset = began.elapsed().as_secs_f64() - r2.seconds;
-    for (&(step, best, cur), &t) in r2.history.iter().zip(&r2.times) {
-        r.history.push((r.steps + step, best.min(r.best_cost), cur));
-        r.times.push(offset + t);
-    }
-    for (step, t, c, st) in r2.checkpoints {
-        r.checkpoints.push((r.steps + step, offset + t, c, st));
-    }
-    r.steps += r2.steps;
-    // the second half starts from the polished best, so it ends at or below the first
-    r.best = r2.best;
-    r.best_cost = r2.best_cost;
     r.seconds = began.elapsed().as_secs_f64();
     r
 }
