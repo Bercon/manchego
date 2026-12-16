@@ -28,7 +28,7 @@ builds then check that the result holds from the start.
   and fast at first (several moves per candidate, more walks, below), then single moves. Annealing,
   a schedule on what is accepted, lost to DLAS; a schedule on what is tried hasn't been tested.
   Two moves per candidate on mature walks gained nothing ([EXPERIMENTS.md](EXPERIMENTS.md)).
-- **More mid-walk polishes.** A quick polish at half a walk's steps took 63 bytes off 17 fresh 20k
+- **More mid-walk polishes.** A quick polish at half a walk's steps took 101 bytes off 27 fresh 20k
   builds. Polishing more often (every quarter, every 25k steps on long builds), polishing the
   current state rather than the best, or the wide polish part way on long builds are untested.
 - **Gray-box linkage.** Brotli's metablock callback already gives every copy (`compress::stream_logged`,
@@ -179,7 +179,7 @@ question; only what survives gets a couple of full builds from the start.
 12. ~~A second round of ten.~~ Measured on the polish benchmark's checkpoints (the polish ideas from
     200k with `--steps 0 --polish`, the walk ideas from 50k for 20k steps) and fresh 20k builds
     ([EXPERIMENTS.md](EXPERIMENTS.md)):
-    - **Kept:** a quick polish at half of every walk's steps, 73 bytes smaller over 18 fresh
+    - **Kept:** a quick polish at half of every walk's steps, 101 bytes smaller over 27 fresh
       builds at 12% more time; relocations as well as swaps in the walks' orders, about half a
       byte a build.
     - **No gain:** the wide polish of every walk, choosing its walks after a quick polish,
