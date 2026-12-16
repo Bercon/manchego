@@ -167,3 +167,24 @@ Measured and left out:
 - **The heat study:** random moves scored by how expensive their changed bytes are in Brotli's parse.
   Statement and local name moves on expensive bytes are 2–4× more often harmless (within 2 bytes),
   but not more often improving. Led to heat-targeted moves.
+
+- **The review's offline measurements** (December 2026, [review/](review/README.md)): the polish
+  benchmark's checkpoints of 14 December (plain DLAS walks before the mid-walk polish; 27 builds,
+  8 walks, every 25k to 200k) read without compressing:
+  - *Noise.* Two arms of 27 fresh builds differ by 17–20 bytes (one standard deviation) on the
+    best walk and 11–12 on the mean of the eight walks. A paired difference has about 1.9 bytes a
+    build resumed for 20k steps, 2.75 resumed for 150k and 4.8 fresh. Of the kept results, the
+    mid-walk polishes and the consistent start hold; relocations in the walks (27 smaller, 21
+    bigger over 60 builds) are not shown ([review/own_findings.md](review/own_findings.md)).
+  - *Allocation.* At equal walk-steps fewer, longer walks win (4×200k beats 8×100k by 43 bytes over
+    27 builds). Halving 8 walks at 50k and 4 at 100k ends at 85,542 against 85,538 for 8×200k, at
+    half the CPU; at equal wall time on 32 threads (16 walks halved to 8 at 25k) about 1 byte a
+    build, and a loss at 100k. Ranking walks by their learning curve picked no better than by their
+    cost ([review/lit_allocation.md](review/lit_allocation.md)).
+  - *Landscape.* Two walks of a build are about 160 items apart at every checkpoint; a walk's own
+    25k state is the nearest to its 200k state in 210 of 216 walks; choices, orders and flips are
+    settled by 25k and the names keep moving; two walks' name assignments are as unrelated as random
+    ones; the best walk is no nearer the others than chance (no big valley). Deep, separate funnels
+    that differ mostly in the names ([review/lit_search.md](review/lit_search.md#e1-results)).
+  - *Acceptance.* Resumed at 100k, 0.5–6% of a mature walk's candidates per move kind are at or
+    below the current cost (script names up to 14%).
