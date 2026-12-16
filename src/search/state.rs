@@ -841,7 +841,7 @@ impl SearchState {
     }
 
     /// A random change to page group g: another member first (an alternative), or two members
-    /// trading places.
+    /// trading places or one moved to another's place (swap).
     fn move_group(&mut self, g: usize, rand: &mut Rng) {
         let pg = self.page_groups[g];
         let n = pg.members;
@@ -850,10 +850,7 @@ impl SearchState {
         }
         match pg.kind {
             crate::annotations::GroupKind::Alternative => self.swap_page(g, 0, rand.range(1, n)),
-            crate::annotations::GroupKind::Reorder => {
-                let (i, j) = rand.pair(0, n);
-                self.swap_page(g, i, j);
-            }
+            crate::annotations::GroupKind::Reorder => swap(&mut self.page_choices[g], rand, 0, None),
         }
     }
 
@@ -1658,11 +1655,25 @@ impl SearchState {
             if self.module.section(decls[i]) != self.module.section(decls[j]) {
                 continue;
             }
-            self.module.decls.swap(i, j);
+            // a swap, or half the time a relocation either way
+            let (from, to) = match rand.below(4) {
+                0 => (i, j),
+                1 => (j, i),
+                _ => (usize::MAX, 0),
+            };
+            if from == usize::MAX {
+                self.module.decls.swap(i, j);
+            } else {
+                relocate(&mut self.module.decls, from, to);
+            }
             if self.order_ok(i, j + 1) {
                 return;
             }
-            self.module.decls.swap(i, j);
+            if from == usize::MAX {
+                self.module.decls.swap(i, j);
+            } else {
+                relocate(&mut self.module.decls, to, from);
+            }
         }
     }
 
@@ -1699,13 +1710,28 @@ fn set_any_name(m: &mut Module, node: Id, new: &str) {
     }
 }
 
+/// Two places of `lst[lo..hi]` trade, or half the time (relocate) one moves to the other's place
+/// and the ones between shift.
 fn swap<T>(lst: &mut [T], rand: &mut Rng, lo: usize, hi: Option<usize>) {
     let hi = hi.unwrap_or(lst.len());
     if hi < lo + 2 {
         return;
     }
     let (i, j) = rand.pair(lo, hi);
-    lst.swap(i, j);
+    if rand.below(2) == 0 {
+        relocate(lst, i, j);
+    } else {
+        lst.swap(i, j);
+    }
+}
+
+/// The item at place i moves to place j, the ones between shift towards i.
+fn relocate<T>(lst: &mut [T], i: usize, j: usize) {
+    if i < j {
+        lst[i..=j].rotate_left(1);
+    } else {
+        lst[j..=i].rotate_right(1);
+    }
 }
 
 /// Alternative k becomes the active one (and the active one alternative k).
