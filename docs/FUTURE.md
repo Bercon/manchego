@@ -176,3 +176,18 @@ question; only what survives gets a couple of full builds from the start.
 11. ~~Encoder settings swept on the finished page.~~ Measured: on the 27 final pages (200k
     checkpoints, wide polish), none of 125 settings beat the default on any page
     ([EXPERIMENTS.md](EXPERIMENTS.md)).
+12. ~~A second round of ten.~~ Measured on the polish benchmark's checkpoints (the polish ideas from
+    200k with `--steps 0 --polish`, the walk ideas from 50k for 20k steps) and fresh 20k builds
+    ([EXPERIMENTS.md](EXPERIMENTS.md)):
+    - **Kept:** a quick polish at half of every walk's steps, 73 bytes smaller over 18 fresh
+      builds at 12% more time; relocations as well as swaps in the walks' orders, about half a
+      byte a build.
+    - **No gain:** the wide polish of every walk, choosing its walks after a quick polish,
+      relocations of statements, module names and script reorder groups in the polish, pairs of
+      choice and comma changes in the polish, choice and comma group moves in the consistent
+      start, move weights for mature walks, near swaps, relocations of local name groups, two
+      moves per candidate, a longer DLAS history.
+    - **The lesson:** the wide polish of a 200k walk is at a local optimum of every neighbourhood
+      tried; what still pays is helping the walks themselves, and polishing them part way did.
+      Two arms of 21 resumed builds differ by up to ~12 bytes from seed noise alone, so a single
+      measurement of under ~20 bytes needs a second one.
