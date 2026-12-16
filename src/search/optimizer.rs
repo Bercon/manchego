@@ -167,6 +167,9 @@ type Done = (u64, Box<SearchState>, usize, Option<MoveKind>);
 /// Threads that mutate and cost candidates: a task is (ticket, parent, seed); no seed = cost the
 /// parent itself.
 pub struct Pool {
+    /// the cost the threads use, and how many they are (for a polish on the same threads' share)
+    cost: Arc<dyn CostFn>,
+    threads: usize,
     tasks: Option<mpsc::Sender<Task>>,
     done: mpsc::Receiver<Done>,
     handles: Vec<std::thread::JoinHandle<()>>,
@@ -216,7 +219,7 @@ impl Pool {
                 })
             })
             .collect();
-        Pool { tasks: Some(task_tx), done: done_rx, handles }
+        Pool { cost, threads: threads.max(1), tasks: Some(task_tx), done: done_rx, handles }
     }
 
     fn submit(&self, task: Task) {
@@ -386,7 +389,7 @@ fn remaining(steps: usize, rate: f64) -> String {
     format!(", {}:{:02}:{:02} left", s / 3600, s / 60 % 60, s % 60)
 }
 
-/// The walks (`Options::walks`): that many searches at once, walk i a `run_restarts` from
+/// The walks (`Options::walks`): that many searches at once, walk i a `run_walk` from
 /// `starts[i % starts.len()]` (one start, or the walks of a checkpoint) on seed `seed + i` with a pool of its own (`pool_of(threads)`, the threads shared out evenly);
 /// the runs, and the index of the smallest (the first on a tie). A walk gives the same result
 /// alone (`walks: 1`, its seed) as among others: its own queue and seed decide it, not the threads
@@ -400,7 +403,7 @@ pub fn run_walks(starts: &[SearchState], o: &Options, pool_of: &(dyn Fn(usize) -
     }
     if w == 1 {
         let pool = pool_of(o.threads);
-        return (vec![run_restarts(starts[0].clone(), &pool, o)], 0);
+        return (vec![run_walk(starts[0].clone(), &pool, o)], 0);
     }
     let per = (o.threads / w).max(1);
     let board = Arc::new(Board::new(w));
@@ -416,7 +419,7 @@ pub fn run_walks(starts: &[SearchState], o: &Options, pool_of: &(dyn Fn(usize) -
                     so.progress = false;
                     so.board = Some((board, i, 0));
                     let pool = pool_of(per);
-                    let r = run_restarts(starts[i % starts.len()].clone(), &pool, &so);
+                    let r = run_walk(starts[i % starts.len()].clone(), &pool, &so);
                     done.fetch_add(1, Ordering::Relaxed);
                     r
                 })
@@ -447,6 +450,53 @@ pub fn run_walks(starts: &[SearchState], o: &Options, pool_of: &(dyn Fn(usize) -
     });
     let best = (0..w).min_by_key(|&i| (runs[i].best_cost, i)).unwrap();
     (runs, best)
+}
+
+/// One walk: `run_restarts` for half the steps, then the quick polish of its best, then the
+/// other half from the polished state (on its own seed), as one Run. The polish takes the walk to
+/// the bottom of its funnel for the single changes, where the walk's moves rarely get on their
+/// own; from there it goes on further than it would have without (docs/EXPERIMENTS.md). Not with
+/// restarts or without a step count. The polish is the same on any number of threads, so a walk
+/// gives the same alone as among others.
+pub fn run_walk(state: SearchState, pool: &Pool, o: &Options) -> Run {
+    let at = o.steps / 2;
+    if o.restart > 0 || at == 0 {
+        return run_restarts(state, pool, o);
+    }
+    let began = Instant::now();
+    let mut first = o.clone();
+    first.steps = at;
+    let mut r = run_restarts(state, pool, &first);
+    // the first half's end is a checkpoint only where the steps make one
+    if r.checkpoints.last().is_some_and(|c| c.0 == at) && (o.checkpoint_every == 0 || !at.is_multiple_of(o.checkpoint_every)) {
+        r.checkpoints.pop();
+    }
+    if stopped() {
+        return r;
+    }
+    let mut s = r.best.clone();
+    crate::search::polish::polish(&mut s, pool.cost.as_ref(), pool.threads, false);
+    let mut second = o.clone();
+    second.steps = o.steps - at;
+    second.seed = o.seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    if let Some((b, i, before)) = &o.board {
+        second.board = Some((b.clone(), *i, before + r.steps));
+    }
+    let r2 = run_restarts(s, pool, &second);
+    let offset = began.elapsed().as_secs_f64() - r2.seconds;
+    for (&(step, best, cur), &t) in r2.history.iter().zip(&r2.times) {
+        r.history.push((r.steps + step, best.min(r.best_cost), cur));
+        r.times.push(offset + t);
+    }
+    for (step, t, c, st) in r2.checkpoints {
+        r.checkpoints.push((r.steps + step, offset + t, c, st));
+    }
+    r.steps += r2.steps;
+    // the second half starts from the polished best, so it ends at or below the first
+    r.best = r2.best;
+    r.best_cost = r2.best_cost;
+    r.seconds = began.elapsed().as_secs_f64();
+    r
 }
 
 /// The search with restarts (`Options::restart`): episodes of `run`, each ending when its best

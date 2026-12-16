@@ -27,6 +27,10 @@ builds then check that the result holds from the start.
 - **A schedule over the steps.** The search doesn't have to work the same way throughout: coarse
   and fast at first (several moves per candidate, more walks, below), then single moves. Annealing,
   a schedule on what is accepted, lost to DLAS; a schedule on what is tried hasn't been tested.
+  Two moves per candidate on mature walks gained nothing ([EXPERIMENTS.md](EXPERIMENTS.md)).
+- **More mid-walk polishes.** A quick polish at half a walk's steps took 63 bytes off 17 fresh 20k
+  builds. Polishing more often (every quarter, every 25k steps on long builds), polishing the
+  current state rather than the best, or the wide polish part way on long builds are untested.
 - **Gray-box linkage.** Brotli's metablock callback already gives every copy (`compress::stream_logged`,
   `src/heat.rs`). Map the copied byte ranges back to the state's parts, weight each pair of parts by
   the copies between them, and use that as the linkage for partition crossover or GOMEA, or for
