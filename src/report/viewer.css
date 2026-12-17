@@ -5,8 +5,8 @@
   --accent: #efb117; --accent-fg: #0f0f0f; --button: #efb117; --line-hl: #1a1a1a;
   --accent-soft: rgba(239, 177, 23, .12); --accent-line: rgba(239, 177, 23, .45); --good: #efb117; --bad: #d73d32;
   --sel: rgba(239, 177, 23, .26); --sel-line: #efb117; --sel-near: rgba(239, 177, 23, .11);
-  --k-kw: #efb117; --k-type: #f8cc5e; --k-builtin: #e8a33c; --k-id: #d6d6d6; --k-num: #ff8a65; --k-str: #9fcf8a;
-  --k-punct: #8a8a8a; --k-tag: #efb117; --k-attr: #f8cc5e; --k-dir: #d73d32; --k-comment: #666666; --k-text: #c4c4c4;
+  --k-kw: #efb117; --k-type: #c3a6ff; --k-builtin: #e98044; --k-id: #d6d6d6; --k-num: #79c0ff; --k-str: #9fcf8a;
+  --k-punct: #8a8a8a; --k-tag: #efb117; --k-attr: #c3a6ff; --k-dir: #d73d32; --k-comment: #666666; --k-text: #c4c4c4;
   --hws: rgba(255, 255, 255, .06); --hws-fg: rgba(139, 148, 158, .55);
   --name-bg: rgba(139, 148, 158, .14); --name-fg: #a0a6ad; --name-line: rgba(139, 148, 158, .35);
   --wrap-bar: rgba(139, 148, 158, .3);
