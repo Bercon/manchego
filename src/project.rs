@@ -475,11 +475,15 @@ pub struct ExperimentalConfig {
     pub stagnation_polish: usize,
     /// with stagnation_polish: walk_parts counts the polishes rather than capping a part (P1)
     pub stagnation_count: bool,
+    /// after a mid-walk polish, DLAS's history starts this many bits above the polished cost (P1s)
+    pub polish_slack: usize,
+    /// the mid-walk polish polishes the walk's current state instead of its best (P1s)
+    pub polish_current: bool,
 }
 
 impl Default for ExperimentalConfig {
     fn default() -> ExperimentalConfig {
-        ExperimentalConfig { restart: 0, strains: 0, strain_share: 0.0, fixed_model_passes: 0, walk_parts: 4, mid_polish_rounds: 0, stagnation_polish: 0, stagnation_count: false }
+        ExperimentalConfig { restart: 0, strains: 0, strain_share: 0.0, fixed_model_passes: 0, walk_parts: 4, mid_polish_rounds: 0, stagnation_polish: 0, stagnation_count: false, polish_slack: 0, polish_current: false }
     }
 }
 
@@ -1095,6 +1099,9 @@ impl Project {
         if !x.mid_polishes() && x.mid_polish_rounds != d.mid_polish_rounds {
             return Err("experimental.mid_polish_rounds: the walks have no mid-walk polishes (walk_parts 1)".into());
         }
+        if !x.mid_polishes() && (x.polish_slack > 0 || x.polish_current) {
+            return Err("experimental.polish_slack, polish_current: the walks have no mid-walk polishes (walk_parts 1)".into());
+        }
         cfg.export.check()?;
         cfg.brotli.check()?;
         let (js_part, js) = (js_part.clone(), root.join(js_file));
@@ -1561,6 +1568,7 @@ mod tests {
             ("experimental: {walk_parts: 0}", "experimental.walk_parts: at least 1"),
             ("experimental: {stagnation_count: true}", "experimental.stagnation_count: only with"),
             ("experimental: {walk_parts: 1, mid_polish_rounds: 1}", "experimental.mid_polish_rounds: the walks have no"),
+            ("experimental: {walk_parts: 1, polish_slack: 8}", "experimental.polish_slack, polish_current: the walks have no"),
             ("js: {main: i.js, music: m.js}", "js: one script part"),
             ("js: {Main: i.js}", "js.Main: part names"),
             ("budget: 0", "budget: more than 0"),

@@ -95,6 +95,14 @@ pub struct Options {
     pub stagnation_count: bool,
     /// `run` ends when its best hasn't improved for this many steps (0: never; run_walk sets it)
     pub stagnant: usize,
+    /// after a mid-walk polish, DLAS's history starts this many cost units (bits) above the
+    /// polished cost (experimental.polish_slack; 0: at it)
+    pub polish_slack: usize,
+    /// the mid-walk polish polishes the walk's current state instead of its best, and the walk
+    /// goes on from that (experimental.polish_current)
+    pub polish_current: bool,
+    /// `run`'s DLAS history starts this far above the start's cost (run_walk sets it)
+    pub slack: usize,
 }
 
 /// The walks' progress, for run_walks' status line: per walk its steps and best cost.
@@ -137,6 +145,9 @@ impl Default for Options {
             stagnation_polish: 0,
             stagnation_count: false,
             stagnant: 0,
+            polish_slack: 0,
+            polish_current: false,
+            slack: 0,
         }
     }
 }
@@ -154,7 +165,9 @@ struct Rule {
 impl Rule {
     fn new(o: &Options, cost: usize) -> Rule {
         let c = cost as f64;
-        Rule { cost_max: c, history: vec![c; o.dlas_history], n: o.dlas_history, current: c }
+        // with a slack, the history (and so the bound) starts above the start's cost
+        let h = c + o.slack as f64;
+        Rule { cost_max: h, history: vec![h; o.dlas_history], n: o.dlas_history, current: c }
     }
 
     fn accepts(&self, cand: f64) -> bool {
@@ -299,6 +312,8 @@ pub struct Run {
     /// with Options::checkpoints: (step, seconds, best cost, best state, (current cost, current
     /// state)) every Options::checkpoint_every steps and at the end
     pub checkpoints: Vec<Checkpointed>,
+    /// with Options::polish_current: the walk's current state at the end, and its cost
+    pub current: Option<(usize, SearchState)>,
 }
 
 /// A walk at a checkpoint (Run::checkpoints): (step, seconds, best cost, best state, (current
@@ -429,7 +444,8 @@ pub fn run(state: SearchState, pool: &Pool, o: &Options) -> Run {
     if o.checkpoints && checkpoints.last().is_none_or(|c: &Checkpointed| c.0 != g) {
         checkpoints.push((g, began.elapsed().as_secs_f64(), best_cost, best.clone(), (rule.current as usize, (*current).clone())));
     }
-    Run { best, best_cost, history, times, steps: g, seconds: began.elapsed().as_secs_f64(), checkpoints }
+    let current = o.polish_current.then(|| (rule.current as usize, Arc::try_unwrap(current).unwrap_or_else(|a| (*a).clone())));
+    Run { best, best_cost, history, times, steps: g, seconds: began.elapsed().as_secs_f64(), checkpoints, current }
 }
 
 /// ", h:mm:ss left" for `steps` more at `rate` steps a second; nothing without a step count.
@@ -537,7 +553,11 @@ pub fn run_walk(state: SearchState, pool: &Pool, o: &Options) -> Run {
         if stopped() {
             return r;
         }
-        let mut s = r.best.clone();
+        // the best, or with polish_current the current state (the part's last)
+        let mut s = match r.current.take() {
+            Some((_, c)) if o.polish_current => c,
+            _ => r.best.clone(),
+        };
         let po = crate::search::polish::PolishOptions { rounds: o.mid_polish_rounds, ..Default::default() };
         crate::search::polish::polish_with(&mut s, pool.cost.as_ref(), pool.threads, &po);
         pool.cost.refit(&mut s);
@@ -551,6 +571,7 @@ pub fn run_walk(state: SearchState, pool: &Pool, o: &Options) -> Run {
             at
         };
         next.stagnant = stagnant(k);
+        next.slack = o.polish_slack;
         next.seed = o.seed.wrapping_add(0x9e37_79b9_7f4a_7c15u64.wrapping_mul(k as u64));
         if let Some((b, i, before)) = &o.board {
             next.board = Some((b.clone(), *i, before + r.steps));
@@ -565,9 +586,13 @@ pub fn run_walk(state: SearchState, pool: &Pool, o: &Options) -> Run {
             r.checkpoints.push((r.steps + step, offset + t, c, st, cur));
         }
         r.steps += r2.steps;
-        // each part starts from the polished best, so it ends at or below the one before
-        r.best = r2.best;
-        r.best_cost = r2.best_cost;
+        // each part starts from the polished best, so it ends at or below the one before (from the
+        // polished current state, polish_current, it may not)
+        if r2.best_cost <= r.best_cost {
+            r.best = r2.best;
+            r.best_cost = r2.best_cost;
+        }
+        r.current = r2.current;
         k += 1;
     }
     r.seconds = began.elapsed().as_secs_f64();

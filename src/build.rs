@@ -375,7 +375,7 @@ pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o:
             .into_iter()
             .map(|mut s| {
                 let c = search_cost.cost(&mut s);
-                Run { best: s, best_cost: c, history: vec![(0, c, c)], times: vec![0.0], steps: 0, seconds: 0.0, checkpoints: vec![] }
+                Run { best: s, best_cost: c, history: vec![(0, c, c)], times: vec![0.0], steps: 0, seconds: 0.0, checkpoints: vec![], current: None }
             })
             .collect();
         let w = (0..runs.len()).min_by_key(|&i| (runs[i].best_cost, i)).unwrap();
@@ -547,6 +547,8 @@ pub fn search_options(project: &Project) -> SearchOptions {
     o.mid_polish_rounds = x.mid_polish_rounds;
     o.stagnation_polish = x.stagnation_polish;
     o.stagnation_count = x.stagnation_count;
+    o.polish_slack = x.polish_slack;
+    o.polish_current = x.polish_current;
     o.wide_polish = s.polish.wide(s.steps);
     o.auto_polish = s.polish == crate::project::Polish::Auto && o.wide_polish;
     o

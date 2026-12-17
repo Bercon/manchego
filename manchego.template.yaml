@@ -269,6 +269,13 @@ experimental:
     # (at most walk_parts - 1 polishes) instead of capping their steps.
     stagnation_count: false
 
+    # After a mid-walk polish, the acceptance history starts this many bits above the polished
+    # cost, so the walk may climb out of the polished basin (P1s). 0: at the polished cost.
+    polish_slack: 0
+
+    # The mid-walk polish polishes the walk's current state, not its best, and goes on from it.
+    polish_current: false
+
 # manchego --export DIR or --video FILE: record the built intro in Chrome, a frame at a time on a
 # virtual clock.
 export:

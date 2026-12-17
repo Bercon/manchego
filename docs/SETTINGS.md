@@ -14,7 +14,7 @@ All of manchego's settings in one place: the keys of the project file (`manchego
 - [opt](#opt): `js.*`, `html.minify`, `skip_passes`, `skip_moves`, `keep_short_names`, `short_name_release`, `group_local_names`, `local_group_moves`, `clone_names`, `literal_spellings`, `webgl_aliases`
 - [brotli](#brotli): `zopfli_passes`, `zopfli_candidates`, `refine_iterations`; the experiments `splitter_rounds`, `splitter_seed`, `keep_best_pass`, `zopfli_damping`, `context_literal_costs`, `context_map_search`
 - [search](#search): `steps`, `seed`, `walks`, `queue`, `threads`, `polish`
-- [experimental](#experimental): `restart`, `strains`, `strain_share`, `fixed_model_passes`, `walk_parts`, `mid_polish_rounds`, `stagnation_polish`, `stagnation_count`
+- [experimental](#experimental): `restart`, `strains`, `strain_share`, `fixed_model_passes`, `walk_parts`, `mid_polish_rounds`, `stagnation_polish`, `stagnation_count`, `polish_slack`, `polish_current`
 - [export](#export): the `export` section, `--export`, `--video`, `--audio`, `--no-audio`, `--export-frames`, `--headed`, `--chrome`
 - [parameters.yaml](#parametersyaml): `constants`, `tokens`
 - [Index](#index)
@@ -505,6 +505,13 @@ Errors: `walk_parts` 0; these with `experimental.restart` (whose walks have no p
 
 Arms: `python tools/arms_bench.py --out target/arms/p1 --arm base= --arm parts8="--experimental.walk_parts 8" --arm parts16="--experimental.walk_parts 16" --arm parts8r1="--experimental.walk_parts 8 --experimental.mid_polish_rounds 1" --steps 20k`, and polish on stagnation `--arm stag1k="--experimental.stagnation_polish 1000"`, `--arm stag3k="--experimental.stagnation_polish 3000"`.
 
+### `experimental.polish_slack`, `.polish_current` (P1s)
+
+- `polish_slack: δ` (default `0`): after a mid-walk polish, the walk's DLAS history starts δ bits above the polished cost instead of at it, so the walk may accept states up to δ bits worse than the polished one and so climb out of its basin (record-to-record travel between local optima). The walk's best is still the smallest it has seen.
+- `polish_current: true`: the mid-walk polish polishes the walk's current state (where DLAS is, which may be a few bits above its best and elsewhere on a plateau) instead of its best, and the walk goes on from that.
+
+Both need mid-walk polishes. Arms, resumed: `python tools/arms_bench.py --out target/arms/p1s --arm base= --arm slack8="--experimental.polish_slack 8" --arm current="--experimental.polish_current true" --resume-dir ../manchego/build/polish_bench/checkpoints --at 50k --steps 20k`.
+
 ## export
 
 `--export DIR`, `--video FILE` and `--audio FILE.wav` record the built intro after the build, in Chrome or Edge, a frame at a time on a virtual clock. The recording is deterministic. The project's `export` section holds its settings, each overridable by path (`--export.duration 30`). Without one of the three outputs there is no export, and any other export option or override is an error. [How the recording works](#how-the-recording-works) explains the clock and its limits.
@@ -640,6 +647,7 @@ One token has one value. When the shaders and the script need different values, 
 | `experimental.restart`, `.strains`, `.strain_share` | off | [experimental](#experimentalrestart-experimentalstrains-experimentalstrain_share) |
 | `experimental.fixed_model_passes` | off | [experimental](#experimentalfixed_model_passes) |
 | `experimental.walk_parts`, `.mid_polish_rounds`, `.stagnation_polish`, `.stagnation_count` | `4`, `0`, `0`, `false` | [experimental](#experimentalwalk_parts-mid_polish_rounds-stagnation_polish-stagnation_count-p1) |
+| `experimental.polish_slack`, `.polish_current` | `0`, `false` | [experimental](#experimentalpolish_slack-polish_current-p1s) |
 | `export.type`, `.fps`, `.duration`, `.width`, `.height`, `.start`, `.clock` | `intro`, `60`, audio length, `1920`, `1080`, `audio`, `chrome` | [export](#the-export-section) |
 | `--export`, `--video`, `--audio`, `--no-audio` | off | [export](#--export-dir) |
 | `--export-frames`, `--headed`, `--chrome` | off | [export](#--export-frames-list) |
