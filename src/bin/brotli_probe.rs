@@ -15,6 +15,11 @@ const USAGE: &str = "usage: brotli_probe COMMAND ...
                      pool, zeroes and fills itself: the first call on a thread (fresh buffers) and
                      a second (pooled ones), with the buffers by type and length
 
+  streams PAGE...    a digest of every stream of a fixed corpus: each page and 12 random edits of
+                     it, both modes, quality 10 and 11, windows 16 and 22, three encoder settings
+                     (stock, the default, 8 candidates and 2000 refining iterations); one line per
+                     page and a total. Two encoders that print the same lines give the same streams
+
 A PAGE is a <name>_uncompressed.html or a tests/snapshots page (its size line skipped).";
 
 fn fail(msg: &str) -> ! {
@@ -84,6 +89,79 @@ fn alloc(pages: &[String]) {
     }
 }
 
+/// A page's random edits for the identity corpus: substitutions, insertions, deletions and
+/// copies of a run from elsewhere in the page (as the search's moves change it), seeded by the
+/// page.
+fn edits(data: &[u8], n: usize) -> Vec<Vec<u8>> {
+    let key = manchego::search::page_key(data);
+    let mut rng = manchego::rng::Rng::new(key.0);
+    let mut out = Vec::new();
+    for _ in 0..n {
+        let mut d = data.to_vec();
+        if d.len() < 64 {
+            out.push(d);
+            continue;
+        }
+        for _ in 0..1 + rng.below(3) {
+            let at = rng.below(d.len() - 16);
+            match rng.below(4) {
+                0 => d[at] = d[rng.below(d.len())],
+                1 => d.insert(at, d[rng.below(d.len())]),
+                2 => {
+                    d.remove(at);
+                }
+                _ => {
+                    let from = rng.below(d.len() - 16);
+                    let len = 1 + rng.below(12);
+                    let run: Vec<u8> = d[from..from + len].to_vec();
+                    d.splice(at..at + rng.below(len + 1), run);
+                }
+            }
+        }
+        out.push(d);
+    }
+    out
+}
+
+/// The identity corpus' digest.
+fn streams(pages: &[String]) {
+    if pages.is_empty() {
+        fail("streams: no PAGE");
+    }
+    let settings = [
+        compress::Encoder::STOCK,
+        compress::Encoder::default(),
+        compress::Encoder { zopfli_passes: 3, zopfli_candidates: 8, refine_iterations: 2000 },
+    ];
+    let mut total = std::collections::hash_map::DefaultHasher::new();
+    let mut count = 0;
+    for p in pages {
+        let path = Path::new(p);
+        let data = read_page(path);
+        let mut corpus = vec![data.clone()];
+        corpus.extend(edits(&data, 12));
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        let mut n = 0;
+        let mut bytes = 0;
+        for d in &corpus {
+            for e in settings {
+                for mode in compress::MODES {
+                    for (q, w) in [(11, 16), (11, 22), (10, 16)] {
+                        let s = compress::stream_q(d, mode, 0, e, q, w);
+                        std::hash::Hasher::write(&mut h, &s);
+                        std::hash::Hasher::write(&mut total, &s);
+                        n += 1;
+                        bytes += s.len();
+                    }
+                }
+            }
+        }
+        count += n;
+        println!("{}\t{n} streams\t{bytes} bytes\t{:016x}", name(path), std::hash::Hasher::finish(&h));
+    }
+    println!("total\t{count} streams\t{:016x}", std::hash::Hasher::finish(&total));
+}
+
 /// Bytes per element of the encoder's buffer types, for sorting the listing (an estimate for
 /// the histogram types).
 fn type_size(t: &str) -> usize {
@@ -104,6 +182,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("alloc") => alloc(&args[1..]),
+        Some("streams") => streams(&args[1..]),
         _ => {
             println!("{USAGE}");
             std::process::exit(if args.is_empty() { 0 } else { 2 })

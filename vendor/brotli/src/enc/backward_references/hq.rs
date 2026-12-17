@@ -1482,7 +1482,12 @@ where
     let max_backward_limit: usize = (1usize << params.lgwin).wrapping_sub(16);
     let mut matches_size = num_bytes.checked_mul(4).ok_or(AllocError)?;
     let mut num_matches = try_alloc_cell::<u32, _>(alloc, num_bytes)?;
-    let mut matches = match try_alloc_cell::<u64, _>(alloc, matches_size) {
+    // the matches of a position are written before they are read
+    let mut matches = match crate::enc::manchego::try_alloc_any::<u64, _>(
+        alloc,
+        matches_size,
+        0xA5A5_A5A5_A5A5_A5A5,
+    ) {
         Ok(memory) => memory,
         Err(AllocError) => {
             <Alloc as Allocator<u32>>::free_cell(alloc, num_matches);
@@ -1525,7 +1530,11 @@ where
                         {
                             new_size = new_size.checked_mul(2).ok_or(AllocError)?;
                         }
-                        let mut new_array = try_alloc_cell::<u64, _>(alloc, new_size)?;
+                        let mut new_array = crate::enc::manchego::try_alloc_any::<u64, _>(
+                            alloc,
+                            new_size,
+                            0xA5A5_A5A5_A5A5_A5A5,
+                        )?;
                         if matches_size != 0 {
                             for (dst, src) in new_array
                                 .slice_mut()
@@ -1612,7 +1621,17 @@ where
         }
         let orig_num_commands: usize = *num_commands;
         let node_count = num_bytes.checked_add(1).ok_or(AllocError)?;
-        let mut nodes = try_alloc_cell::<ZopfliNode, _>(alloc, node_count)?;
+        // BrotliInitZopfliNodes sets every node before each pass
+        let mut nodes = crate::enc::manchego::try_alloc_any::<ZopfliNode, _>(
+            alloc,
+            node_count,
+            ZopfliNode {
+                length: 0xA5A5_A5A5,
+                distance: 0xA5A5_A5A5,
+                dcode_insert_length: 0xA5A5_A5A5,
+                u: Union1::cost(-1.0),
+            },
+        )?;
         let mut model = match ZopfliCostModel::try_init(alloc, &params.dist, num_bytes) {
             Ok(model) => model,
             Err(AllocError) => {
