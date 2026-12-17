@@ -1,0 +1,27 @@
+use gpu_brotli::enc::{self, Params};
+use gpu_brotli::{decode, gpu::Gpu, test_pages};
+
+fn check(params: Params) {
+    let gpu = Gpu::new().expect("a GPU adapter");
+    let pages = test_pages(200, 11);
+    let b = gpu.encode(&pages, params, true);
+    let c = gpu.encode(&pages, params, false);
+    for (k, p) in pages.iter().enumerate() {
+        let r = enc::compress(p, params);
+        let g = &b.streams[k];
+        assert_eq!(b.bits[k].div_ceil(8) as usize, r.len(), "page {k}: size");
+        assert_eq!(b.bits[k], c.bits[k], "page {k}: cost-only size");
+        assert!(g == &r, "page {k}: stream differs from the CPU reference");
+        assert!(&decode(g).unwrap() == p, "page {k}: decodes wrong");
+    }
+}
+
+#[test]
+fn gpu_greedy_matches_cpu() {
+    check(Params::GREEDY);
+}
+
+#[test]
+fn gpu_optimal_matches_cpu() {
+    check(Params::OPTIMAL);
+}
