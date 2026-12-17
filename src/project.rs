@@ -280,6 +280,7 @@ pub struct OptConfig {
     pub clone_names: bool,
     pub literal_spellings: bool,
     pub name_alphabet: String,
+    pub letter_moves: f64,
     pub webgl_aliases: AliasesConfig,
 }
 
@@ -297,6 +298,7 @@ impl Default for OptConfig {
             clone_names: true,
             literal_spellings: true,
             name_alphabet: "default".into(),
+            letter_moves: 0.0,
             webgl_aliases: AliasesConfig::default(),
         }
     }
@@ -762,6 +764,9 @@ pub struct Project {
     pub literal_spellings: bool,
     /// the order of the shader names' letters (NAME_ALPHABETS)
     pub name_alphabet: String,
+    /// the weight of the moves that trade two one-letter shader names' letters, and whether the
+    /// polish makes them (0: off)
+    pub letter_moves: f64,
     /// shader names picked by hand (source name -> name)
     pub names: Vec<(String, String)>,
     /// the same tokens as the script gets them (JavaScript numbers), longest first
@@ -1057,6 +1062,7 @@ impl Project {
             clone_names: opt.clone_names,
             literal_spellings: opt.literal_spellings,
             name_alphabet: opt.name_alphabet,
+            letter_moves: check_weight(opt.letter_moves, "opt.letter_moves")?,
             names: src.names.0,
             js_tokens,
             webgl_context: src.webgl_context,
@@ -1306,6 +1312,14 @@ pub fn check_release(x: f64, keep_short: bool, what: &str) -> Result<f64> {
 }
 
 /// A share of moves: 0 to 1.
+/// A move kind's weight: 0 (off) or more.
+pub fn check_weight(x: f64, what: &str) -> Result<f64> {
+    if !(x.is_finite() && x >= 0.0) {
+        return Err(format!("{what}: {x}: a move weight, 0 (off) or more"));
+    }
+    Ok(x)
+}
+
 pub fn check_share(x: f64, what: &str) -> Result<f64> {
     if !(0.0..=1.0).contains(&x) {
         return Err(format!("{what}: {x}: a share of the moves, 0 to 1"));

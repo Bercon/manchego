@@ -60,6 +60,9 @@ pub struct SavedState {
     pub page_choices: Vec<Vec<usize>>,
     pub released_names: Vec<String>,
     pub released_js: Vec<bool>,
+    /// the one-letter names' permutation (SearchState::letters; empty: none)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub letters: Vec<u8>,
 }
 
 /// The nodes the moves change in place: the statement runs, choices, operands, commas and term
@@ -104,6 +107,7 @@ pub fn save_state(start: &SearchState, s: &SearchState) -> Result<SavedState> {
         page_choices: s.page_choices.clone(),
         released_names,
         released_js: s.released_js.to_vec(),
+        letters: s.letters.clone(),
     })
 }
 
@@ -133,7 +137,13 @@ pub fn load_state(start: &SearchState, saved: &SavedState) -> Result<SearchState
         && saved.js_names.len() == s.js_names.len()
         && saved.page_choices.len() == s.page_choices.len()
         && saved.released_js.len() == s.released_js.len()
-        && saved.alias < s.alias_choices;
+        && saved.alias < s.alias_choices
+        && (saved.letters.is_empty() || {
+            let n = crate::search::state::single_names(crate::glsl::program::names_for(&s.module)).len();
+            let mut sorted = saved.letters.clone();
+            sorted.sort_unstable();
+            sorted.iter().enumerate().all(|(k, &l)| l as usize == k) && sorted.len() == n
+        });
     if !same_len {
         return Err(shape("choices"));
     }
@@ -147,6 +157,7 @@ pub fn load_state(start: &SearchState, saved: &SavedState) -> Result<SearchState
     s.page_choices = saved.page_choices.clone();
     s.released_names = std::sync::Arc::new(saved.released_names.iter().cloned().collect());
     s.released_js = std::sync::Arc::new(saved.released_js.clone());
+    s.letters = saved.letters.clone();
     if s.field_set != saved.field_set {
         s.field_set = saved.field_set;
         s.apply_field_set();

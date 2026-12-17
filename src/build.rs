@@ -559,6 +559,7 @@ pub struct Prepared {
 pub fn move_settings(state: &mut SearchState, project: &Project) {
     state.release = project.short_name_release;
     state.group_moves = project.local_group_moves.unwrap_or(if state.group_locals { 0.5 } else { 0.0 });
+    state.letter_moves = project.letter_moves;
 }
 
 pub fn prepare(project: &Project, o: &Options) -> Result<Prepared> {
