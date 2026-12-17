@@ -53,9 +53,16 @@ Integer (fixed-point) arithmetic only, so the GPU and the CPU take the same deci
 - Stage B, **parallel match finding**: the match search runs one invocation per (page, position),
   which fills the GPU; the chain building, the parse and the emission stay one thread per page.
   Several dispatches per batch, which also keeps each dispatch short (no driver timeouts).
-- Stage C (if worth it), **one workgroup per page**: the DP relaxation is sequential over positions
-  but its edges out of one position go to distinct targets, so a workgroup can relax them in
-  parallel with a barrier per position; histograms and Huffman per page in shared memory.
+- Stage C, **one workgroup per page** (`parse_wg`): the DP is sequential over positions but the
+  edges out of one position go to distinct targets, so lane `l % 32` owns target `i + l` and relaxes
+  every candidate for it in the sequential order: the one-thread result exactly, two barriers per
+  position. The path, histograms and costs between passes stay on one lane.
+- Stage D, **the nodes in workgroup memory** (`parse_sh`): a 2048-node ring (targets are at most
+  1024 ahead) and the cost tables in 44 KB of workgroup memory. Faster per position, but only a few
+  workgroups fit per SM: 6x slower overall. Kept for the record.
+- Stage E, **several pages per workgroup** (`parse_mp`, `LP` lanes per page, a pipeline override
+  constant): the barriers are shared, more pages are in flight. 8 lanes per page is best. The batch
+  is sorted by length on the host so that a workgroup's pages end together.
 
 Memory: per page buffers are sized from the longest page in the batch; batches are split to stay
 under the adapter's storage buffer limits.
@@ -82,4 +89,60 @@ Other CPU benchmarks run on this machine while this was written, so CPU timings 
 
 ## Results
 
-(filled in as milestones land)
+Every GPU mode gives the CPU reference's streams bit for bit (`tests/gpu.rs`: 211 pages, greedy and
+optimal, decoded by brotli-decompressor; `tests/cpu.rs`: 311 pages and tiny inputs).
+
+**Size:** the optimal parse is 9.6–10.6% bigger than rust-brotli q11 (greedy 11–12%): one literal
+code without context modelling, no block splitting, no dictionary, simpler costs. On the snapshot
+pages: 31242 bytes against q11's 28459 (`examples/sizes.rs`).
+
+**Speed** (`cargo run --release --bin bench`, RTX 5090 over Vulkan, 16384 pages a batch, cost-only
+/ with streams read back, including upload and read back):
+
+| | mixed pages (7.1 KB avg) | edits of incendium (12.5 KB) |
+|---|---:|---:|
+| GPU optimal, one page per invocation | 19.6k / 16.1k | 18.2k / 14.3k |
+| GPU optimal, split (match search per position) | 23.4k / 19.0k | 19.1k / 20.8k |
+| GPU optimal, parse one workgroup per page | 40.6k / 30.1k | 18.4k / 17.7k |
+| GPU optimal, parse 4 pages per workgroup | **52.9k / 39.6k** | **30.5k / 24.7k** |
+| GPU greedy, best mode | 137k / 68k | 58k / 28k |
+| CPU reference optimal, 1 thread* | 370 | 163 |
+| rust-brotli q11, 1 thread* | 77 | 53 |
+
+\* CPU timings are indicative only: other CPU benchmarks ran on this machine (32 threads busy),
+so one thread here is 3–6x slower than unloaded (manchego measures q11 at 1–3 ms a call).
+
+Where the GPU time goes (incendium edits, optimal, 4 pages per workgroup, stages timed apart):
+chain 0.086 s, match search 0.014 s, parse 0.342 s, emit 0.013 s for 16384 pages. The parse is the
+sequential part: ~2–4 µs per position per page, latency-bound (barriers, dependent global loads),
+so throughput is pages in flight / per-page latency. Fewer pages in a batch run at the same
+per-page latency: a batch must hold thousands of pages (~1 MB of arena each) to be worth it.
+
+**Ranking:** the prototype's sizes rank random edits poorly against q11's (Spearman 0.19–0.68 for
+the optimal parse over 150 edits of each larger page, `examples/rank.rs`), like the cheaper
+rust-brotli settings did (0.36–0.88). Without context modelling and q11's exact costs, it is no
+stand-in for q11 in the search, not even as a screen.
+
+## What blocks, what remains
+
+- **WGSL:** no 64-bit integers (costs are u32 in 1/256 bit, fine for pages under 64 KB), reserved
+  words (`layout`, `from`, `pass`, `active`), storage bindings limited to 2 GB (batches split into
+  chunks, each with its own arena, dispatched together; at most 20 GB of arenas at once). No
+  dispatch came near the Windows GPU timeout (the longest ~0.6 s).
+- **Not done:** context modelling (2-byte literal contexts, context maps, clustering), block
+  splitting, the static dictionary, q11's start-position queue and float costs. Each adds work per
+  page that is sequential or needs histograms per block; clustering and splitting are iterative.
+- **Faster:** the chain build is sequential per page (0.04–0.09 s per batch; a parallel build by
+  sorting hashes would remove it); the parse could keep its cost tables in workgroup memory without
+  the ring; a page per subgroup with subgroup operations instead of workgroup barriers.
+
+## Judgement
+
+The GPU runs this subset encoder's optimal parse at ~30–50k pages/s, roughly 100–200 loaded CPU
+threads of the same algorithm, or (unloaded) maybe 50–80. A q11-equivalent would do several times
+the work: context modelling and its clustering, block splitting, a costlier Zopfli; and it would
+not be bit-exact with rust-brotli (q11 uses floating-point costs), so the written file would still
+need q11 on the CPU. Estimated at 3–5x slower than this prototype, a GPU q11 lands around 6–15k
+pages/s, about what the 32 CPU threads already do (10–30k pages/s at 1–3 ms a call), after months
+of work, and only for batches of thousands of candidates. Not worth pursuing for the search; more
+CPU (other machines) remains the cheaper route.
