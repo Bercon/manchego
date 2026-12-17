@@ -37,7 +37,9 @@ pub struct Gpu {
     pub queue: wgpu::Queue,
     pub pipeline: wgpu::ComputePipeline,
     /// stage B: chain, match search per position, parse, emit
-    pub stages: [wgpu::ComputePipeline; 5],
+    pub stages: [wgpu::ComputePipeline; 6],
+    /// parse_mp for lanes per page 1, 2, 4, 8, 16, 32
+    pub mp: Vec<(u32, wgpu::ComputePipeline)>,
     pub limits: wgpu::Limits,
     pub name: String,
     /// the large buffers, kept between calls (wgpu zeroes a new buffer: 2 GB of arena per call)
@@ -73,6 +75,14 @@ pub enum Mode {
     Wg,
     /// Wg, timed
     WgTimed,
+    /// Split with the parse one workgroup per page, its nodes in workgroup memory
+    Sh,
+    /// Sh, timed
+    ShTimed,
+    /// Split with the parse several pages per workgroup, this many lanes each
+    Mp(u32),
+    /// Mp, timed
+    MpTimed(u32),
 }
 
 impl Gpu {
@@ -137,19 +147,21 @@ impl Gpu {
             ],
         });
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&bgl)], immediate_size: 0 });
-        let mk = |e: &str| {
+        let mkc = |e: &str, constants: &[(&str, f64)]| {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(e),
                 layout: Some(&pl),
                 module: &module,
                 entry_point: Some(e),
-                compilation_options: Default::default(),
+                compilation_options: wgpu::PipelineCompilationOptions { constants, ..Default::default() },
                 cache: None,
             })
         };
+        let mk = |e: &str| mkc(e, &[]);
+        let mp = [1u32, 2, 4, 8, 16, 32].iter().map(|&lp| (lp, mkc("parse_mp", &[("LP", lp as f64)]))).collect();
         let pipeline = mk("encode_page");
-        let stages = [mk("chain_page"), mk("match_pos"), mk("parse_page"), mk("emit_page"), mk("parse_wg")];
-        Ok(Gpu { device, queue, pipeline, stages, limits, cache: Default::default(), name: format!("{} ({:?})", info.name, info.backend) })
+        let stages = [mk("chain_page"), mk("match_pos"), mk("parse_page"), mk("emit_page"), mk("parse_wg"), mk("parse_sh")];
+        Ok(Gpu { device, queue, pipeline, stages, mp, limits, cache: Default::default(), name: format!("{} ({:?})", info.name, info.backend) })
     }
 
     /// Encodes a batch. `write`: the streams too, else only their sizes.
@@ -165,6 +177,12 @@ impl Gpu {
         // a binding's byte offsets must fit in u32 words of the shader's indices too
         let max_bind = (self.limits.max_storage_buffer_binding_size as u64).min(self.limits.max_buffer_size).min(1 << 31);
         let per_chunk = ((max_bind / (aw as u64 * 4)) as usize).min((max_bind / (ow as u64 * 4)) as usize).min(pages.len()).max(1);
+        // longest first, so that a workgroup's pages are of similar lengths (it runs to the
+        // longest) and the long ones start first; the results are put back in order below
+        let mut order: Vec<usize> = (0..pages.len()).collect();
+        order.sort_by_key(|&k| std::cmp::Reverse(pages[k].len()));
+        let pages: Vec<&Vec<u8>> = order.iter().map(|&k| &pages[k]).collect();
+        let pages = &pages[..];
         // pages packed into words, each from a word boundary
         let mut data: Vec<u8> = Vec::with_capacity(pages.iter().map(|x| x.len() + 3).sum::<usize>() + 4);
         let mut info: Vec<u32> = Vec::with_capacity(2 * pages.len());
@@ -212,12 +230,14 @@ impl Gpu {
         let mut stage_seconds = [0.0; 4];
         let upload_seconds = t.elapsed().as_secs_f64();
         let tw = Instant::now();
-        let wg = matches!(mode, Mode::Wg | Mode::WgTimed);
-        let timed = matches!(mode, Mode::SplitTimed | Mode::WgTimed);
+        let wg = matches!(mode, Mode::Wg | Mode::WgTimed | Mode::Sh | Mode::ShTimed);
+        let sh = matches!(mode, Mode::Sh | Mode::ShTimed);
+        let timed = matches!(mode, Mode::SplitTimed | Mode::WgTimed | Mode::ShTimed | Mode::MpTimed(_));
+        let lp = match mode { Mode::Mp(l) | Mode::MpTimed(l) => l, _ => 0 };
         let stages: Vec<(&wgpu::ComputePipeline, usize)> = if mode == Mode::Fused {
             vec![(&self.pipeline, 9)]
         } else {
-            (0..4).map(|k| (if k == 2 && wg { &self.stages[4] } else { &self.stages[k] }, k)).collect()
+            (0..4).map(|k| (if k == 2 && lp > 0 { &self.mp.iter().find(|x| x.0 == lp).expect("lanes per page: 1, 2, 4, 8, 16 or 32").1 } else if k == 2 && sh { &self.stages[5] } else if k == 2 && wg { &self.stages[4] } else { &self.stages[k] }, k)).collect()
         };
         let mut enc = dev.create_command_encoder(&Default::default());
         for &(st, k) in &stages {
@@ -231,6 +251,10 @@ impl Gpu {
                     let (y, z) = if n > 65535 { (65535, n.div_ceil(65535)) } else { (n, 1) };
                     if k == 1 {
                         pass.dispatch_workgroups(maxn.div_ceil(WG), y, z);
+                    } else if k == 2 && lp > 0 {
+                        let g = n.div_ceil(32 / lp);
+                        let (x, y) = if g > 65535 { (65535, g.div_ceil(65535)) } else { (g, 1) };
+                        pass.dispatch_workgroups(x, y, 1);
                     } else if k == 2 && wg {
                         pass.dispatch_workgroups(y, z, 1);
                     } else {
@@ -256,17 +280,17 @@ impl Gpu {
         let words: Vec<u32> = bytemuck::cast_slice(&slice.get_mapped_range().unwrap()).to_vec();
         let wait_seconds = tw.elapsed().as_secs_f64();
         read_b.unmap();
-        let mut bits = Vec::with_capacity(pages.len());
-        let mut streams = Vec::new();
-        for k in 0..pages.len() {
+        let mut bits = vec![0; pages.len()];
+        let mut streams = vec![Vec::new(); if write { pages.len() } else { 0 }];
+        for (k, &dst) in order.iter().enumerate() {
             let o = k * ow as usize;
             let b = words[o];
-            bits.push(b);
+            bits[dst] = b;
             if write {
                 let nb = b.div_ceil(8) as usize;
                 let mut s: Vec<u8> = bytemuck::cast_slice(&words[o + 1..o + 1 + nb.div_ceil(4)]).to_vec();
                 s.truncate(nb);
-                streams.push(s);
+                streams[dst] = s;
             }
         }
         Batch { bits, streams, seconds: t.elapsed().as_secs_f64(), chunks, stage_seconds, upload_seconds, wait_seconds }

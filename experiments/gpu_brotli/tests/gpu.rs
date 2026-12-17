@@ -49,5 +49,13 @@ fn gpu_workgroup_parse_matches_fused() {
         let b = gpu.encode_with(&pages, params, true, Mode::Wg);
         assert_eq!(a.bits, b.bits);
         assert_eq!(a.streams, b.streams);
+        for lp in [1, 2, 4, 8, 16, 32] {
+            let d = gpu.encode_with(&pages, params, true, Mode::Mp(lp));
+            assert_eq!(a.bits, d.bits, "lanes per page {lp}");
+            assert_eq!(a.streams, d.streams, "lanes per page {lp}");
+        }
+        let c = gpu.encode_with(&pages, params, true, Mode::Sh);
+        assert_eq!(a.bits, c.bits);
+        assert_eq!(a.streams, c.streams);
     }
 }

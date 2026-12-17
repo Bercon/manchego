@@ -55,6 +55,19 @@ fn main() {
             pages.len() as f64 / ww.seconds,
             ss[0], ss[1], ss[2], ss[3]
         );
+        let sh = gpu.encode_with(pages, p, false, Mode::Sh);
+        assert_eq!(sh.bits, c.bits);
+        let sw = gpu.encode_with(pages, p, true, Mode::Sh);
+        assert_eq!(sw.bits, c.bits);
+        let st = gpu.encode_with(pages, p, false, Mode::ShTimed);
+        let ss = st.stage_seconds;
+        println!(
+            "{label:8} GPU workgroup parse, nodes in workgroup memory, cost-only {:9.0} pages/s ({:.3} s), with streams {:9.0} pages/s; stages timed: chain {:.3} s, match {:.3} s, parse {:.3} s, emit {:.3} s",
+            pages.len() as f64 / sh.seconds,
+            sh.seconds,
+            pages.len() as f64 / sw.seconds,
+            ss[0], ss[1], ss[2], ss[3]
+        );
         let mut s = enc::Scratch::new();
         let t = Instant::now();
         let mut bits = Vec::new();
