@@ -153,3 +153,65 @@ pub(crate) fn free_filled<A: crate::memory::Allocator<u32>>(m: &mut A, mem: A::A
     FREEING_FILLED.with(|f| f.set(None));
     let _ = value;
 }
+
+/// E6: what a quality-11 call computed, stage by stage, for comparing two calls (a page and the
+/// page after one move): a value per position or command, equal where the stage's result is.
+#[cfg(feature = "std")]
+#[derive(Clone, Debug, Default)]
+pub struct Census {
+    /// the first pass's literal cost of each position (the f32's bits)
+    pub literal_costs: std::vec::Vec<u32>,
+    /// each position's match list, hashed (the position's count and its matches)
+    pub matches: std::vec::Vec<u64>,
+    /// per pass, each Zopfli node hashed (cost, length, distance, insert length and short code)
+    pub nodes: std::vec::Vec<std::vec::Vec<u64>>,
+    /// per pass, its commands hashed (insert and copy length, distance codes), and each one's
+    /// bytes (insert + copy)
+    pub commands: std::vec::Vec<std::vec::Vec<(u64, u32)>>,
+}
+
+#[cfg(feature = "std")]
+std::thread_local! {
+    static CENSUS: core::cell::RefCell<Option<Census>> = const { core::cell::RefCell::new(None) };
+}
+
+/// E6: starts a census of this thread's quality-11 calls (each call's stages replace the last's).
+#[cfg(feature = "std")]
+pub fn census_start() {
+    CENSUS.with(|c| *c.borrow_mut() = Some(Census::default()));
+}
+
+/// E6: stops the census and returns what the last call recorded.
+#[cfg(feature = "std")]
+pub fn census_take() -> Option<Census> {
+    CENSUS.with(|c| c.borrow_mut().take())
+}
+
+#[inline(always)]
+pub(crate) fn census_on() -> bool {
+    #[cfg(feature = "std")]
+    return CENSUS.with(|c| c.borrow().is_some());
+    #[cfg(not(feature = "std"))]
+    false
+}
+
+#[cfg(feature = "std")]
+pub(crate) fn census_with(f: impl FnOnce(&mut Census)) {
+    CENSUS.with(|c| {
+        if let Some(c) = c.borrow_mut().as_mut() {
+            f(c)
+        }
+    });
+}
+
+/// A small hash of a few numbers (FNV-1a over their bytes).
+pub(crate) fn hash(values: &[u64]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for v in values {
+        for b in v.to_le_bytes() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    h
+}

@@ -1670,6 +1670,25 @@ where
             }
             i = i.wrapping_add(1);
         }
+        #[cfg(feature = "std")]
+        if crate::enc::manchego::census_on() {
+            // E6: each position's match list
+            let mut at = 0usize;
+            let mut v = std::vec::Vec::with_capacity(num_bytes);
+            for &n in &num_matches.slice()[..num_bytes] {
+                let mut h = std::vec::Vec::with_capacity(n as usize + 1);
+                h.push(u64::from(n));
+                h.extend_from_slice(&matches.slice()[at..at + n as usize]);
+                v.push(crate::enc::manchego::hash(&h));
+                at += n as usize;
+            }
+            crate::enc::manchego::census_with(|c| {
+                c.matches = v;
+                c.literal_costs.clear();
+                c.nodes.clear();
+                c.commands.clear();
+            });
+        }
         let orig_num_literals: usize = *num_literals;
         let orig_last_insert_len: usize = *last_insert_len;
         for (i, j) in orig_dist_cache
@@ -1791,6 +1810,55 @@ where
                 commands,
                 num_literals,
             );
+            #[cfg(feature = "std")]
+            if crate::enc::manchego::census_on() {
+                // E6: the pass's literal costs (the first), nodes and commands
+                let lits: std::vec::Vec<u32> = if i == 0 {
+                    let sums = model.literal_costs_.slice();
+                    (0..num_bytes).map(|k| (sums[k + 1] - sums[k]).to_bits()).collect()
+                } else {
+                    std::vec::Vec::new()
+                };
+                let ns: std::vec::Vec<u64> = nodes.slice()[..node_count]
+                    .iter()
+                    .map(|n| {
+                        let u = match n.u {
+                            Union1::cost(c) => u64::from(c.to_bits()),
+                            Union1::next(x) => u64::from(x) | 1 << 40,
+                            Union1::shortcut(x) => u64::from(x) | 2 << 40,
+                        };
+                        crate::enc::manchego::hash(&[
+                            u64::from(n.length),
+                            u64::from(n.distance),
+                            u64::from(n.dcode_insert_length),
+                            u,
+                        ])
+                    })
+                    .collect();
+                let cs: std::vec::Vec<(u64, u32)> = commands
+                    [..num_commands.wrapping_sub(orig_num_commands)]
+                    .iter()
+                    .map(|c| {
+                        (
+                            crate::enc::manchego::hash(&[
+                                u64::from(c.insert_len_),
+                                u64::from(c.copy_len_),
+                                u64::from(c.dist_extra_),
+                                u64::from(c.cmd_prefix_),
+                                u64::from(c.dist_prefix_),
+                            ]),
+                            c.insert_len_ + c.copy_len(),
+                        )
+                    })
+                    .collect();
+                crate::enc::manchego::census_with(|c| {
+                    if i == 0 {
+                        c.literal_costs = lits;
+                    }
+                    c.nodes.push(ns);
+                    c.commands.push(cs);
+                });
+            }
         }
         model.cleanup(alloc);
         <Alloc as Allocator<floatX>>::free_cell(alloc, old_literals);

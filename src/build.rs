@@ -267,6 +267,36 @@ pub fn setup_search(mut state: SearchState, src: &page::PageSources, rename: boo
     Ok(SearchSetup { choices, cost, start: state })
 }
 
+impl SearchSetup {
+    /// The page bytes Brotli compresses for a state of this setup (for the probes).
+    pub fn page(&self, state: &mut SearchState) -> Vec<u8> {
+        self.cost.page(state)
+    }
+}
+
+/// For the probes (src/bin/brotli_probe.rs): a project's search setup and a checkpoint's walks
+/// as states of it, each checked to cost (in bits, generic mode, as the search costs) what it cost
+/// when saved; a walk that doesn't is an error.
+pub fn checkpoint_walks(project: &Project, path: &std::path::Path) -> Result<(SearchSetup, Vec<SearchState>, crate::search::checkpoint::Checkpoint)> {
+    let mut o = Options::default();
+    o.search = search_options(project);
+    o.search.progress = false;
+    let p = prepare(project, &o)?;
+    let setup = setup_search(p.state, &p.src, p.rename, p.clone_names, &o)?;
+    let c = crate::search::checkpoint::read(path)?;
+    let mut states = Vec::new();
+    for (k, wk) in c.walks.iter().enumerate() {
+        let mut s = crate::search::checkpoint::load_state(&setup.start, &wk.state)?;
+        let page = setup.page(&mut s);
+        let bits = compress::bits_cost(&page, &[compress::Mode::Generic]);
+        if bits.div_ceil(8) != wk.cost.div_ceil(c.unit) {
+            return Err(format!("{}: walk {k} costs {} bytes here, {} when saved", path.display(), bits.div_ceil(8), wk.cost.div_ceil(c.unit)));
+        }
+        states.push(s);
+    }
+    Ok((setup, states, c))
+}
+
 /// How many of the best walks the wide polish polishes: the smallest after its polish wins.
 /// Walks end in different funnels, and the polish gains differ between them (docs/EXPERIMENTS.md).
 const POLISH_WALKS: usize = 3;

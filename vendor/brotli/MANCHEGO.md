@@ -42,4 +42,6 @@ quality-11 call on the example pages, 14-17% off a build.
 `src/enc/manchego.rs` holds what manchego measures in the encoder, off unless a thread turns it
 on: counts of the bytes the encoder fills itself (the H10 bucket table, the Zopfli nodes), which
 `compress::alloc_stats` adds to what the pool hands out (`brotli_probe alloc`); and the hints the
-encoder gives its allocator (`Want`), with a test mode that poisons what it asked unzeroed.
+encoder gives its allocator (`Want`), with a test mode that poisons what it asked unzeroed; and a
+census of a quality-11 call's stages (literal costs, match lists, each pass's nodes and commands)
+for comparing two calls (`brotli_probe census`), recorded only on a thread that starts one.

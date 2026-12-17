@@ -28,6 +28,16 @@ const USAGE: &str = "usage: brotli_probe COMMAND ...
                      -e '{splitter_rounds: 10}', -e '{keep_best_pass: true, zopfli_damping: 3}'.
                      Without -e: the default alone. --threads: pages at once (default 1)
 
+  census PROJECT CHECKPOINT [--walks K] [--moves M] [--seed S]
+                     E6: what a quality-11 call recomputes after one of the search's moves. For
+                     each of the checkpoint's first K walks (default all) and M random moves of its
+                     state (default 100; moves that change nothing visible are drawn again), the
+                     generic-mode call on the page and on the moved page, compared stage by stage:
+                     the first changed byte p, and for the literal costs, the match lists, each
+                     pass's nodes and commands the first position that differs (as a share of the
+                     page: what a call could reuse). One row per move, then the means. PROJECT is
+                     the manchego.yaml (or its folder) the checkpoint was made with
+
 A PAGE is a <name>_uncompressed.html or a tests/snapshots page (its size line skipped).";
 
 fn fail(msg: &str) -> ! {
@@ -245,6 +255,128 @@ fn sizes(args: &[String]) {
     println!("{line}");
 }
 
+/// A project file (or its folder's manchego.yaml), with the encoder its brotli: section sets.
+fn load_project(path: &str) -> manchego::project::Project {
+    let mut p = std::path::PathBuf::from(path);
+    if p.is_dir() {
+        p = p.join("manchego.yaml");
+    }
+    let project = manchego::project::Project::load(&p).unwrap_or_else(|e| fail(&e));
+    compress::set_encoder(project.brotli).unwrap_or_else(|e| fail(&e));
+    project
+}
+
+/// Options shared by the checkpoint probes: --walks K, --moves M, --seed S; the rest positional.
+struct WalkArgs {
+    positional: Vec<String>,
+    walks: usize,
+    moves: usize,
+    seed: u64,
+    passes: usize,
+}
+
+fn walk_args(args: &[String], moves: usize) -> WalkArgs {
+    let mut w = WalkArgs { positional: Vec::new(), walks: usize::MAX, moves, seed: 0, passes: 1 };
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut num = |what: &str| -> u64 { it.next().and_then(|v| v.parse().ok()).unwrap_or_else(|| fail(&format!("{what}: a number"))) };
+        match a.as_str() {
+            "--walks" => w.walks = num("--walks") as usize,
+            "--moves" => w.moves = num("--moves") as usize,
+            "--seed" => w.seed = num("--seed"),
+            "--passes" => w.passes = num("--passes") as usize,
+            _ => w.positional.push(a.clone()),
+        }
+    }
+    w
+}
+
+/// A random move of `parent` whose page differs from `parent_page` (drawn again up to 3 times,
+/// as the walks do), with its kind; None if every draw changed nothing visible.
+fn random_child(
+    setup: &manchego::build::SearchSetup,
+    parent: &manchego::search::state::SearchState,
+    parent_page: &[u8],
+    rng: &mut manchego::rng::Rng,
+) -> Option<(Vec<u8>, manchego::search::state::MoveKind)> {
+    for _ in 0..4 {
+        let mut child = parent.clone();
+        let kind = child.mutate(rng);
+        let page = setup.page(&mut child);
+        if page != parent_page {
+            return Some((page, kind));
+        }
+    }
+    None
+}
+
+/// The first index where two sequences differ (the shorter's length if one is a prefix).
+fn first_diff<T: PartialEq>(a: &[T], b: &[T]) -> usize {
+    a.iter().zip(b).position(|(x, y)| x != y).unwrap_or(a.len().min(b.len()))
+}
+
+/// E6: the census of identical encoder state after a move.
+fn census(args: &[String]) {
+    let w = walk_args(args, 100);
+    let [project, checkpoint] = &w.positional[..] else { fail("census: PROJECT CHECKPOINT") };
+    let project = load_project(project);
+    let (setup, states, _) = manchego::build::checkpoint_walks(&project, Path::new(checkpoint)).unwrap_or_else(|e| fail(&e));
+    let e = compress::encoder();
+    let run = |page: &[u8]| {
+        brotli::enc::manchego::census_start();
+        compress::stream_with(page, Mode::Generic, 0, e);
+        brotli::enc::manchego::census_take().unwrap_or_default()
+    };
+    let passes = e.zopfli_passes;
+    let mut head = "walk\tmove\tkind\tn\tdlen\tp\tlit\tmatch".to_string();
+    for k in 1..=passes {
+        head += &format!("\tnodes{k}\tcmds{k}");
+    }
+    println!("{head}");
+    // per stage: the sum of first-differing positions as a share of n, and of p
+    let stages = 2 + 2 * passes;
+    let mut share = vec![0.0f64; stages + 1];
+    let mut rows = 0usize;
+    for (k, parent) in states.iter().enumerate().take(w.walks) {
+        let mut parent = parent.clone();
+        let ppage = setup.page(&mut parent);
+        let pc = run(&ppage);
+        let mut rng = manchego::rng::Rng::new(w.seed ^ (k as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        for m in 0..w.moves {
+            let Some((cpage, kind)) = random_child(&setup, &parent, &ppage, &mut rng) else { continue };
+            let cc = run(&cpage);
+            let n = ppage.len();
+            let p = first_diff(&ppage, &cpage);
+            // a command list's first difference as the byte it starts at
+            let cmd_at = |a: &[(u64, u32)], b: &[(u64, u32)]| -> usize { a[..first_diff(a, b)].iter().map(|c| c.1 as usize).sum() };
+            let mut firsts = vec![p, first_diff(&pc.literal_costs, &cc.literal_costs), first_diff(&pc.matches, &cc.matches)];
+            for q in 0..passes {
+                firsts.push(first_diff(&pc.nodes[q], &cc.nodes[q]));
+                firsts.push(cmd_at(&pc.commands[q], &cc.commands[q]));
+            }
+            let mut line = format!("{k}\t{m}\t{kind:?}\t{n}\t{}", cpage.len() as i64 - n as i64);
+            for (i, f) in firsts.iter().enumerate() {
+                line += &format!("\t{f}");
+                share[i] += *f as f64 / n as f64;
+            }
+            println!("{line}");
+            rows += 1;
+        }
+    }
+    if rows == 0 {
+        fail("census: no move changed the page");
+    }
+    let mut names = vec!["p".to_string(), "literal costs".into(), "match lists".into()];
+    for q in 1..=passes {
+        names.push(format!("pass {q} nodes"));
+        names.push(format!("pass {q} commands"));
+    }
+    println!("# {rows} moves; the mean share of the page before the first difference (what a call could reuse):");
+    for (name, s) in names.iter().zip(&share) {
+        println!("#   {name:18} {:.3}", s / rows as f64);
+    }
+}
+
 /// Bytes per element of the encoder's buffer types, for sorting the listing (an estimate for
 /// the histogram types).
 fn type_size(t: &str) -> usize {
@@ -267,6 +399,7 @@ fn main() {
         Some("alloc") => alloc(&args[1..]),
         Some("streams") => streams(&args[1..]),
         Some("sizes") => sizes(&args[1..]),
+        Some("census") => census(&args[1..]),
         _ => {
             println!("{USAGE}");
             std::process::exit(if args.is_empty() { 0 } else { 2 })
