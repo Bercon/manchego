@@ -254,6 +254,7 @@ experimental:
     # walk's best at each mid-walk polish (from the second quarter of the steps), instead of
     # the encoder's own passes. The polish after the walks and the file use the encoder. 0: off.
     fixed_model_passes: 0
+
     # The parts of a walk: after each but the last, the walk quick-polishes its best and goes on
     # from there (P1, docs/TODO.md). 1: no mid-walk polishes.
     walk_parts: 4

@@ -488,11 +488,11 @@ With `strains: S`, each round after the first searches S strains of the best sta
 
 `restart: 4000, strains: 3` helped INCENDIUM at 30 s builds. `seed: 1, restart: 8000, strains: 3` at 300 000 steps gave its best result in the days of one long search.
 
-### `experimental.fixed_model_passes`
-
-Off by default (`0`). At each of a walk's quick polishes (after its first quarter of steps, and each later one), the walk fits a Zopfli cost model to its polished best: what each literal byte, command symbol and distance symbol cost in the parse of the encoder's last pass. Until the next polish the walk costs candidates with this many Zopfli passes from that model, instead of the encoder's own passes (`brotli.zopfli_passes`) from its literal estimate. One pass is cheaper than three, and the model fits pages near the one it was fitted to; how well it ranks moves is what `brotli_probe fixed-model` measures. The model is part of the cost cache's key, and checkpoints store each walk's model, so a resume costs the walks as they were costed. After the walks each walk's best is costed again with the encoder, and the choice of the walk, the polish and the written file use the encoder as always. Not with `--no-search`.
 The settings below are the capabilities of the experiments in [TODO.md](TODO.md) (the item id in brackets), for `tools/arms_bench.py`'s arms. Each is off by default (or at today's value), so the pages stay byte for byte the same without them; each is an error where it would change nothing.
 
+### `experimental.fixed_model_passes` (S2)
+
+Off by default (`0`). At each of a walk's quick polishes (after its first quarter of steps, and each later one), the walk fits a Zopfli cost model to its polished best: what each literal byte, command symbol and distance symbol cost in the parse of the encoder's last pass. Until the next polish the walk costs candidates with this many Zopfli passes from that model, instead of the encoder's own passes (`brotli.zopfli_passes`) from its literal estimate. One pass is cheaper than three, and the model fits pages near the one it was fitted to; how well it ranks moves is what `brotli_probe fixed-model` measures. The model is part of the cost cache's key, and checkpoints store each walk's model, so a resume costs the walks as they were costed. After the walks each walk's best is costed again with the encoder, and the choice of the walk, the polish and the written file use the encoder as always. Not with `--no-search`.
 ### `experimental.walk_parts`, `.mid_polish_rounds`, `.stagnation_polish`, `.stagnation_count` (P1)
 
 The mid-walk polishes. A walk runs in `walk_parts` parts (default `4`): after each part but the last it quick-polishes its best and goes on from the polished state with a fresh acceptance history. `1` is a walk without mid-walk polishes; 8 or 16 polish more often.
@@ -679,7 +679,7 @@ One token has one value. When the shaders and the script need different values, 
 | `search.threads` (`--threads`) | all | [search](#searchthreads) |
 | `search.polish` (`--polish`, `--no-polish`) | `auto` | [search](#searchpolish) |
 | `experimental.restart`, `.strains`, `.strain_share` | off | [experimental](#experimentalrestart-experimentalstrains-experimentalstrain_share) |
-| `experimental.fixed_model_passes` | off | [experimental](#experimentalfixed_model_passes) |
+| `experimental.fixed_model_passes` | off | [experimental](#experimentalfixed_model_passes-s2) |
 | `experimental.walk_parts`, `.mid_polish_rounds`, `.stagnation_polish`, `.stagnation_count` | `4`, `0`, `0`, `false` | [experimental](#experimentalwalk_parts-mid_polish_rounds-stagnation_polish-stagnation_count-p1) |
 | `experimental.polish_slack`, `.polish_current` | `0`, `false` | [experimental](#experimentalpolish_slack-polish_current-p1s) |
 | `experimental.adaptive_stop`, `.adaptive_min` | `0`, `50000` | [experimental](#experimentaladaptive_stop-adaptive_min-s7) |
