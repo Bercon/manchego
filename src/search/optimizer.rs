@@ -119,6 +119,10 @@ pub struct Options {
     /// with this margin in cost units (experimental.dont_look_bits)
     pub dont_look: bool,
     pub dont_look_bits: usize,
+    /// after the final polish, the mildest ascent of this many of its moves (experimental.
+    /// mildest_ascent; build::run_search); with mildest_keep the best of them kept when smaller
+    pub mildest_ascent: usize,
+    pub mildest_keep: bool,
 }
 
 /// Which of a walk's mid-walk polishes are the wide polish (Options::mid_polish_wide).
@@ -241,6 +245,8 @@ impl Default for Options {
             mid_polish_wide: MidWide::None,
             dont_look: false,
             dont_look_bits: 16,
+            mildest_ascent: 0,
+            mildest_keep: false,
         }
     }
 }

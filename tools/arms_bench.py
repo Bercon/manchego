@@ -19,7 +19,8 @@ any drift of the machine hits them alike.
 
 Each build runs with --quiet --debug walks, which prints every walk's final cost in bits and its
 steps. Rows go to OUT/results.csv as they finish: arm, seed, example, final size (bytes), wall
-time (s), the walks' costs (bits) and steps. A rerun skips the rows already there, so the
+time (s), the walks' costs (bits) and steps, and the experiments' diagnostic lines (notes: the
+mildest ascent's, the adaptive stop's). A rerun skips the rows already there, so the
 benchmark can be stopped and continued (and arms or seeds added later). At the end, or with
 --summary alone, it prints per arm:
   - the total of the final pages, of the best walk and of the mean walk (bytes: bits / 8, before
@@ -47,7 +48,9 @@ EXAMPLES = ["kornell_box", "fluid_dynamics_101", "highway_4k", "core_critical", 
             "virgo_1302", "knits_n_sips", "feenikslintu", "incendium"]
 # the 4K intros: search experiments leave the two 1K intros out (docs/TODO.md, M3)
 EXAMPLES_4K = EXAMPLES[2:]
-FIELDS = ["arm", "seed", "example", "size", "wall", "walk_costs", "walk_steps"]
+FIELDS = ["arm", "seed", "example", "size", "wall", "walk_costs", "walk_steps", "notes"]
+# lines of the build's output kept in the notes column: the experiments' diagnostics
+NOTES = re.compile(r"^(Mildest ascent|Adaptive stop): .*$", re.M)
 
 
 def count(text):
@@ -68,7 +71,7 @@ def parse_arm(text):
 
 
 def build(exe, example, out_dir, args):
-    """One build: (final size, wall seconds, walk costs in bits, walk steps)."""
+    """One build: (final size, wall seconds, walk costs in bits, walk steps, notes)."""
     cmd = [str(exe), str(ROOT / "examples" / example), "--quiet", "--debug", "walks",
            "--output.dir", str(out_dir)] + args
     began = time.perf_counter()
@@ -80,7 +83,8 @@ def build(exe, example, out_dir, args):
     steps = re.search(r"^Walk steps: ([\d ]+)$", out, re.M)
     if p.returncode != 0 or not m or not costs or not steps:
         sys.exit(f"failed: {' '.join(cmd)}\n{p.stdout}\n{p.stderr}")
-    return int(m.group(1)), wall, costs.group(1).split(), steps.group(1).split()
+    notes = " | ".join(n.group(0).strip() for n in NOTES.finditer(out))
+    return int(m.group(1)), wall, costs.group(1).split(), steps.group(1).split(), notes
 
 
 def sign_p(smaller, bigger):
@@ -182,6 +186,8 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     results = out / "results.csv"
     rows = list(csv.DictReader(results.open())) if results.exists() else []
+    if rows and "notes" not in rows[0]:
+        sys.exit(f"{results}: written by an older version of this tool (no notes column); use another --out")
     if a.summary:
         summary(rows, names, baseline)
         return
@@ -218,15 +224,17 @@ def main():
             for arm, args in arms:
                 if (arm, seed, ex) in done:
                     continue
-                size, wall, costs, steps = build(exe, ex, out / "runs" / arm / str(seed) / ex, base + common + args)
+                size, wall, costs, steps, notes = build(exe, ex, out / "runs" / arm / str(seed) / ex, base + common + args)
                 row = {"arm": arm, "seed": seed, "example": ex, "size": size, "wall": f"{wall:.1f}",
-                       "walk_costs": " ".join(costs), "walk_steps": " ".join(steps)}
+                       "walk_costs": " ".join(costs), "walk_steps": " ".join(steps), "notes": notes}
                 w.writerow(row)
                 f.flush()
                 rows.append({k: str(v) for k, v in row.items()})
                 done.add((arm, seed, ex))
                 best = min(int(c) for c in costs) / 8
                 print(f"{stamp()} seed {seed} {ex} {arm}: {size} bytes (best walk {best:.1f}) in {wall:.0f} s", flush=True)
+                if notes:
+                    print(f"    {notes}", flush=True)
     f.close()
     summary(rows, names, baseline)
 

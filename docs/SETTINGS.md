@@ -14,7 +14,7 @@ All of manchego's settings in one place: the keys of the project file (`manchego
 - [opt](#opt): `js.*`, `html.minify`, `skip_passes`, `skip_moves`, `keep_short_names`, `short_name_release`, `group_local_names`, `local_group_moves`, `clone_names`, `literal_spellings`, `webgl_aliases`
 - [brotli](#brotli): `zopfli_passes`, `zopfli_candidates`, `refine_iterations`; the experiments `splitter_rounds`, `splitter_seed`, `keep_best_pass`, `zopfli_damping`, `context_literal_costs`, `context_map_search`
 - [search](#search): `steps`, `seed`, `walks`, `queue`, `threads`, `polish`
-- [experimental](#experimental): `restart`, `strains`, `strain_share`, `fixed_model_passes`, `walk_parts`, `mid_polish_rounds`, `stagnation_polish`, `stagnation_count`, `polish_slack`, `polish_current`, `adaptive_stop`, `adaptive_min`, `speculative`, `mid_polish_wide`, `dont_look`, `dont_look_bits`
+- [experimental](#experimental): `restart`, `strains`, `strain_share`, `fixed_model_passes`, `walk_parts`, `mid_polish_rounds`, `stagnation_polish`, `stagnation_count`, `polish_slack`, `polish_current`, `adaptive_stop`, `adaptive_min`, `speculative`, `mid_polish_wide`, `dont_look`, `dont_look_bits`, `mildest_ascent`, `mildest_keep`
 - [export](#export): the `export` section, `--export`, `--video`, `--audio`, `--no-audio`, `--export-frames`, `--headed`, `--chrome`
 - [parameters.yaml](#parametersyaml): `constants`, `tokens`
 - [Index](#index)
@@ -534,6 +534,12 @@ Default `none`. Which mid-walk polishes are the wide polish ([search.polish](#se
 
 Arms (timed: the gain is time): `python tools/arms_bench.py --out target/arms/s5 --arm base= --arm dl="--experimental.dont_look true" --steps 20k`, then with the time saved spent on steps.
 
+### `experimental.mildest_ascent`, `.mildest_keep` (P2)
+
+`mildest_ascent: K` (default `0`: off) is a diagnostic of the final optimum: after the final polish, of the moves its last round costed (the single changes, and with the wide polish the pair swaps and relocations too), the K that make the page least worse are each made alone and quick-polished: first with the part the move changed held (else the polish would mostly just undo it), then the whole quick polish. The build prints a line `Mildest ascent: K least-worsening moves from C bits, each quick-polished: B better (the best at ±D bits), S back at the same cost, W worse`, and `data/build.log` has each move. `mildest_keep: true` keeps the smallest of them when it beats the polished page (an end stage); without it the page is the polished one. `mildest_keep` alone is an error.
+
+Run on matured states, deterministic (untimed): `python tools/arms_bench.py --out target/arms/p2 --arm base= --arm ma10="--experimental.mildest_ascent 10 --experimental.mildest_keep true" --resume-dir ../manchego/build/polish_bench/checkpoints --at 200k --steps 0 --common "--polish" --examples all` (the final-page column shows what keeping gains; the diagnostic lines are in results.csv's notes column).
+
 ## export
 
 `--export DIR`, `--video FILE` and `--audio FILE.wav` record the built intro after the build, in Chrome or Edge, a frame at a time on a virtual clock. The recording is deterministic. The project's `export` section holds its settings, each overridable by path (`--export.duration 30`). Without one of the three outputs there is no export, and any other export option or override is an error. [How the recording works](#how-the-recording-works) explains the clock and its limits.
@@ -674,6 +680,7 @@ One token has one value. When the shaders and the script need different values, 
 | `experimental.speculative` | `0` | [experimental](#experimentalspeculative-s6) |
 | `experimental.mid_polish_wide` | `none` | [experimental](#experimentalmid_polish_wide-p3) |
 | `experimental.dont_look`, `.dont_look_bits` | `false`, `16` | [experimental](#experimentaldont_look-dont_look_bits-s5) |
+| `experimental.mildest_ascent`, `.mildest_keep` | `0`, `false` | [experimental](#experimentalmildest_ascent-mildest_keep-p2) |
 | `export.type`, `.fps`, `.duration`, `.width`, `.height`, `.start`, `.clock` | `intro`, `60`, audio length, `1920`, `1080`, `audio`, `chrome` | [export](#the-export-section) |
 | `--export`, `--video`, `--audio`, `--no-audio` | off | [export](#--export-dir) |
 | `--export-frames`, `--headed`, `--chrome` | off | [export](#--export-frames-list) |

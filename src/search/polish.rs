@@ -246,6 +246,37 @@ pub fn polish_dont_look(state: &mut SearchState, cost: &dyn CostFn, threads: usi
     (p, memory)
 }
 
+/// One mildest ascent (mildest_ascent): the move made, the cost after it, after its quick polish,
+/// and the polished state.
+pub struct Ascent {
+    pub mv: Move,
+    pub raised: usize,
+    pub polished: usize,
+    pub state: SearchState,
+}
+
+/// Mildest ascent out of a polished state (experimental.mildest_ascent, P2): of the moves its
+/// polish's last round costed (`last`; all at or above `cost_now`, the polished cost), the `k`
+/// that worsen it least, each made alone on `state` and then quick-polished: first with the part
+/// it changed left as it is (tabu, else the polish would mostly undo the move), then the whole
+/// quick polish. In order of the worsening; deterministic.
+pub fn mildest_ascent(state: &SearchState, cost_now: usize, last: &[(Move, usize)], cost: &dyn CostFn, threads: usize, k: usize) -> Vec<Ascent> {
+    let mut worse: Vec<(usize, usize)> = last.iter().enumerate().filter(|(_, (_, c))| *c > cost_now && *c != usize::MAX).map(|(i, (_, c))| (*c, i)).collect();
+    worse.sort();
+    worse
+        .into_iter()
+        .take(k)
+        .filter_map(|(raised, i)| {
+            let mut s = state.clone();
+            try_apply(&mut s, last[i].0.clone())?;
+            let focus: std::collections::HashSet<String> = moves(&s).into_iter().filter(|mv| !part_changed(mv, state, &s)).map(|mv| format!("{mv:?}")).collect();
+            polish_with(&mut s, cost, threads, &PolishOptions { focus: Some(std::sync::Arc::new(focus)), ..PolishOptions::default() });
+            let polished = polish(&mut s, cost, threads, false);
+            Some(Ascent { mv: last[i].0.clone(), raised, polished, state: s })
+        })
+        .collect()
+}
+
 /// Greedy descent: every change costed at once, then the improving ones made best first, each
 /// kept only if the cost still falls with the ones before it; until none helps.
 fn descend(state: &mut SearchState, cost: &dyn CostFn, threads: usize, wide: bool, groups_only: bool) -> usize {

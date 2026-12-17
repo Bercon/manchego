@@ -13,7 +13,6 @@ use crate::plot::search_plot;
 use crate::project::Project;
 use crate::report::{StatInfo, StatItem};
 use crate::search::optimizer::{run_walks, CostFn, Options as SearchOptions, Pool, Run};
-use crate::search::polish::polish;
 use crate::search::state::{MoveKind, SearchState};
 use crate::search::{CostCache, PageCost};
 use std::collections::{HashMap, HashSet};
@@ -466,7 +465,7 @@ pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o:
     // after its polish wins; the quick one the best walk alone
     let mut order: Vec<usize> = (0..runs.len()).collect();
     order.sort_by_key(|&i| (i != w, bits[i], i));
-    let mut won: Option<(usize, usize, SearchState)> = None;
+    let mut won: Option<(usize, usize, SearchState, Vec<crate::search::polish::Move>, Vec<usize>)> = None;
     let wide = o.search.wide_polish;
     if o.search.auto_polish {
         let line = format!(
@@ -480,13 +479,42 @@ pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o:
     }
     for &i in order.iter().take(if wide { POLISH_WALKS } else { 1 }) {
         let mut s = runs[i].best.clone();
-        let p = polish(&mut s, cost.as_ref(), o.search.threads, wide);
+        let po = crate::search::polish::PolishOptions { wide, ..Default::default() };
+        let pd = crate::search::polish::polish_with(&mut s, cost.as_ref(), o.search.threads, &po);
+        let p = pd.cost;
         crate::note!("Polish of walk {i}: {} -> {} bytes", runs[i].best_cost, p.div_ceil(unit));
         if won.as_ref().is_none_or(|b| p < b.1) {
-            won = Some((i, p, s));
+            // the last round's moves and costs: only the mildest ascent needs them
+            let (ms, cs) = if o.search.mildest_ascent > 0 { pd.last.into_iter().unzip() } else { (vec![], vec![]) };
+            won = Some((i, p, s, ms, cs));
         }
     }
-    let (w, polished, state) = won.unwrap();
+    let (w, mut polished, mut state, last_moves, last_costs) = won.unwrap();
+    if o.search.mildest_ascent > 0 {
+        let last: Vec<_> = last_moves.into_iter().zip(last_costs).collect();
+        let ascents = crate::search::polish::mildest_ascent(&state, polished, &last, cost.as_ref(), o.search.threads, o.search.mildest_ascent);
+        for a in &ascents {
+            crate::note!("Mildest ascent: {:?} +{} bits, after the quick polish {:+} bits", a.mv, a.raised - polished, a.polished as isize - polished as isize);
+        }
+        let better = ascents.iter().filter(|a| a.polished < polished).count();
+        let same = ascents.iter().filter(|a| a.polished == polished).count();
+        let best = ascents.iter().enumerate().min_by_key(|(i, a)| (a.polished, *i)).map(|(i, _)| i);
+        let delta = best.map_or(0, |b| ascents[b].polished as isize - polished as isize);
+        let line = format!(
+            "Mildest ascent: {} least-worsening moves from {polished} bits, each quick-polished: {better} better (the best at {delta:+} bits), {same} back at the same cost, {} worse",
+            ascents.len(),
+            ascents.len() - better - same
+        );
+        println!("{line}");
+        crate::note!("{line}");
+        if let (true, Some(b)) = (o.search.mildest_keep, best)
+            && ascents[b].polished < polished
+        {
+            let a = ascents.into_iter().nth(b).unwrap();
+            crate::note!("Mildest ascent: kept, {polished} -> {} bits", a.polished);
+            (polished, state) = (a.polished, a.state);
+        }
+    }
     let polished = polished.div_ceil(unit);
     let mut walk = None;
     if runs.len() > 1 {
@@ -565,6 +593,8 @@ pub fn search_options(project: &Project) -> SearchOptions {
     o.adaptive_stop = x.adaptive_stop;
     o.adaptive_min = x.adaptive_min;
     o.speculative = x.speculative;
+    o.mildest_ascent = x.mildest_ascent;
+    o.mildest_keep = x.mildest_keep;
     o.dont_look = x.dont_look;
     o.dont_look_bits = x.dont_look_bits;
     o.mid_polish_wide = match x.mid_polish_wide.as_str() {

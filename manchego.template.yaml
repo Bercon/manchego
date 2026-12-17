@@ -298,6 +298,13 @@ experimental:
     dont_look: false
     dont_look_bits: 16
 
+    # After the final polish, its this many least-worsening moves, each made and quick-polished;
+    # the build prints how many end smaller (P2, a diagnostic). 0: off.
+    mildest_ascent: 0
+
+    # With mildest_ascent: keep the smallest of them when it beats the polished page.
+    mildest_keep: false
+
 # manchego --export DIR or --video FILE: record the built intro in Chrome, a frame at a time on a
 # virtual clock.
 export:

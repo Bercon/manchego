@@ -493,11 +493,15 @@ pub struct ExperimentalConfig {
     /// don't-look bits in the mid-walk polishes (S5), and their margin in bits
     pub dont_look: bool,
     pub dont_look_bits: usize,
+    /// after the final polish, its K least-worsening moves, each quick-polished (P2); and the
+    /// best kept when smaller
+    pub mildest_ascent: usize,
+    pub mildest_keep: bool,
 }
 
 impl Default for ExperimentalConfig {
     fn default() -> ExperimentalConfig {
-        ExperimentalConfig { restart: 0, strains: 0, strain_share: 0.0, fixed_model_passes: 0, walk_parts: 4, mid_polish_rounds: 0, stagnation_polish: 0, stagnation_count: false, polish_slack: 0, polish_current: false, adaptive_stop: 0.0, adaptive_min: 50_000, speculative: 0, mid_polish_wide: "none".into(), dont_look: false, dont_look_bits: 16 }
+        ExperimentalConfig { restart: 0, strains: 0, strain_share: 0.0, fixed_model_passes: 0, walk_parts: 4, mid_polish_rounds: 0, stagnation_polish: 0, stagnation_count: false, polish_slack: 0, polish_current: false, adaptive_stop: 0.0, adaptive_min: 50_000, speculative: 0, mid_polish_wide: "none".into(), dont_look: false, dont_look_bits: 16, mildest_ascent: 0, mildest_keep: false }
     }
 }
 
@@ -1128,6 +1132,9 @@ impl Project {
         if !["none", "half", "every"].contains(&x.mid_polish_wide.as_str()) {
             return Err(format!("experimental.mid_polish_wide '{}': none, half or every", x.mid_polish_wide));
         }
+        if x.mildest_keep && x.mildest_ascent == 0 {
+            return Err("experimental.mildest_keep: only with experimental.mildest_ascent".into());
+        }
         if x.dont_look_bits != d.dont_look_bits && !x.dont_look {
             return Err("experimental.dont_look_bits: only with experimental.dont_look".into());
         }
@@ -1606,6 +1613,7 @@ mod tests {
             ("experimental: {walk_parts: 0}", "experimental.walk_parts: at least 1"),
             ("experimental: {stagnation_count: true}", "experimental.stagnation_count: only with"),
             ("experimental: {walk_parts: 1, mid_polish_rounds: 1}", "experimental.mid_polish_rounds: the walks have no"),
+            ("experimental: {mildest_keep: true}", "experimental.mildest_keep: only with"),
             ("experimental: {dont_look_bits: 8}", "experimental.dont_look_bits: only with"),
             ("experimental: {mid_polish_wide: some}", "experimental.mid_polish_wide 'some'"),
             ("experimental: {adaptive_min: 1000}", "experimental.adaptive_min: only with"),
