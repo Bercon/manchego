@@ -23,6 +23,12 @@ oxc = { version = "0.161", features = ["minifier", "mangler", "codegen", "semant
 ctrlc = "3.5.4"
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 base64 = "0.23.1"
+# S4 (docs/TODO.md): `--features mimalloc` builds with mimalloc as the global allocator, to time
+# against the system allocator (tools/build_variants.py). Off by default.
+mimalloc = { version = "0.1", optional = true, default-features = false }
+
+[features]
+mimalloc = ["dep:mimalloc"]
 
 # Lints beyond the defaults: no unsafe code, no leftover debug macros, and the pedantic lints that
 # catch wasted work or dead parameters rather than style. CI fails on any warning (cargo clippy
@@ -62,3 +68,10 @@ debug = 1
 
 [dev-dependencies]
 naga = { version = "31.0.1", features = ["wgsl-in"] }
+
+# S4 (docs/TODO.md): fat LTO and one codegen unit, to time against the release profile
+# (tools/build_variants.py). Same code, slower to build.
+[profile.release-fat]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
