@@ -12,7 +12,7 @@ use std::collections::{HashMap, VecDeque};
 use std::io::Write;
 use std::sync::mpsc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
 
 /// Set to end the search early (Ctrl+C, main.rs): the search stops at its next step and returns
@@ -103,19 +103,83 @@ pub struct Options {
     pub polish_current: bool,
     /// `run`'s DLAS history starts this far above the start's cost (run_walk sets it)
     pub slack: usize,
+    /// the adaptive stop (experimental.adaptive_stop): the walks end when the best of them gained
+    /// under this many bytes over the last doubling of the steps; 0: off
+    pub adaptive_stop: f64,
+    /// the adaptive stop's first check, at this step (then at every doubling)
+    pub adaptive_min: usize,
 }
 
-/// The walks' progress, for run_walks' status line: per walk its steps and best cost.
+/// The walks' progress, for run_walks' status line: per walk its steps and best cost; and the
+/// adaptive stop's marks.
 #[derive(Debug, Default)]
 pub struct Board {
     steps: Vec<AtomicUsize>,
     best: Vec<AtomicUsize>,
+    adaptive: Option<Adaptive>,
 }
 
 impl Board {
-    fn new(walks: usize) -> Board {
-        Board { steps: (0..walks).map(|_| AtomicUsize::new(0)).collect(), best: (0..walks).map(|_| AtomicUsize::new(usize::MAX)).collect() }
+    fn new(walks: usize, adaptive: Option<Adaptive>) -> Board {
+        Board { steps: (0..walks).map(|_| AtomicUsize::new(0)).collect(), best: (0..walks).map(|_| AtomicUsize::new(usize::MAX)).collect(), adaptive }
     }
+}
+
+/// The adaptive stop (Options::adaptive_stop): at step min / 2, min, 2 min, 4 min, ... every walk
+/// records its best and waits for the others; from min on, when the best of all walks gained
+/// under `theta` since half the steps, every walk ends there. The walks decide on the same
+/// numbers at the same step, so a build stops at the same step however the threads run.
+#[derive(Debug, Default)]
+pub struct Adaptive {
+    /// in cost units
+    theta: f64,
+    min: usize,
+    /// step -> each walk's best at it (usize::MAX: not there yet)
+    marks: Mutex<HashMap<usize, Vec<usize>>>,
+    arrived: Condvar,
+    /// the step the walks stopped at (0: they didn't)
+    pub halted_at: AtomicUsize,
+}
+
+impl Adaptive {
+    pub fn new(o: &Options) -> Option<Adaptive> {
+        (o.adaptive_stop > 0.0).then(|| Adaptive { theta: o.adaptive_stop * o.unit as f64, min: o.adaptive_min.max(2), ..Adaptive::default() })
+    }
+
+    fn is_mark(&self, step: usize) -> bool {
+        step == self.min / 2 || (step >= self.min && step.is_multiple_of(self.min) && (step / self.min).is_power_of_two())
+    }
+
+    /// Walk `walk` (of `walks`) is at `step` with `best`: whether the walks stop here.
+    fn mark(&self, walk: usize, walks: usize, step: usize, best: usize) -> bool {
+        if !self.is_mark(step) {
+            return false;
+        }
+        let mut marks = self.marks.lock().unwrap();
+        marks.entry(step).or_insert_with(|| vec![usize::MAX; walks])[walk] = best;
+        self.arrived.notify_all();
+        while marks[&step].contains(&usize::MAX) {
+            if stopped() {
+                return false;
+            }
+            marks = self.arrived.wait_timeout(marks, std::time::Duration::from_millis(100)).unwrap().0;
+        }
+        if step < self.min {
+            return false;
+        }
+        let best_at = |s: usize| marks.get(&s).map_or(usize::MAX, |v| *v.iter().min().unwrap());
+        let gain = best_at(step / 2).saturating_sub(best_at(step));
+        let halt = (gain as f64) < self.theta;
+        if halt {
+            self.halted_at.store(step, Ordering::Relaxed);
+        }
+        halt
+    }
+}
+
+/// Whether the walks were ended by the adaptive stop.
+fn halted(o: &Options) -> bool {
+    o.board.as_ref().is_some_and(|b| b.0.adaptive.as_ref().is_some_and(|a| a.halted_at.load(Ordering::Relaxed) > 0))
 }
 
 impl Default for Options {
@@ -148,6 +212,8 @@ impl Default for Options {
             polish_slack: 0,
             polish_current: false,
             slack: 0,
+            adaptive_stop: 0.0,
+            adaptive_min: 50_000,
         }
     }
 }
@@ -347,7 +413,7 @@ pub fn run(state: SearchState, pool: &Pool, o: &Options) -> Run {
     let mut last_improved = 0;
     let mut checkpoints = Vec::new();
     loop {
-        if (o.steps > 0 && g >= o.steps) || stopped() {
+        if (o.steps > 0 && g >= o.steps) || stopped() || halted(o) {
             break;
         }
         let (cand, cand_cost, kind) = q.get();
@@ -390,6 +456,11 @@ pub fn run(state: SearchState, pool: &Pool, o: &Options) -> Run {
         if let Some((b, i, before)) = &o.board {
             b.steps[*i].store(before + g, Ordering::Relaxed);
             b.best[*i].fetch_min(best_cost, Ordering::Relaxed);
+            if let Some(a) = &b.adaptive
+                && a.mark(*i, b.best.len(), before + g, b.best[*i].load(Ordering::Relaxed))
+            {
+                break;
+            }
         }
         if o.progress && last_print.elapsed().as_secs_f64() > 0.5 {
             last_print = Instant::now();
@@ -471,10 +542,15 @@ pub fn run_walks(starts: &[SearchState], o: &Options, pool_of: &(dyn Fn(usize) -
     }
     if w == 1 {
         let pool = pool_of(o.threads);
-        return (vec![run_walk(starts[0].clone(), &pool, o)], 0);
+        // the adaptive stop keeps its marks on a board
+        let mut so = o.clone();
+        if let Some(a) = Adaptive::new(o) {
+            so.board = Some((Arc::new(Board::new(1, Some(a))), 0, 0));
+        }
+        return (vec![run_walk(starts[0].clone(), &pool, &so)], 0);
     }
     let per = (o.threads / w).max(1);
-    let board = Arc::new(Board::new(w));
+    let board = Arc::new(Board::new(w, Adaptive::new(o)));
     let done = AtomicUsize::new(0);
     let began = Instant::now();
     let runs: Vec<Run> = std::thread::scope(|scope| {
@@ -550,7 +626,7 @@ pub fn run_walk(state: SearchState, pool: &Pool, o: &Options) -> Run {
         if r.checkpoints.last().is_some_and(|c| c.0 == r.steps) && (o.checkpoint_every == 0 || !r.steps.is_multiple_of(o.checkpoint_every)) {
             r.checkpoints.pop();
         }
-        if stopped() {
+        if stopped() || halted(o) {
             return r;
         }
         // the best, or with polish_current the current state (the part's last)

@@ -479,11 +479,16 @@ pub struct ExperimentalConfig {
     pub polish_slack: usize,
     /// the mid-walk polish polishes the walk's current state instead of its best (P1s)
     pub polish_current: bool,
+    /// the walks end when the best of them gained under this many bytes over the last doubling
+    /// of the steps; 0: off (S7)
+    pub adaptive_stop: f64,
+    /// the adaptive stop's first check, at this step, then at every doubling (S7)
+    pub adaptive_min: usize,
 }
 
 impl Default for ExperimentalConfig {
     fn default() -> ExperimentalConfig {
-        ExperimentalConfig { restart: 0, strains: 0, strain_share: 0.0, fixed_model_passes: 0, walk_parts: 4, mid_polish_rounds: 0, stagnation_polish: 0, stagnation_count: false, polish_slack: 0, polish_current: false }
+        ExperimentalConfig { restart: 0, strains: 0, strain_share: 0.0, fixed_model_passes: 0, walk_parts: 4, mid_polish_rounds: 0, stagnation_polish: 0, stagnation_count: false, polish_slack: 0, polish_current: false, adaptive_stop: 0.0, adaptive_min: 50_000 }
     }
 }
 
@@ -1099,6 +1104,15 @@ impl Project {
         if !x.mid_polishes() && x.mid_polish_rounds != d.mid_polish_rounds {
             return Err("experimental.mid_polish_rounds: the walks have no mid-walk polishes (walk_parts 1)".into());
         }
+        if x.adaptive_stop.is_nan() || x.adaptive_stop < 0.0 {
+            return Err(format!("experimental.adaptive_stop {}: bytes, 0 (off) or more", x.adaptive_stop));
+        }
+        if x.adaptive_min != d.adaptive_min && x.adaptive_stop == 0.0 {
+            return Err("experimental.adaptive_min: only with experimental.adaptive_stop".into());
+        }
+        if x.adaptive_min < 2 {
+            return Err("experimental.adaptive_min: at least 2 steps".into());
+        }
         if !x.mid_polishes() && (x.polish_slack > 0 || x.polish_current) {
             return Err("experimental.polish_slack, polish_current: the walks have no mid-walk polishes (walk_parts 1)".into());
         }
@@ -1568,6 +1582,8 @@ mod tests {
             ("experimental: {walk_parts: 0}", "experimental.walk_parts: at least 1"),
             ("experimental: {stagnation_count: true}", "experimental.stagnation_count: only with"),
             ("experimental: {walk_parts: 1, mid_polish_rounds: 1}", "experimental.mid_polish_rounds: the walks have no"),
+            ("experimental: {adaptive_min: 1000}", "experimental.adaptive_min: only with"),
+            ("experimental: {adaptive_stop: -1}", "experimental.adaptive_stop -1"),
             ("experimental: {walk_parts: 1, polish_slack: 8}", "experimental.polish_slack, polish_current: the walks have no"),
             ("js: {main: i.js, music: m.js}", "js: one script part"),
             ("js: {Main: i.js}", "js.Main: part names"),

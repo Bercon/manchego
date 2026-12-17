@@ -276,6 +276,13 @@ experimental:
     # The mid-walk polish polishes the walk's current state, not its best, and goes on from it.
     polish_current: false
 
+    # The walks end when the best of them gained under this many bytes over the last doubling of
+    # the steps, checked at adaptive_min steps and every doubling after (S7). 0: off.
+    adaptive_stop: 0
+
+    # The adaptive stop's first check (a step count; the walks record their best at half of it).
+    adaptive_min: 50000
+
 # manchego --export DIR or --video FILE: record the built intro in Chrome, a frame at a time on a
 # virtual clock.
 export:

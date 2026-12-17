@@ -429,6 +429,18 @@ pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o:
         }
     }
     let stopped = crate::search::optimizer::stopped();
+    // the adaptive stop ended the walks early (all at one step)
+    let halted = !o.polish_only && !stopped && so.adaptive_stop > 0.0 && (so.steps == 0 || runs[0].steps < so.steps);
+    if halted {
+        let line = format!(
+            "Adaptive stop: the walks ended at step {}, the best of them having gained under {} bytes since step {} (experimental.adaptive_stop)",
+            runs[0].steps,
+            so.adaptive_stop,
+            runs[0].steps / 2
+        );
+        println!("{line}");
+        crate::note!("{line}");
+    }
     if stopped {
         println!("Warning: the search was stopped by Ctrl+C, so its command doesn't give this result again");
         crate::note!("Warning: the search was stopped by Ctrl+C, so its command doesn't give this result again");
@@ -478,10 +490,11 @@ pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o:
     let polished = polished.div_ceil(unit);
     let mut walk = None;
     if runs.len() > 1 {
+        // after an adaptive stop the walks decided together: the rebuild runs them all
         let sizes: Vec<String> = runs.iter().map(|r| r.best_cost.to_string()).collect();
         let seed = so.seed.wrapping_add(w as u64);
         crate::note!("Walks: {} at queue {} ({} threads each): {}; the best after the polish is walk {w} (seed {seed})", runs.len(), so.queue_length, (so.threads / runs.len()).max(1), sizes.join(" "));
-        walk = Some(seed);
+        walk = (!halted).then_some(seed);
     }
     let r = runs.swap_remove(w);
     crate::note!("Polish: {} -> {polished} bytes", r.best_cost);
@@ -549,6 +562,8 @@ pub fn search_options(project: &Project) -> SearchOptions {
     o.stagnation_count = x.stagnation_count;
     o.polish_slack = x.polish_slack;
     o.polish_current = x.polish_current;
+    o.adaptive_stop = x.adaptive_stop;
+    o.adaptive_min = x.adaptive_min;
     o.wide_polish = s.polish.wide(s.steps);
     o.auto_polish = s.polish == crate::project::Polish::Auto && o.wide_polish;
     o

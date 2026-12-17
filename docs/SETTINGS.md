@@ -14,7 +14,7 @@ All of manchego's settings in one place: the keys of the project file (`manchego
 - [opt](#opt): `js.*`, `html.minify`, `skip_passes`, `skip_moves`, `keep_short_names`, `short_name_release`, `group_local_names`, `local_group_moves`, `clone_names`, `literal_spellings`, `webgl_aliases`
 - [brotli](#brotli): `zopfli_passes`, `zopfli_candidates`, `refine_iterations`; the experiments `splitter_rounds`, `splitter_seed`, `keep_best_pass`, `zopfli_damping`, `context_literal_costs`, `context_map_search`
 - [search](#search): `steps`, `seed`, `walks`, `queue`, `threads`, `polish`
-- [experimental](#experimental): `restart`, `strains`, `strain_share`, `fixed_model_passes`, `walk_parts`, `mid_polish_rounds`, `stagnation_polish`, `stagnation_count`, `polish_slack`, `polish_current`
+- [experimental](#experimental): `restart`, `strains`, `strain_share`, `fixed_model_passes`, `walk_parts`, `mid_polish_rounds`, `stagnation_polish`, `stagnation_count`, `polish_slack`, `polish_current`, `adaptive_stop`, `adaptive_min`
 - [export](#export): the `export` section, `--export`, `--video`, `--audio`, `--no-audio`, `--export-frames`, `--headed`, `--chrome`
 - [parameters.yaml](#parametersyaml): `constants`, `tokens`
 - [Index](#index)
@@ -512,6 +512,12 @@ Arms: `python tools/arms_bench.py --out target/arms/p1 --arm base= --arm parts8=
 
 Both need mid-walk polishes. Arms, resumed: `python tools/arms_bench.py --out target/arms/p1s --arm base= --arm slack8="--experimental.polish_slack 8" --arm current="--experimental.polish_current true" --resume-dir ../manchego/build/polish_bench/checkpoints --at 50k --steps 20k`.
 
+### `experimental.adaptive_stop`, `.adaptive_min` (S7)
+
+`adaptive_stop: θ` (bytes, default `0`: off) ends the walks early when they have stopped gaining: at step `adaptive_min` (default `50000`) and at every doubling after it (2×, 4×, ...), every walk records its best and waits for the others; when the best of all walks gained under θ bytes since half that step, all walks end there, and the build polishes and writes as usual. The build prints the step. All walks decide on the same numbers at the same step, so the build is deterministic; but the decision needs all the walks, so the report's rebuild command is then the whole build, not the winning walk alone. It also works with `--steps inf`.
+
+`adaptive_min` alone is an error. Arms (the time saved shows in the wall column, the cost in the final column): `python tools/arms_bench.py --out target/arms/s7 --arm base= --arm stop05="--experimental.adaptive_stop 0.5" --steps 200k --examples all`; offline, the same rule on M1's checkpoints.
+
 ## export
 
 `--export DIR`, `--video FILE` and `--audio FILE.wav` record the built intro after the build, in Chrome or Edge, a frame at a time on a virtual clock. The recording is deterministic. The project's `export` section holds its settings, each overridable by path (`--export.duration 30`). Without one of the three outputs there is no export, and any other export option or override is an error. [How the recording works](#how-the-recording-works) explains the clock and its limits.
@@ -648,6 +654,7 @@ One token has one value. When the shaders and the script need different values, 
 | `experimental.fixed_model_passes` | off | [experimental](#experimentalfixed_model_passes) |
 | `experimental.walk_parts`, `.mid_polish_rounds`, `.stagnation_polish`, `.stagnation_count` | `4`, `0`, `0`, `false` | [experimental](#experimentalwalk_parts-mid_polish_rounds-stagnation_polish-stagnation_count-p1) |
 | `experimental.polish_slack`, `.polish_current` | `0`, `false` | [experimental](#experimentalpolish_slack-polish_current-p1s) |
+| `experimental.adaptive_stop`, `.adaptive_min` | `0`, `50000` | [experimental](#experimentaladaptive_stop-adaptive_min-s7) |
 | `export.type`, `.fps`, `.duration`, `.width`, `.height`, `.start`, `.clock` | `intro`, `60`, audio length, `1920`, `1080`, `audio`, `chrome` | [export](#the-export-section) |
 | `--export`, `--video`, `--audio`, `--no-audio` | off | [export](#--export-dir) |
 | `--export-frames`, `--headed`, `--chrome` | off | [export](#--export-frames-list) |
