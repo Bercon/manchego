@@ -34,6 +34,8 @@ pub enum Move {
     Arg(usize),
     /// a group move: these calls' arguments flipped at once (arg_groups)
     ArgFlips(std::sync::Arc<Vec<usize>>),
+    /// a group move: every `x*.5` / `x/2.` choice as written (false) or rewritten (true)
+    Halves(bool),
 }
 
 impl Move {
@@ -41,7 +43,7 @@ impl Move {
         match self {
             Move::Op(_) | Move::Flips(_) => MoveKind::Operands,
             Move::SortRuns(_) => MoveKind::Statements,
-            Move::Choice(..) | Move::Parens | Move::Arg(_) | Move::ArgFlips(_) => MoveKind::Choices,
+            Move::Choice(..) | Move::Parens | Move::Arg(_) | Move::ArgFlips(_) | Move::Halves(_) => MoveKind::Choices,
             Move::Comma(_) => MoveKind::Commas,
             Move::Fields(_) => MoveKind::FieldSet,
             Move::Alias(_) => MoveKind::Alias,
@@ -102,7 +104,7 @@ pub fn try_apply(state: &mut SearchState, mv: Move) -> Option<Move> {
     match mv {
         Move::Pair(k, i, j) => state.swap_pair(k, i, j).then_some(mv),
         // not its own inverse: undone by restoring the state
-        Move::SortRuns(_) => Some(apply(state, mv)),
+        Move::SortRuns(_) | Move::Halves(_) => Some(apply(state, mv)),
         _ => Some(apply(state, mv)),
     }
 }
@@ -137,6 +139,14 @@ pub fn apply(state: &mut SearchState, mv: Move) -> Move {
         Move::ArgFlips(ref f) => {
             for &i in f.iter() {
                 flip_args(&mut state.module, a.arg_flips[i]);
+            }
+        }
+        Move::Halves(rewritten) => {
+            for &(c, written) in &a.halves {
+                let is_written = matches!(state.module.node(c), Node::Choice { options, .. } if options[0] == written);
+                if is_written == rewritten {
+                    swap_choice(&mut state.module, c, 1);
+                }
             }
         }
         Move::Parens => state.module.cond_parens = !state.module.cond_parens,
@@ -231,6 +241,9 @@ fn group_moves_of(state: &SearchState) -> Vec<Move> {
     }
     if state.shader_on(MoveKind::Choices) && !state.a.arg_flips.is_empty() {
         out.extend(arg_groups(state).into_iter().map(|f| Move::ArgFlips(std::sync::Arc::new(f))));
+    }
+    if state.shader_on(MoveKind::Choices) && state.a.halves.len() > 1 {
+        out.extend([Move::Halves(true), Move::Halves(false)]);
     }
     out
 }

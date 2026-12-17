@@ -266,8 +266,9 @@ impl Default for SourceConfig {
 pub const NAME_ALPHABETS: &[&str] = &["default", "frequency", "lower_first", "frequency_lower_first"];
 
 /// opt.rewrites' items: the shaders' exact rewrites the search may choose. arg_flips: `min`,
-/// `max`, `dot` and `distance` with their arguments either way round.
-pub const REWRITES: &[&str] = &["arg_flips"];
+/// `max`, `dot` and `distance` with their arguments either way round; halves: `x*.5` / `x/2.` (any
+/// power of two).
+pub const REWRITES: &[&str] = &["arg_flips", "halves"];
 
 /// `opt:`: what the build may change to make the intro smaller; none of it can break the intro.
 #[derive(Debug, PartialEq, Deserialize, Serialize)]

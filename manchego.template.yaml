@@ -145,7 +145,8 @@ opt:
 
     # The shaders' exact rewrites the search may choose, as a list. arg_flips: min, max, dot and
     # distance with their arguments either way round (where both have the same type and no side
-    # effects). An experiment (docs/TODO.md, R1).
+    # effects). halves: a float times a power of two or divided by one, either way (x*.5 / x/2.).
+    # An experiment (docs/TODO.md, R1).
     rewrites: []
 
     # WebGL method aliases, for(j in g)g[j[0]+j[6]]=g[j]. Not for WebGPU, whose methods are spread

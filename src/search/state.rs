@@ -232,6 +232,8 @@ pub struct Analysis {
     /// calls of min, max, dot and distance whose two arguments may trade places (opt.rewrites'
     /// arg_flips): drawn and polished as choices
     pub arg_flips: Vec<Id>,
+    /// opt.rewrites' halves: each `x*.5` / `x/2.` choice and its option as written
+    pub halves: Vec<(Id, Id)>,
     pub comma_blocks: Vec<Id>,
     pub swizzles: Vec<(Id, Vec<u8>)>,
     /// each swizzle as written
@@ -375,6 +377,8 @@ impl SearchState {
     pub fn new(mut module: Module, search: bool, print_choices: bool) -> Result<SearchState> {
         let wgsl = module.lang == Lang::Wgsl;
         let forced = take_marks(&mut module);
+        // before the other print choices: a rewritten expression is copied as written
+        let halves = if print_choices && search && module.halves { add_halves(&mut module) } else { vec![] };
         let (comma_blocks, swizzles) = if print_choices { add_print_choices(&mut module) } else { (vec![], vec![]) };
         let swizzle_text: Vec<String> = swizzles.iter().map(|(mbr, _)| any_name(&module, *mbr).to_string()).collect();
         for (mbr, idx) in &swizzles {
@@ -569,6 +573,7 @@ impl SearchState {
             terms,
             operands,
             arg_flips,
+            halves,
             comma_blocks,
             swizzles,
             swizzle_text,
@@ -1873,6 +1878,76 @@ pub fn flip_args(m: &mut Module, call: Id) {
 /// either way, bit for bit (min and max but for NaN and the sign of a zero).
 pub const FLIPPABLE: &[&str] = &["min", "max", "dot", "distance"];
 
+/// A float literal that is a power of two from 2^-12 to 2^12, and its inverse.
+fn power_of_two(m: &Module, e: Id) -> Option<Literal> {
+    let Node::Literal(l) = m.node(e) else { return None };
+    if !l.is_float || l.hex_text.is_some() {
+        return None;
+    }
+    let v = l.value.to_f64();
+    let k = v.log2();
+    if !(v > 0.0 && k == k.round() && k.abs() <= 12.0) {
+        return None;
+    }
+    // exact in decimal: 2^-k has k digits after the point
+    let inv = Dec::parse(&format!("{}", 1.0 / v))?;
+    (inv.to_f64() * v == 1.0).then_some(Literal { value: inv, is_float: true, hex_text: None })
+}
+
+/// opt.rewrites' halves: a float (or float vector; in GLSL also a matrix) times a power of two
+/// `x*.5` (or `.5*x`) may print `x/2.`, and `x/2.` may print `x*.5`: the same bits (a power of
+/// two scales the exponent alone; the result is the same rounding of the same value). Each such
+/// Binary becomes a hidden Choice, the written form first. Not inside another choice's options
+/// or a `#reorder` term group. Returns (choice, the written option).
+fn add_halves(m: &mut Module) -> Vec<(Id, Id)> {
+    let all: Vec<Id> = m.decls.iter().flat_map(|&d| walk(m, d)).collect();
+    let mut skip: HashSet<Id> = m.term_groups.iter().flatten().copied().collect();
+    for &n in &all {
+        if let Node::Choice { options, .. } = m.node(n) {
+            skip.extend(options.iter().flat_map(|&o| walk(m, o)));
+        }
+    }
+    let mut finder = SwizzleFinder { t: ScopedTypes::new(m, &m.decls), found: Vec::new(), scalar_mul: None, known: Some(HashMap::new()) };
+    finder.run(m);
+    let known = finder.known.unwrap();
+    let wgsl = m.lang == Lang::Wgsl;
+    let float = |e: Id| {
+        known.get(&e).is_some_and(|t| t == "float" || matches!(t.as_str(), "vec2" | "vec3" | "vec4") || (!wgsl && t.starts_with("mat")))
+    };
+    let mut found: Vec<(Id, Id, &'static str, Literal)> = Vec::new();
+    for &n in &all {
+        if skip.contains(&n) {
+            continue;
+        }
+        let Node::Binary { op, left, right } = m.node(n) else { continue };
+        let (x, inv) = match *op {
+            "*" => match (power_of_two(m, *right), power_of_two(m, *left)) {
+                (Some(inv), _) => (*left, inv),
+                (None, Some(inv)) => (*right, inv),
+                _ => continue,
+            },
+            "/" => match power_of_two(m, *right) {
+                Some(inv) => (*left, inv),
+                None => continue,
+            },
+            _ => continue,
+        };
+        if float(x) && power_of_two(m, x).is_none() {
+            found.push((n, x, if *op == "*" { "/" } else { "*" }, inv));
+        }
+    }
+    let mut out = Vec::new();
+    for (n, x, op, inv) in found {
+        let written = m.add(m.node(n).clone());
+        let left = m.deep_copy(x);
+        let right = m.add(Node::Literal(inv));
+        let alt = m.add(Node::Binary { op, left, right });
+        *m.node_mut(n) = Node::Choice { options: vec![written, alt], hidden: true };
+        out.push((n, written));
+    }
+    out
+}
+
 /// The calls of FLIPPABLE builtins (not shadowed by a declaration) with two pure arguments of one
 /// known type: `min(v, 0.)` with v a vector stays.
 fn flippable_calls(m: &Module) -> Vec<Id> {
@@ -2704,8 +2779,8 @@ struct SwizzleFinder {
     t: ScopedTypes,
     found: Vec<(Id, Vec<u8>)>,
     scalar_mul: Option<HashSet<Id>>,
-    /// when asked: the type of each argument of a call of two arguments, where the inference
-    /// knows it
+    /// when asked: the type of each argument of a call of two arguments and of each operand of
+    /// `*` and `/`, where the inference knows it
     known: Option<HashMap<Id, String>>,
 }
 
@@ -2732,6 +2807,15 @@ impl SwizzleFinder {
     fn expr(&mut self, m: &Module, e: Id) {
         match m.node(e) {
             Node::Binary { op, left, right } => {
+                if matches!(*op, "*" | "/")
+                    && let Some(known) = self.known.as_mut()
+                {
+                    for &a in [left, right] {
+                        if let Some(t) = type_of(&self.t, m, a) {
+                            known.insert(a, t);
+                        }
+                    }
+                }
                 if *op == "*" && self.scalar_mul.is_some() {
                     // (WGSL: `?vec3` and `?` are types the inference doesn't know)
                     let known = |e: Id| type_of(&self.t, m, e).is_some_and(|t| !t.starts_with("mat") && !t.starts_with('?'));
@@ -3469,6 +3553,33 @@ const k = 2.; /*@END_ALTERNATIVE*/
         // without the setting: none
         let m = crate::glsl::program::parse_program_lang(crate::glsl::ast::Lang::Wgsl, &[("common", ""), ("pass", src)], "").unwrap();
         assert!(SearchState::new(m, true, false).unwrap().a.arg_flips.is_empty());
+    }
+
+    #[test]
+    fn halves_where_exact() {
+        use crate::glsl::print::print_decls;
+        use crate::search::polish::{apply, Move};
+        let src = "precision highp float;uniform vec3 V;uniform float T;uniform mat2 M;void main(){int i=int(T)/2;float a=T*.5,b=.25*T,c=T/2.,d=T*3.;vec3 v=V*.5;mat2 n=M/4.;gl_FragColor=vec4(v,a+b+c+d+float(i)+n[0].x);}";
+        let mut m = parse_program(&[("common", ""), ("scene", src)]).unwrap();
+        m.halves = true;
+        let mut s = SearchState::new(m, true, true).unwrap();
+        // T*.5, .25*T, T/2., V*.5, M/4.; not T*3. nor the int division
+        assert_eq!(s.a.halves.len(), 5);
+        assert_eq!(print_decls(&s.module, &s.module.decls), src);
+        apply(&mut s, Move::Halves(true));
+        let text = print_decls(&s.module, &s.module.decls);
+        assert!(text.contains("a=T/2.,b=T/4.,c=T*.5,d=T*3.;vec3 v=V/2.;mat2 n=M*.25;"), "{text}");
+        apply(&mut s, Move::Halves(false));
+        assert_eq!(print_decls(&s.module, &s.module.decls), src);
+        // WGSL: no matrix divided by a number
+        let src = "@group(0)@binding(0) var<uniform> M:mat2x2f;fn f(x:f32)->f32{return x*.5+(x+1.)/8.;}fn g()->mat2x2f{return M*.5;}@compute @workgroup_size(1) fn c(){_=f(1.);_=g();}";
+        let mut m = crate::glsl::program::parse_program_lang(crate::glsl::ast::Lang::Wgsl, &[("common", ""), ("pass", src)], "").unwrap();
+        m.halves = true;
+        let mut s = SearchState::new(m, true, true).unwrap();
+        assert_eq!(s.a.halves.len(), 2);
+        apply(&mut s, Move::Halves(true));
+        let text = crate::wgsl::print::print_decls(&s.module, &s.module.decls, None);
+        assert!(text.contains("return x/2.+(x+1.)*.125;") && text.contains("M*.5"), "{text}");
     }
 
     #[test]

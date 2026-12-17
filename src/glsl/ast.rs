@@ -161,6 +161,9 @@ pub struct Module {
     /// the arguments of `min`, `max`, `dot` and `distance` may trade places, a choice for the search
     /// (manchego.yaml "opt.rewrites": arg_flips)
     pub arg_flips: bool,
+    /// a float multiplied by a power of two may print as divided by its inverse and the other way
+    /// round (`x*.5` / `x/2.`), a choice for the search (manchego.yaml "opt.rewrites": halves)
+    pub halves: bool,
 }
 
 impl Module {
@@ -304,6 +307,7 @@ impl Module {
         m.name_letters = self.name_letters.clone();
         m.lower_first = self.lower_first;
         m.arg_flips = self.arg_flips;
+        m.halves = self.halves;
         m
     }
 }

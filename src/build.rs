@@ -587,6 +587,7 @@ pub fn prepare(project: &Project, o: &Options) -> Result<Prepared> {
     tree.literal_spellings = project.literal_spellings;
     tree.glsl_es3 = project.api == Api::WebGl2;
     tree.arg_flips = project.rewrites.iter().any(|r| r == "arg_flips");
+    tree.halves = project.rewrites.iter().any(|r| r == "halves");
 
     // the compressor's options: those whose page (shaders as the passes left them) is smallest
     if src.minify && project.js_compress_variants {
