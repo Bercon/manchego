@@ -40,16 +40,20 @@ struct JobParams {
 
 // err bits: 1 arena full, 2 match array full, 4 output too long, 8 unsupported parameters.
 extern "C" __global__ void g2_encode(const u8* input, const u64* in_off, const u32* in_len, const u8* modes, u32 n_jobs,
-                                     JobParams jp, u8* arena_base, u64 arena_per_job, u8* out, u64 out_stride, u32* out_len,
-                                     u32* errs) {
+                                     JobParams jp, u8* arena_base, const u64* arena_off, u8* out, u64 out_stride, u32* out_len,
+                                     u32* errs, u64* stats) {
     u32 job = blockIdx.x * blockDim.x + threadIdx.x;
     if (job >= n_jobs) return;
     errs[job] = 0;
     Arena ar;
-    ar.base = arena_base + (u64)job * arena_per_job;
-    ar.size = arena_per_job;
+    ar.base = arena_base + arena_off[job];
+    ar.size = arena_off[job + 1] - arena_off[job];
     ar.used = 0;
+    ar.peak = 0;
     ar.err = &errs[job];
+    ar.stats = stats + 8ull * job;
+    for (int i = 0; i < 8; i++) ar.stats[i] = 0;
+    ar.stats[1] = clock64();
     const u64 n = in_len[job];
     u8* st = out + (u64)job * out_stride;
     if (jp.lgwin != 16) {
@@ -102,6 +106,7 @@ extern "C" __global__ void g2_encode(const u8* input, const u64* in_off, const u
         u64 num_nodes = min_(n, 1ull << params.lgwin);
         hasher.forest = ar.alloc<u32>(2 * num_nodes);
         for (u64 i = 0; i < 2 * num_nodes; i++) hasher.forest[i] = 0xA5A5A5A5u;
+        ar.stats[7] = clock64();  // hasher filled
         CreateHqZopfliBackwardReferences(ar, n, 0, rb, mask, params, &hasher, dist_cache, &last_insert_len, commands,
                                          &num_commands, &num_literals);
         ar.used = mark;
@@ -113,6 +118,7 @@ extern "C" __global__ void g2_encode(const u8* input, const u64* in_off, const u
     }
     if (num_commands > max_commands) flag_error(ar.err, 1);
 
+    ar.stats[3] = clock64();
     // WriteMetaBlockInternal, is_last, at last_flush_pos 0 with storage_ix 0 (the flush left no bits).
     if (!should_compress(rb, mask, 0, n, num_literals, num_commands)) {
         StoreUncompressedMetaBlock(true, rb, 0, mask, n, &ix, storage);
@@ -122,6 +128,7 @@ extern "C" __global__ void g2_encode(const u8* input, const u64* in_off, const u
         BuildMetaBlock(ar, rb, 0, mask, &block_params, 0, 0, commands, num_commands, literal_context_mode, &mb);
         u64 num_effective_dist_codes = min_((u64)block_params.dist.alphabet_size, (u64)BROTLI_NUM_HISTOGRAM_DISTANCE_SYMBOLS);
         OptimizeHistograms(num_effective_dist_codes, &mb);
+        ar.stats[4] = clock64();
         // the CPU's storage is 2 * bytes + 503; past that the stream would be thrown away anyway
         StoreMetaBlock(ar, rb, 0, n, mask, 0, 0, true, block_params, literal_context_mode, commands, num_commands, &mb, &ix,
                        storage);
@@ -131,6 +138,8 @@ extern "C" __global__ void g2_encode(const u8* input, const u64* in_off, const u
             StoreUncompressedMetaBlock(true, rb, 0, mask, n, &ix, storage);
         }
     }
+    ar.stats[5] = clock64();
+    ar.stats[0] = ar.peak;
     if (1 + (ix >> 3) > out_stride) flag_error(ar.err, 4);
     out_len[job] = 1 + (u32)(ix >> 3);
 }

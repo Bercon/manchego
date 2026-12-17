@@ -383,11 +383,10 @@ __device__ __noinline__ static void RefineEntropyCodes(const T* data, u64 length
                                           u64 min_iters, u32 seed, Histogram<N>* sample) {
     u64 iters = 2 * length / stride + min_iters;
     iters = (iters + num_histograms - 1) / num_histograms * num_histograms;
-    for (u64 iter = 0; iter < iters; iter++) {
-        HistogramClear(sample);
-        RandomSample(&seed, data, length, stride, sample);
-        HistogramAddHistogram(&histograms[iter % num_histograms], sample);
-    }
+    // The CPU samples into a cleared histogram and adds it on; adding the sample straight in gives
+    // the same counts without two passes over the whole alphabet per iteration.
+    (void)sample;
+    for (u64 iter = 0; iter < iters; iter++) RandomSample(&seed, data, length, stride, &histograms[iter % num_histograms]);
 }
 __device__ __forceinline__ floatX BitCost(u64 count) { return count == 0 ? -2.0f : FastLog2(count); }
 

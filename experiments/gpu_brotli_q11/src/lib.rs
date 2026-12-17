@@ -55,14 +55,25 @@ pub struct Gpu {
     _module: Arc<CudaModule>,
     func: CudaFunction,
     _tables: Vec<CudaSlice<u8>>,
-    /// Bytes of scratch per page in flight.
-    pub arena_per_job: usize,
+    /// Bytes of scratch a page gets: `arena_base + arena_per_byte * len` (a page that needs more
+    /// is flagged and left to the CPU).
+    pub arena_base: usize,
+    pub arena_per_byte: usize,
+    /// Device bytes one launch may use for arenas and outputs.
+    pub launch_budget: usize,
 }
 
 /// What a batch gave for one page.
 pub struct Out {
     pub stream: Option<Vec<u8>>,
     pub err: u32,
+    /// [0] arena bytes at the peak; [1..] clock64 at the stage boundaries: 1 start, 7 hasher
+    /// ready, 2 matches found, 3 Zopfli passes done, 4 metablock built, 5 stream written.
+    pub stats: [u64; 8],
+}
+
+fn env_or(k: &str, d: usize) -> usize {
+    std::env::var(k).ok().and_then(|s| s.parse().ok()).unwrap_or(d)
 }
 
 fn as_bytes<T>(v: &[T]) -> &[u8] {
@@ -70,7 +81,7 @@ fn as_bytes<T>(v: &[T]) -> &[u8] {
 }
 
 impl Gpu {
-    pub fn new(arena_per_job: usize) -> Result<Gpu, Box<dyn std::error::Error>> {
+    pub fn new() -> Result<Gpu, Box<dyn std::error::Error>> {
         let ctx = CudaContext::new(0)?;
         let stream = ctx.default_stream();
         let module = ctx.load_module(cudarc::nvrtc::Ptx::from_binary(CUBIN.to_vec()))?;
@@ -115,21 +126,31 @@ impl Gpu {
         set("g_utf8_ctx", &brotli::enc::constants::kUTF8ContextLookup[..])?;
         set("g_signed3_ctx", &brotli::enc::constants::kSigned3BitContextLookup[..])?;
         stream.synchronize()?;
-        Ok(Gpu { ctx, stream, _module: module, func, _tables: keep, arena_per_job })
+        let (free, _) = ctx.mem_get_info()?;
+        Ok(Gpu { ctx, stream, _module: module, func, _tables: keep, arena_base: env_or("G2_ARENA_BASE", 768 << 10), arena_per_byte: env_or("G2_ARENA_PER_BYTE", 128), launch_budget: env_or("G2_BUDGET_MB", (free >> 20) * 6 / 10) << 20 })
     }
 
-    /// How many pages fit in flight in `frac` of the free device memory.
-    pub fn max_batch(&self, max_page: usize, frac: f64) -> usize {
-        let (free, _) = self.ctx.mem_get_info().unwrap_or((1 << 30, 0));
-        let per = self.arena_per_job + 2 * max_page + 1024 + max_page;
-        ((free as f64 * frac) as usize / per).max(1)
+    fn arena_for(&self, len: usize) -> usize {
+        (self.arena_base + self.arena_per_byte * len + 255) & !255
     }
 
-    /// Encodes the pages; one launch per `batch` pages.
-    pub fn compress(&self, pages: &[(&[u8], Mode)], p: JobParams, batch: usize) -> Result<Vec<Out>, Box<dyn std::error::Error>> {
+    /// Device bytes a page takes in a launch.
+    fn footprint(&self, len: usize) -> usize {
+        self.arena_for(len) + 3 * len + 1100
+    }
+
+    /// Encodes the pages, as many per launch as `launch_budget` holds.
+    pub fn compress(&self, pages: &[(&[u8], Mode)], p: JobParams) -> Result<Vec<Out>, Box<dyn std::error::Error>> {
         let mut outs = Vec::with_capacity(pages.len());
-        for chunk in pages.chunks(batch.max(1)) {
-            outs.extend(self.compress_batch(chunk, p)?);
+        let mut i = 0;
+        while i < pages.len() {
+            let (mut j, mut used) = (i, 0);
+            while j < pages.len() && (j == i || used + self.footprint(pages[j].0.len()) <= self.launch_budget) {
+                used += self.footprint(pages[j].0.len());
+                j += 1;
+            }
+            outs.extend(self.compress_batch(&pages[i..j], p)?);
+            i = j;
         }
         Ok(outs)
     }
@@ -156,25 +177,32 @@ impl Gpu {
         let d_off = s.clone_htod(&off)?;
         let d_len = s.clone_htod(&len)?;
         let d_modes = s.clone_htod(&modes)?;
-        let mut d_arena = s.alloc_zeros::<u8>(self.arena_per_job * n)?;
+        let mut arena_off = Vec::with_capacity(n + 1);
+        arena_off.push(0u64);
+        for (d, _) in pages {
+            arena_off.push(arena_off.last().unwrap() + self.arena_for(d.len()) as u64);
+        }
+        let d_arena_off = s.clone_htod(&arena_off)?;
+        let mut d_arena = unsafe { s.alloc::<u8>(*arena_off.last().unwrap() as usize)? };
         let mut d_out = s.alloc_zeros::<u8>(out_stride as usize * n)?;
         let mut d_out_len = s.alloc_zeros::<u32>(n)?;
         let mut d_errs = s.alloc_zeros::<u32>(n)?;
+        let mut d_stats = s.alloc_zeros::<u64>(8 * n)?;
         let threads = 32u32;
         let cfg = LaunchConfig { grid_dim: ((n as u32).div_ceil(threads), 1, 1), block_dim: (threads, 1, 1), shared_mem_bytes: 0 };
         let n_jobs = n as u32;
-        let arena = self.arena_per_job as u64;
         let mut b = s.launch_builder(&self.func);
-        b.arg(&d_input).arg(&d_off).arg(&d_len).arg(&d_modes).arg(&n_jobs).arg(&p).arg(&mut d_arena).arg(&arena).arg(&mut d_out).arg(&out_stride).arg(&mut d_out_len).arg(&mut d_errs);
+        b.arg(&d_input).arg(&d_off).arg(&d_len).arg(&d_modes).arg(&n_jobs).arg(&p).arg(&mut d_arena).arg(&d_arena_off).arg(&mut d_out).arg(&out_stride).arg(&mut d_out_len).arg(&mut d_errs).arg(&mut d_stats);
         unsafe { b.launch(cfg)? };
         let out = s.clone_dtoh(&d_out)?;
         let out_len = s.clone_dtoh(&d_out_len)?;
         let errs = s.clone_dtoh(&d_errs)?;
+        let stats = s.clone_dtoh(&d_stats)?;
         Ok((0..n)
             .map(|i| {
                 let o = i * out_stride as usize;
                 let stream = (errs[i] == 0).then(|| out[o..o + out_len[i] as usize].to_vec());
-                Out { stream, err: errs[i] }
+                Out { stream, err: errs[i], stats: stats[8 * i..8 * i + 8].try_into().unwrap() }
             })
             .collect())
     }
