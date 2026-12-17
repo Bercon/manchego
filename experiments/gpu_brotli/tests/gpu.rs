@@ -25,3 +25,29 @@ fn gpu_greedy_matches_cpu() {
 fn gpu_optimal_matches_cpu() {
     check(Params::OPTIMAL);
 }
+
+#[test]
+fn gpu_split_matches_fused() {
+    use gpu_brotli::gpu::Mode;
+    let gpu = Gpu::new().expect("a GPU adapter");
+    let pages = test_pages(100, 5);
+    for params in [Params::GREEDY, Params::OPTIMAL] {
+        let a = gpu.encode_with(&pages, params, true, Mode::Fused);
+        let b = gpu.encode_with(&pages, params, true, Mode::Split);
+        assert_eq!(a.bits, b.bits);
+        assert_eq!(a.streams, b.streams);
+    }
+}
+
+#[test]
+fn gpu_workgroup_parse_matches_fused() {
+    use gpu_brotli::gpu::Mode;
+    let gpu = Gpu::new().expect("a GPU adapter");
+    let pages = test_pages(100, 9);
+    for params in [Params::GREEDY, Params::OPTIMAL] {
+        let a = gpu.encode_with(&pages, params, true, Mode::Fused);
+        let b = gpu.encode_with(&pages, params, true, Mode::Wg);
+        assert_eq!(a.bits, b.bits);
+        assert_eq!(a.streams, b.streams);
+    }
+}
