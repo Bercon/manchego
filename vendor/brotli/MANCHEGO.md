@@ -28,3 +28,9 @@ quality-11 call on the example pages, 14-17% off a build.
 | A start candidate is written once, in its sorted place in the queue, instead of built on the stack, copied in and swapped back (a store-forwarding stall per position) | `StartPosQueue::push_slot` (`hq.rs`) |
 | The common prefix of two byte strings is found eight bytes at a time | `FindMatchLengthWithLimit` (`static_dict.rs`) |
 | Runs of empty histogram bins are counted four at a time | `BrotliPopulationCost` (`bit_cost.rs`) |
+
+## Measuring
+
+`src/enc/manchego.rs` holds what manchego measures in the encoder, off unless a thread turns it
+on: counts of the bytes the encoder fills itself (the H10 bucket table, the Zopfli nodes), which
+`compress::alloc_stats` adds to what the pool hands out (`brotli_probe alloc`).

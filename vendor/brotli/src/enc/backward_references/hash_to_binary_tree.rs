@@ -80,6 +80,7 @@ impl<AllocU32: Allocator<u32>> H10Buckets<AllocU32> {
     fn try_new(m: &mut AllocU32, initializer: u32) -> Result<Self, AllocError> {
         let mut buckets = Self::try_new_uninit(m)?;
         buckets.slice_mut().fill(initializer);
+        crate::enc::manchego::count(|f| &mut f.h10_buckets, buckets.slice().len() * 4);
         Ok(buckets)
     }
 }
@@ -355,6 +356,7 @@ where
         for bucket in self.buckets_.slice_mut().iter_mut() {
             *bucket = invalid_pos;
         }
+        crate::enc::manchego::count(|f| &mut f.h10_buckets, self.buckets_.slice().len() * 4);
         self.common.is_prepared_ = 1;
         HowPrepared::NEWLY_PREPARED
     }

@@ -58,6 +58,7 @@ const STORE_LOOKAHEAD_H_10: usize = 128;
 #[inline(always)]
 pub fn BrotliInitZopfliNodes(array: &mut [ZopfliNode], length: usize) {
     let stub = ZopfliNode::default();
+    crate::enc::manchego::count(|f| &mut f.zopfli_nodes, length * core::mem::size_of::<ZopfliNode>());
     let mut i: usize;
     i = 0usize;
     while i < length {

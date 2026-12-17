@@ -250,7 +250,11 @@ impl<T: Clone + Default + 'static> brotli::Allocator<T> for Pool {
             return PoolMem::default();
         }
         let kept = POOL.with(|p| p.borrow_mut().get_mut(&(std::any::TypeId::of::<T>(), len)).and_then(|v| v.pop()));
-        match kept.and_then(|b| b.downcast::<Box<[T]>>().ok()) {
+        let kept = kept.and_then(|b| b.downcast::<Box<[T]>>().ok());
+        if STATS_ON.get() {
+            count_alloc::<T>(len, kept.is_some());
+        }
+        match kept {
             Some(mut b) => {
                 b.fill(T::default());
                 PoolMem(*b)
@@ -273,6 +277,56 @@ impl<T: Clone + Default + 'static> brotli::Allocator<T> for Pool {
 }
 
 impl brotli::enc::BrotliAlloc for Pool {}
+
+/// What the encoder's calls on one thread asked of the pool, and what the encoder filled itself
+/// (`alloc_stats`).
+#[derive(Clone, Debug, Default)]
+pub struct AllocStats {
+    /// buffers handed out, and their bytes
+    pub allocs: usize,
+    pub bytes: usize,
+    /// bytes zeroed: reused buffers the pool reset, and fresh ones from the system allocator
+    pub zeroed_reused: usize,
+    pub zeroed_fresh: usize,
+    /// per element type and length: buffers handed out
+    pub by_kind: std::collections::BTreeMap<(&'static str, usize), usize>,
+    /// the bytes the encoder filled itself (the H10 bucket table, the Zopfli nodes)
+    pub fills: brotli::enc::manchego::Fills,
+}
+
+thread_local! {
+    static STATS_ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static STATS: std::cell::RefCell<AllocStats> = std::cell::RefCell::new(AllocStats::default());
+}
+
+fn count_alloc<T>(len: usize, reused: bool) {
+    let bytes = len * size_of::<T>();
+    STATS.with(|s| {
+        let mut s = s.borrow_mut();
+        s.allocs += 1;
+        s.bytes += bytes;
+        if reused {
+            s.zeroed_reused += bytes;
+        } else {
+            s.zeroed_fresh += bytes;
+        }
+        let name = std::any::type_name::<T>();
+        *s.by_kind.entry((name.rsplit("::").next().unwrap_or(name), len)).or_default() += 1;
+    });
+}
+
+/// `f`'s result and what its encoder calls on this thread allocated, zeroed and filled. Off
+/// otherwise: a pool allocation then checks one thread-local flag.
+pub fn alloc_stats<R>(f: impl FnOnce() -> R) -> (R, AllocStats) {
+    STATS.with(|s| *s.borrow_mut() = AllocStats::default());
+    brotli::enc::manchego::start();
+    STATS_ON.set(true);
+    let r = f();
+    STATS_ON.set(false);
+    let mut stats = STATS.with(|s| std::mem::take(&mut *s.borrow_mut()));
+    stats.fills = brotli::enc::manchego::take();
+    (r, stats)
+}
 
 /// The bytes compressed: `<html>` gets a line break (`<html>\n` is a static dictionary word).
 pub fn page_bytes(html: &str) -> Vec<u8> {
