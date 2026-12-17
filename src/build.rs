@@ -39,6 +39,8 @@ pub struct Options {
     /// experimental.fixed_model_passes (S2): the walks cost candidates with this many Zopfli
     /// passes from a cost model fitted at each mid-walk polish; 0 off
     pub fixed_model_passes: usize,
+    /// `--debug walks`: print every walk's final cost (bits) and steps, for tools/arms_bench.py
+    pub walk_costs: bool,
     pub search: SearchOptions,
     /// the options the build was run with that matter to a rebuild (for report.html): the command
     /// line without the project file, the output folder and the export's options
@@ -56,6 +58,7 @@ impl Default for Options {
             resume: None,
             polish_only: false,
             fixed_model_passes: 0,
+            walk_costs: false,
             search: SearchOptions::default(),
             command: Vec::new(),
         }
@@ -413,6 +416,11 @@ pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o:
     }
     // bits back to bytes (rounded up: the bytes the stream takes); the walk's best by bits stays
     let bits: Vec<usize> = runs.iter().map(|r| r.best_cost).collect();
+    if o.walk_costs {
+        let list = |v: Vec<String>| v.join(" ");
+        println!("Walk costs (bits): {}", list(bits.iter().map(|b| b.to_string()).collect()));
+        println!("Walk steps: {}", list(runs.iter().map(|r| r.steps.to_string()).collect()));
+    }
     for r in &mut runs {
         r.best_cost = r.best_cost.div_ceil(unit);
         for h in &mut r.history {
