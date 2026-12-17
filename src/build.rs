@@ -564,6 +564,7 @@ pub fn search_options(project: &Project) -> SearchOptions {
     o.polish_current = x.polish_current;
     o.adaptive_stop = x.adaptive_stop;
     o.adaptive_min = x.adaptive_min;
+    o.speculative = x.speculative;
     o.wide_polish = s.polish.wide(s.steps);
     o.auto_polish = s.polish == crate::project::Polish::Auto && o.wide_polish;
     o

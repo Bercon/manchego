@@ -484,11 +484,14 @@ pub struct ExperimentalConfig {
     pub adaptive_stop: f64,
     /// the adaptive stop's first check, at this step, then at every doubling (S7)
     pub adaptive_min: usize,
+    /// a walk keeps this many candidates of its current state in flight, those in flight dropped
+    /// after an acceptance (queue 1 on several threads); 0: off, `search.queue` (S6)
+    pub speculative: usize,
 }
 
 impl Default for ExperimentalConfig {
     fn default() -> ExperimentalConfig {
-        ExperimentalConfig { restart: 0, strains: 0, strain_share: 0.0, fixed_model_passes: 0, walk_parts: 4, mid_polish_rounds: 0, stagnation_polish: 0, stagnation_count: false, polish_slack: 0, polish_current: false, adaptive_stop: 0.0, adaptive_min: 50_000 }
+        ExperimentalConfig { restart: 0, strains: 0, strain_share: 0.0, fixed_model_passes: 0, walk_parts: 4, mid_polish_rounds: 0, stagnation_polish: 0, stagnation_count: false, polish_slack: 0, polish_current: false, adaptive_stop: 0.0, adaptive_min: 50_000, speculative: 0 }
     }
 }
 
@@ -1109,6 +1112,9 @@ impl Project {
         }
         if x.adaptive_min != d.adaptive_min && x.adaptive_stop == 0.0 {
             return Err("experimental.adaptive_min: only with experimental.adaptive_stop".into());
+        }
+        if x.speculative > 0 && search.queue != SearchConfig::default().queue {
+            return Err("search.queue with experimental.speculative: the walks keep experimental.speculative candidates in flight".into());
         }
         if x.adaptive_min < 2 {
             return Err("experimental.adaptive_min: at least 2 steps".into());

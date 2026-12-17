@@ -258,7 +258,7 @@ fn run(args: Args) {
     }
     o.command = command;
     let hardware = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let used = o.search.walks * o.search.queue_length;
+    let used = o.search.walks * if o.search.speculative > 0 { o.search.speculative } else { o.search.queue_length };
     // only when the project file or the command sets them: the defaults use every thread they can
     let set = project.search.walks.is_some() || project.search.threads.is_some() || project.search.queue != SearchConfig::default().queue;
     if !o.no_search && set && used != hardware {

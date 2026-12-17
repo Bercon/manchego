@@ -283,6 +283,11 @@ experimental:
     # The adaptive stop's first check (a step count; the walks record their best at half of it).
     adaptive_min: 50000
 
+    # Speculative costing: a walk keeps this many candidates of its current state in flight
+    # (instead of queue), and drops those still in flight when it accepts one, so it searches as at
+    # queue 1 on that many threads (S6). Set walks too. 0: off.
+    speculative: 0
+
 # manchego --export DIR or --video FILE: record the built intro in Chrome, a frame at a time on a
 # virtual clock.
 export:

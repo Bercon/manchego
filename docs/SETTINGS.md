@@ -14,7 +14,7 @@ All of manchego's settings in one place: the keys of the project file (`manchego
 - [opt](#opt): `js.*`, `html.minify`, `skip_passes`, `skip_moves`, `keep_short_names`, `short_name_release`, `group_local_names`, `local_group_moves`, `clone_names`, `literal_spellings`, `webgl_aliases`
 - [brotli](#brotli): `zopfli_passes`, `zopfli_candidates`, `refine_iterations`; the experiments `splitter_rounds`, `splitter_seed`, `keep_best_pass`, `zopfli_damping`, `context_literal_costs`, `context_map_search`
 - [search](#search): `steps`, `seed`, `walks`, `queue`, `threads`, `polish`
-- [experimental](#experimental): `restart`, `strains`, `strain_share`, `fixed_model_passes`, `walk_parts`, `mid_polish_rounds`, `stagnation_polish`, `stagnation_count`, `polish_slack`, `polish_current`, `adaptive_stop`, `adaptive_min`
+- [experimental](#experimental): `restart`, `strains`, `strain_share`, `fixed_model_passes`, `walk_parts`, `mid_polish_rounds`, `stagnation_polish`, `stagnation_count`, `polish_slack`, `polish_current`, `adaptive_stop`, `adaptive_min`, `speculative`
 - [export](#export): the `export` section, `--export`, `--video`, `--audio`, `--no-audio`, `--export-frames`, `--headed`, `--chrome`
 - [parameters.yaml](#parametersyaml): `constants`, `tokens`
 - [Index](#index)
@@ -518,6 +518,12 @@ Both need mid-walk polishes. Arms, resumed: `python tools/arms_bench.py --out ta
 
 `adaptive_min` alone is an error. Arms (the time saved shows in the wall column, the cost in the final column): `python tools/arms_bench.py --out target/arms/s7 --arm base= --arm stop05="--experimental.adaptive_stop 0.5" --steps 200k --examples all`; offline, the same rule on M1's checkpoints.
 
+### `experimental.speculative` (S6)
+
+`speculative: k` (default `0`: off, `search.queue` as usual) lets one walk use k threads without stale candidates. The walk keeps k candidates in flight, all mutations of its current state, and takes them in queue order. When it accepts one, the candidates still in flight were made from the state before; it drops them (they are costed, but their results are thrown away) and queues k new ones of the new current state. So every candidate taken is a mutation of the current state, as at queue 1, and with few acceptances (about 1–6% on mature walks) little is wasted: about p(k−1) of the work at acceptance rate p. The seeds still come from one generator in queue order, so a seed gives the same walk on any threads. `--debug moves` prints how many were dropped.
+
+`search.queue` with it is an error. The default `walks` still follows `search.queue` (threads / 4), so set `--walks` for the threads each walk should have (threads / walks); the warning about busy threads counts walks × k. Arms at equal wall time (a timed experiment): `python tools/arms_bench.py --out target/arms/s6 --arm base= --arm spec8="--experimental.speculative 8 --walks 4" --resume-dir ../manchego/build/polish_bench/checkpoints --at 50k --steps 20k` (more steps for the speculative arm to compare at equal time); queue 1 against it at equal steps: `--arm q1="--queue 1" --arm spec4="--experimental.speculative 4"`.
+
 ## export
 
 `--export DIR`, `--video FILE` and `--audio FILE.wav` record the built intro after the build, in Chrome or Edge, a frame at a time on a virtual clock. The recording is deterministic. The project's `export` section holds its settings, each overridable by path (`--export.duration 30`). Without one of the three outputs there is no export, and any other export option or override is an error. [How the recording works](#how-the-recording-works) explains the clock and its limits.
@@ -655,6 +661,7 @@ One token has one value. When the shaders and the script need different values, 
 | `experimental.walk_parts`, `.mid_polish_rounds`, `.stagnation_polish`, `.stagnation_count` | `4`, `0`, `0`, `false` | [experimental](#experimentalwalk_parts-mid_polish_rounds-stagnation_polish-stagnation_count-p1) |
 | `experimental.polish_slack`, `.polish_current` | `0`, `false` | [experimental](#experimentalpolish_slack-polish_current-p1s) |
 | `experimental.adaptive_stop`, `.adaptive_min` | `0`, `50000` | [experimental](#experimentaladaptive_stop-adaptive_min-s7) |
+| `experimental.speculative` | `0` | [experimental](#experimentalspeculative-s6) |
 | `export.type`, `.fps`, `.duration`, `.width`, `.height`, `.start`, `.clock` | `intro`, `60`, audio length, `1920`, `1080`, `audio`, `chrome` | [export](#the-export-section) |
 | `--export`, `--video`, `--audio`, `--no-audio` | off | [export](#--export-dir) |
 | `--export-frames`, `--headed`, `--chrome` | off | [export](#--export-frames-list) |

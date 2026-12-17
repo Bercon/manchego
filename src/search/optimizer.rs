@@ -8,7 +8,7 @@
 use crate::rng::Rng;
 use crate::search::profile::{time, Step};
 use crate::search::state::{MoveKind, SearchState};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Write;
 use std::sync::mpsc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -108,6 +108,11 @@ pub struct Options {
     pub adaptive_stop: f64,
     /// the adaptive stop's first check, at this step (then at every doubling)
     pub adaptive_min: usize,
+    /// speculative costing (experimental.speculative; 0: off): the walk keeps this many
+    /// candidates of its current state in flight instead of `queue_length`, and after an
+    /// acceptance drops those still in flight (their parent is stale), so every candidate taken
+    /// is a mutation of the current state, as at queue 1
+    pub speculative: usize,
 }
 
 /// The walks' progress, for run_walks' status line: per walk its steps and best cost; and the
@@ -214,6 +219,7 @@ impl Default for Options {
             slack: 0,
             adaptive_stop: 0.0,
             adaptive_min: 50_000,
+            speculative: 0,
         }
     }
 }
@@ -344,9 +350,22 @@ struct Queue<'p> {
     ready: HashMap<u64, (Box<SearchState>, usize, Option<MoveKind>)>,
     next: u64,
     rand: Rng,
+    /// tickets dropped (speculative costing): their results are thrown away as they come
+    dropped: HashSet<u64>,
 }
 
 impl Queue<'_> {
+    /// Drop every candidate in flight; returns how many.
+    fn drop_all(&mut self) -> usize {
+        let n = self.order.len();
+        for t in self.order.drain(..) {
+            if self.ready.remove(&t).is_none() {
+                self.dropped.insert(t);
+            }
+        }
+        n
+    }
+
     fn put(&mut self, parent: &Arc<SearchState>, mutate: bool) {
         let seed = mutate.then(|| self.rand.next_u64());
         self.pool.submit((self.next, parent.clone(), seed));
@@ -361,7 +380,9 @@ impl Queue<'_> {
                 return (s, c, kind);
             }
             let (t, s, c, kind) = self.pool.done.recv().unwrap();
-            self.ready.insert(t, (s, c, kind));
+            if !self.dropped.remove(&t) {
+                self.ready.insert(t, (s, c, kind));
+            }
         }
     }
 }
@@ -389,14 +410,17 @@ pub type Checkpointed = (usize, f64, usize, SearchState, (usize, SearchState));
 /// One walk from `state` (see the module docs).
 pub fn run(state: SearchState, pool: &Pool, o: &Options) -> Run {
     let began = Instant::now();
-    let mut q = Queue { pool, order: VecDeque::new(), ready: HashMap::new(), next: 0, rand: Rng::new(o.seed) };
+    let mut q = Queue { pool, order: VecDeque::new(), ready: HashMap::new(), next: 0, rand: Rng::new(o.seed), dropped: HashSet::new() };
+    // speculative costing: candidates dropped after an acceptance
+    let mut dropped = 0usize;
     // per move kind: (tries, accepted at <= cost (equal = 1/2), improvements, equal cost)
     let mut stats = [(0usize, 0f64, 0usize, 0usize); MoveKind::COUNT];
     // per move kind: (accepted by DLAS, of them worse than the current state)
     let mut accepted = [(0usize, 0usize); MoveKind::COUNT];
     let init = Arc::new(state);
     q.put(&init, false);
-    for _ in 0..o.queue_length {
+    let in_flight = if o.speculative > 0 { o.speculative } else { o.queue_length };
+    for _ in 0..in_flight {
         q.put(&init, true);
     }
     let (first, cost, _) = q.get();
@@ -427,7 +451,8 @@ pub fn run(state: SearchState, pool: &Pool, o: &Options) -> Run {
             st.2 += ((cand_cost as f64) < new) as usize;
             st.3 += (cand_cost as f64 == new) as usize;
         }
-        if rule.accepts(cand_cost as f64) {
+        let accepts = rule.accepts(cand_cost as f64);
+        if accepts {
             if let Some(kind) = kind {
                 let a = &mut accepted[kind as usize];
                 a.0 += 1;
@@ -443,7 +468,15 @@ pub fn run(state: SearchState, pool: &Pool, o: &Options) -> Run {
             best_cost = cand_cost;
             last_improved = g;
         }
-        q.put(&current, true);
+        if o.speculative > 0 && accepts {
+            // the candidates in flight are of the state before: stale, dropped
+            dropped += q.drop_all();
+            for _ in 0..o.speculative {
+                q.put(&current, true);
+            }
+        } else {
+            q.put(&current, true);
+        }
         let cur = rule.current as usize;
         if improved || g % 50 == 49 {
             history.push((g + 1, best_cost, cur));
@@ -504,12 +537,19 @@ pub fn run(state: SearchState, pool: &Pool, o: &Options) -> Run {
             let pct = |n: usize| 100.0 * n as f64 / total.0 as f64;
             eprintln!("  {:<13} {:>7} accepted {} ({:.2}%), {} of them worse ({:.2}%)", "all", total.0, total.1, pct(total.1), total.2, pct(total.2));
         }
+        if o.speculative > 0 {
+            eprintln!("  speculative costing: {dropped} candidates dropped after acceptances ({:.1}% of those costed)", 100.0 * dropped as f64 / (g + dropped).max(1) as f64);
+        }
     }
     history.push((g, best_cost, rule.current as usize));
     times.push(began.elapsed().as_secs_f64());
     // drain the candidates still in flight (the pool is reused by the polish)
     while !q.order.is_empty() {
         q.get();
+    }
+    while !q.dropped.is_empty() {
+        let t = q.pool.done.recv().unwrap().0;
+        q.dropped.remove(&t);
     }
     let best = Arc::try_unwrap(best).unwrap_or_else(|a| (*a).clone());
     if o.checkpoints && checkpoints.last().is_none_or(|c: &Checkpointed| c.0 != g) {
@@ -538,7 +578,8 @@ pub fn run_walks(starts: &[SearchState], o: &Options, pool_of: &(dyn Fn(usize) -
     if o.progress {
         let steps = if o.steps > 0 { format!("{} steps each", o.steps) } else { "until Ctrl+C (the build then writes the best so far)".to_string() };
         let threads = if w == 1 { o.threads } else { (o.threads / w).max(1) };
-        println!("Starting search: {w} walk{} at queue {} ({threads} threads each), {steps}", if w == 1 { "" } else { "s" }, o.queue_length);
+        let queue = if o.speculative > 0 { format!("{} speculative", o.speculative) } else { format!("queue {}", o.queue_length) };
+        println!("Starting search: {w} walk{} at {queue} ({threads} threads each), {steps}", if w == 1 { "" } else { "s" });
     }
     if w == 1 {
         let pool = pool_of(o.threads);
