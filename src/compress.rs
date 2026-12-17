@@ -199,6 +199,65 @@ pub fn stream_q(data: &[u8], mode: Mode, lgblock: i32, e: Encoder, quality: i32,
     drive_best(data, p, e, &mut nop)
 }
 
+/// S2: a Zopfli cost model fitted to one page's parse (the costs of each literal byte, command
+/// and distance symbol), for costing other pages with fewer passes: `stream_from_model`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ZopfliModel {
+    pub model: brotli::enc::manchego::ZopfliModel,
+    /// a hash of the costs, for cache keys
+    pub id: u64,
+}
+
+impl ZopfliModel {
+    pub fn new(model: brotli::enc::manchego::ZopfliModel) -> ZopfliModel {
+        let mut h = std::hash::DefaultHasher::new();
+        for c in model.literal.iter().chain(&model.cmd).chain(&model.dist).chain([&model.min_cmd]) {
+            std::hash::Hasher::write_u32(&mut h, c.to_bits());
+        }
+        ZopfliModel { model, id: std::hash::Hasher::finish(&h) }
+    }
+
+    /// The costs as one list (literal, command, distance symbols, the minimum command cost), for
+    /// checkpoints.
+    pub fn to_vec(&self) -> Vec<f32> {
+        let m = &self.model;
+        m.literal.iter().chain(&m.cmd).chain(&m.dist).chain([&m.min_cmd]).copied().collect()
+    }
+
+    pub fn from_vec(v: &[f32]) -> Option<ZopfliModel> {
+        let mut m = brotli::enc::manchego::ZopfliModel::default();
+        if v.len() != m.literal.len() + m.cmd.len() + m.dist.len() + 1 {
+            return None;
+        }
+        let (l, rest) = v.split_at(m.literal.len());
+        let (c, rest) = rest.split_at(m.cmd.len());
+        let (d, rest) = rest.split_at(m.dist.len());
+        m.literal.copy_from_slice(l);
+        m.cmd.copy_from_slice(c);
+        m.dist.copy_from_slice(d);
+        m.min_cmd = rest[0];
+        Some(ZopfliModel::new(m))
+    }
+}
+
+/// S2: the stream `stream_with` gives, and the Zopfli cost model fitted to its last pass's parse.
+pub fn fit_model(data: &[u8], mode: Mode, lgblock: i32, e: Encoder) -> (Vec<u8>, ZopfliModel) {
+    brotli::enc::manchego::fit_next(true);
+    let s = stream_with(data, mode, lgblock, Encoder { keep_best_pass: false, ..e });
+    brotli::enc::manchego::fit_next(false);
+    let m = brotli::enc::manchego::take_fitted().expect("a quality-11 call fits a model");
+    (s, ZopfliModel::new(m))
+}
+
+/// S2: a stream whose first Zopfli pass starts from `model` instead of the literal estimate and
+/// static costs, with `passes` passes in all (the setting's other limits as `e`'s).
+pub fn stream_from_model(data: &[u8], mode: Mode, lgblock: i32, e: Encoder, model: &ZopfliModel, passes: usize) -> Vec<u8> {
+    brotli::enc::manchego::set_start_model(Some(model.model));
+    let s = stream_with(data, mode, lgblock, Encoder { zopfli_passes: passes, keep_best_pass: false, ..e });
+    brotli::enc::manchego::set_start_model(None);
+    s
+}
+
 /// One metablock's parse as the encoder reported it (heat.rs): its commands in order and its
 /// literal context modelling.
 #[derive(Clone, Debug, Default)]
@@ -767,6 +826,35 @@ mod tests {
             assert!(!must_change || changed > 0, "{e} changes no stream");
         }
         assert!(Encoder { splitter_rounds: 0, ..d }.check().is_err());
+    }
+
+    /// S2: a model fitted to a page decodes; a stream from it with N passes is a valid stream
+    /// of another page, and with the page's own model and one pass it is close to the page's
+    /// stream; the model's list form gives it back.
+    #[test]
+    fn fixed_zopfli_models() {
+        let pages = pages();
+        let e = Encoder::default();
+        for p in &pages {
+            let (s, m) = fit_model(p, Mode::Generic, 0, e);
+            assert!(s == stream_with(p, Mode::Generic, 0, e));
+            assert_eq!(ZopfliModel::from_vec(&m.to_vec()), Some(m.clone()));
+            let mut edited = p.clone();
+            edited.truncate(p.len() * 3 / 4);
+            edited.extend_from_slice(&p[p.len() / 4..p.len() / 2]);
+            for passes in [1, 2] {
+                for data in [p, &edited] {
+                    let f = stream_from_model(data, Mode::Generic, 0, e, &m, passes);
+                    let mut out = Vec::new();
+                    brotli::BrotliDecompress(&mut &f[..], &mut out).unwrap();
+                    assert!(out == *data);
+                }
+            }
+            let own = stream_from_model(p, Mode::Generic, 0, e, &m, 1).len();
+            assert!(own * 100 <= s.len() * 102, "{own} against {}", s.len());
+        }
+        // and off again: the stream is the setting's
+        assert!(stream_with(&pages[0], Mode::Generic, 0, e) == stream_with(&pages[0], Mode::Generic, 0, Encoder { ..e }));
     }
 
     /// The plain .br: decodes to the page, at most the stream's size, mostly a byte smaller.

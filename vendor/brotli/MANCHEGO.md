@@ -44,4 +44,7 @@ on: counts of the bytes the encoder fills itself (the H10 bucket table, the Zopf
 `compress::alloc_stats` adds to what the pool hands out (`brotli_probe alloc`); and the hints the
 encoder gives its allocator (`Want`), with a test mode that poisons what it asked unzeroed; and a
 census of a quality-11 call's stages (literal costs, match lists, each pass's nodes and commands)
-for comparing two calls (`brotli_probe census`), recorded only on a thread that starts one.
+for comparing two calls (`brotli_probe census`), recorded only on a thread that starts one; and a
+Zopfli cost model independent of the page (`ZopfliModel`): fitted to a call's last pass
+(`fit_next`, `take_fitted`), or the first pass's model instead of the literal estimate and static
+costs (`set_start_model`), set per thread (`compress::fit_model`, `stream_from_model`).

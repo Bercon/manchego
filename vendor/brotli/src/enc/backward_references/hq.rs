@@ -1258,6 +1258,71 @@ fn SetCost(histogram: &[u32], histogram_size: usize, literal_histogram: bool, co
 }
 
 impl<AllocF: Allocator<floatX>> ZopfliCostModel<AllocF> {
+    /// Manchego (S2): the costs of a model independent of the page, as set_from_commands sets
+    /// its own.
+    fn set_from_model(
+        &mut self,
+        m: &crate::enc::manchego::ZopfliModel,
+        position: usize,
+        ringbuffer: &[u8],
+        ringbuffer_mask: usize,
+    ) {
+        self.cost_cmd_.copy_from_slice(&m.cmd);
+        self.min_cost_cmd_ = m.min_cmd;
+        let n = self.distance_histogram_size as usize;
+        self.cost_dist_.slice_mut()[..n].copy_from_slice(&m.dist[..n]);
+        let literal_costs: &mut [floatX] = self.literal_costs_.slice_mut();
+        let mut literal_carry: floatX = 0.0;
+        literal_costs[0] = 0.0 as (floatX);
+        for i in 0usize..self.num_bytes_ {
+            literal_carry += m.literal[ringbuffer[position.wrapping_add(i) & ringbuffer_mask] as usize];
+            literal_costs[i.wrapping_add(1)] = literal_costs[i] + literal_carry;
+            literal_carry -= literal_costs[i.wrapping_add(1)] - literal_costs[i];
+        }
+    }
+
+    /// Manchego (S2): the model set_from_commands would set from these commands, independent of
+    /// the page.
+    fn fit_model(
+        &self,
+        position: usize,
+        ringbuffer: &[u8],
+        ringbuffer_mask: usize,
+        commands: &[Command],
+        num_commands: usize,
+        last_insert_len: usize,
+    ) -> crate::enc::manchego::ZopfliModel {
+        let mut histogram_literal = [0u32; BROTLI_NUM_LITERAL_SYMBOLS];
+        let mut histogram_cmd = [0u32; BROTLI_NUM_COMMAND_SYMBOLS];
+        let mut histogram_dist = [0u32; BROTLI_MAX_EFFECTIVE_DISTANCE_ALPHABET_SIZE];
+        let mut pos: usize = position.wrapping_sub(last_insert_len);
+        for cmd in &commands[..num_commands] {
+            let inslength: usize = cmd.insert_len_ as usize;
+            let copylength: usize = cmd.copy_len() as usize;
+            let distcode: usize = (cmd.dist_prefix_ as i32 & 0x03ff) as usize;
+            let cmdcode: usize = cmd.cmd_prefix_ as usize;
+            histogram_cmd[cmdcode] = histogram_cmd[cmdcode].wrapping_add(1);
+            if cmdcode >= 128usize {
+                histogram_dist[distcode] = histogram_dist[distcode].wrapping_add(1);
+            }
+            for j in 0usize..inslength {
+                let b = ringbuffer[(pos.wrapping_add(j) & ringbuffer_mask)] as usize;
+                histogram_literal[b] = histogram_literal[b].wrapping_add(1);
+            }
+            pos = pos.wrapping_add(inslength.wrapping_add(copylength));
+        }
+        let mut m = crate::enc::manchego::ZopfliModel::default();
+        SetCost(&histogram_literal[..], BROTLI_NUM_LITERAL_SYMBOLS, true, &mut m.literal);
+        SetCost(&histogram_cmd[..], BROTLI_NUM_COMMAND_SYMBOLS, false, &mut m.cmd);
+        SetCost(&histogram_dist[..], self.distance_histogram_size as usize, false, &mut m.dist);
+        let mut min_cost_cmd: floatX = kInfinity;
+        for c in m.cmd.iter() {
+            min_cost_cmd = min_cost_cmd.min(*c);
+        }
+        m.min_cmd = min_cost_cmd;
+        m
+    }
+
     /// Manchego: each position's literal cost (the differences of the running sums).
     fn literal_costs_per_position(&self, out: &mut [floatX]) {
         let sums = self.literal_costs_.slice();
@@ -1731,7 +1796,10 @@ where
         for i in 0usize..params.zopfli_passes {
             BrotliInitZopfliNodes(nodes.slice_mut(), node_count);
             if i == 0usize {
-                model.set_from_literal_costs(position, ringbuffer, ringbuffer_mask);
+                match crate::enc::manchego::start_model() {
+                    Some(m) => model.set_from_model(&m, position, ringbuffer, ringbuffer_mask),
+                    None => model.set_from_literal_costs(position, ringbuffer, ringbuffer_mask),
+                }
             } else {
                 let old_cmd = model.cost_cmd_;
                 let mut old_dist = [0.0 as floatX; BROTLI_MAX_EFFECTIVE_DISTANCE_ALPHABET_SIZE];
@@ -1859,6 +1927,16 @@ where
                     c.commands.push(cs);
                 });
             }
+        }
+        if crate::enc::manchego::fit_wanted() {
+            crate::enc::manchego::set_fitted(model.fit_model(
+                position,
+                ringbuffer,
+                ringbuffer_mask,
+                commands,
+                num_commands.wrapping_sub(orig_num_commands),
+                orig_last_insert_len,
+            ));
         }
         model.cleanup(alloc);
         <Alloc as Allocator<floatX>>::free_cell(alloc, old_literals);

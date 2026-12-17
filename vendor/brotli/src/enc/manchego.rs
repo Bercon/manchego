@@ -215,3 +215,78 @@ pub(crate) fn hash(values: &[u64]) -> u64 {
     }
     h
 }
+
+/// S2: a Zopfli cost model independent of the page: the costs of each literal byte, command
+/// symbol and distance symbol (the model's literal costs per position follow from the page's
+/// bytes). Fitted to a call's last pass's commands (`fit_next`), and the first pass's model of
+/// later calls (`set_start_model`) instead of the literal estimate and static costs.
+#[derive(Clone, Copy, PartialEq)]
+pub struct ZopfliModel {
+    pub literal: [super::util::floatX; 256],
+    pub cmd: [super::util::floatX; 704],
+    pub dist: [super::util::floatX; 544],
+    pub min_cmd: super::util::floatX,
+}
+
+impl core::fmt::Debug for ZopfliModel {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        write!(f, "ZopfliModel {{ min_cmd: {} }}", self.min_cmd)
+    }
+}
+
+impl Default for ZopfliModel {
+    fn default() -> Self {
+        ZopfliModel { literal: [0.0; 256], cmd: [0.0; 704], dist: [0.0; 544], min_cmd: 0.0 }
+    }
+}
+
+#[cfg(feature = "std")]
+std::thread_local! {
+    static START_MODEL: core::cell::Cell<Option<ZopfliModel>> = const { core::cell::Cell::new(None) };
+    static FIT: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+    static FITTED: core::cell::Cell<Option<ZopfliModel>> = const { core::cell::Cell::new(None) };
+}
+
+/// S2: the first Zopfli pass of this thread's quality-11 calls starts from this model (None:
+/// stock's literal estimate and static costs).
+pub fn set_start_model(model: Option<ZopfliModel>) {
+    #[cfg(feature = "std")]
+    START_MODEL.with(|m| m.set(model));
+    let _ = model;
+}
+
+pub(crate) fn start_model() -> Option<ZopfliModel> {
+    #[cfg(feature = "std")]
+    return START_MODEL.with(|m| m.get());
+    #[cfg(not(feature = "std"))]
+    None
+}
+
+/// S2: whether this thread's quality-11 calls fit a model to their last pass's commands
+/// (`take_fitted`).
+pub fn fit_next(on: bool) {
+    #[cfg(feature = "std")]
+    FIT.with(|f| f.set(on));
+    let _ = on;
+}
+
+pub(crate) fn fit_wanted() -> bool {
+    #[cfg(feature = "std")]
+    return FIT.with(|f| f.get());
+    #[cfg(not(feature = "std"))]
+    false
+}
+
+pub(crate) fn set_fitted(model: ZopfliModel) {
+    #[cfg(feature = "std")]
+    FITTED.with(|f| f.set(Some(model)));
+    let _ = model;
+}
+
+/// S2: the model the last call fitted (with `fit_next`), taken.
+pub fn take_fitted() -> Option<ZopfliModel> {
+    #[cfg(feature = "std")]
+    return FITTED.with(|f| f.take());
+    #[cfg(not(feature = "std"))]
+    None
+}
