@@ -467,11 +467,27 @@ pub struct ExperimentalConfig {
     /// S2: the walks cost candidates with this many Zopfli passes from a cost model fitted to the
     /// walk's best at each mid-walk polish; 0 off
     pub fixed_model_passes: usize,
+    /// the parts of a walk, a quick polish between each two (P1; docs/TODO.md)
+    pub walk_parts: usize,
+    /// the mid-walk polishes' rounds; 0: until none helps (P1)
+    pub mid_polish_rounds: usize,
+    /// a mid-walk polish when a walk's best hasn't improved for this many steps; 0: off (P1)
+    pub stagnation_polish: usize,
+    /// with stagnation_polish: walk_parts counts the polishes rather than capping a part (P1)
+    pub stagnation_count: bool,
 }
 
 impl Default for ExperimentalConfig {
     fn default() -> ExperimentalConfig {
-        ExperimentalConfig { restart: 0, strains: 0, strain_share: 0.0, fixed_model_passes: 0 }
+        ExperimentalConfig { restart: 0, strains: 0, strain_share: 0.0, fixed_model_passes: 0, walk_parts: 4, mid_polish_rounds: 0, stagnation_polish: 0, stagnation_count: false }
+    }
+}
+
+impl ExperimentalConfig {
+    /// Whether the walks polish part way (run_walk): not with restarts, and only with more than
+    /// one part or with a polish on stagnation that a part's length caps.
+    pub fn mid_polishes(&self) -> bool {
+        self.restart == 0 && (self.walk_parts > 1 || (self.stagnation_polish > 0 && !self.stagnation_count))
     }
 }
 
@@ -1063,6 +1079,22 @@ impl Project {
         if !(0.0..=1.0).contains(&x.strain_share) {
             return Err(format!("experimental.strain_share {}: 0 (1 / strains) up to 1", x.strain_share));
         }
+        let d = ExperimentalConfig::default();
+        if x.walk_parts == 0 {
+            return Err("experimental.walk_parts: at least 1".into());
+        }
+        if x.restart > 0 && (x.walk_parts != d.walk_parts || x.stagnation_polish > 0) {
+            return Err("experimental.walk_parts, stagnation_polish: the walks' parts, and experimental.restart has none".into());
+        }
+        if x.stagnation_count && x.stagnation_polish == 0 {
+            return Err("experimental.stagnation_count: only with experimental.stagnation_polish".into());
+        }
+        if x.stagnation_count && x.walk_parts == 1 {
+            return Err("experimental.stagnation_count with walk_parts 1: no polishes to count".into());
+        }
+        if !x.mid_polishes() && x.mid_polish_rounds != d.mid_polish_rounds {
+            return Err("experimental.mid_polish_rounds: the walks have no mid-walk polishes (walk_parts 1)".into());
+        }
         cfg.export.check()?;
         cfg.brotli.check()?;
         let (js_part, js) = (js_part.clone(), root.join(js_file));
@@ -1526,6 +1558,9 @@ mod tests {
             ("search: {queue: 0}", "search: queue, walks and threads are at least 1"),
             ("experimental: {strains: 3}", "experimental.strains: only with experimental.restart"),
             ("experimental: {strain_share: 2}", "experimental.strain_share 2"),
+            ("experimental: {walk_parts: 0}", "experimental.walk_parts: at least 1"),
+            ("experimental: {stagnation_count: true}", "experimental.stagnation_count: only with"),
+            ("experimental: {walk_parts: 1, mid_polish_rounds: 1}", "experimental.mid_polish_rounds: the walks have no"),
             ("js: {main: i.js, music: m.js}", "js: one script part"),
             ("js: {Main: i.js}", "js.Main: part names"),
             ("budget: 0", "budget: more than 0"),

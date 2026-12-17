@@ -83,6 +83,18 @@ pub struct Options {
     /// a walk's slot on the shared progress board (run_walks): the board, the walk, and the steps
     /// done before this run (restart episodes)
     pub board: Option<(Arc<Board>, usize, usize)>,
+    /// the parts of a walk (run_walk): a quick polish between each two (experimental.walk_parts)
+    pub walk_parts: usize,
+    /// the mid-walk polishes' rounds (experimental.mid_polish_rounds); 0: until none helps
+    pub mid_polish_rounds: usize,
+    /// a mid-walk polish when the walk's best hasn't improved for this many steps (experimental.
+    /// stagnation_polish; 0: off); a part still ends after its share of the steps at the latest
+    pub stagnation_polish: usize,
+    /// with stagnation_polish: parts end only on stagnation, and walk_parts counts them (at most
+    /// walk_parts - 1 polishes), instead of capping each part's steps
+    pub stagnation_count: bool,
+    /// `run` ends when its best hasn't improved for this many steps (0: never; run_walk sets it)
+    pub stagnant: usize,
 }
 
 /// The walks' progress, for run_walks' status line: per walk its steps and best cost.
@@ -120,6 +132,11 @@ impl Default for Options {
             clone_names: false,
             walks: 1,
             board: None,
+            walk_parts: 4,
+            mid_polish_rounds: 0,
+            stagnation_polish: 0,
+            stagnation_count: false,
+            stagnant: 0,
         }
     }
 }
@@ -370,6 +387,9 @@ pub fn run(state: SearchState, pool: &Pool, o: &Options) -> Run {
         if o.restart > 0 && g - last_improved >= o.restart {
             break;
         }
+        if o.stagnant > 0 && g - last_improved >= o.stagnant {
+            break;
+        }
     }
     if o.progress {
         eprintln!();
@@ -484,26 +504,32 @@ pub fn run_walks(starts: &[SearchState], o: &Options, pool_of: &(dyn Fn(usize) -
     (runs, best)
 }
 
-/// The parts of a walk (run_walk): a quick polish between each two.
-const WALK_PARTS: usize = 4;
-
-/// One walk: `run_restarts` for a quarter of the steps (WALK_PARTS), then the quick polish of its
-/// best, then the next quarter from the polished state (on a seed of its own), and so on, as one
-/// Run. The polish takes the walk to the bottom of its funnel for the single changes, where the
-/// walk's moves rarely get on their own; from there it goes on further than it would have without
-/// (docs/EXPERIMENTS.md). Not with restarts or without a step count. The polish is the same on any
-/// number of threads, so a walk gives the same alone as among others.
+/// One walk: `run_restarts` for a quarter of the steps (Options::walk_parts, 4), then the quick
+/// polish of its best, then the next quarter from the polished state (on a seed of its own), and
+/// so on, as one Run. The polish takes the walk to the bottom of its funnel for the single
+/// changes, where the walk's moves rarely get on their own; from there it goes on further than it
+/// would have without (docs/EXPERIMENTS.md). Not with restarts or without a step count. The polish
+/// is the same on any number of threads, so a walk gives the same alone as among others. With
+/// stagnation_polish a part also ends when its best stalls (and with stagnation_count only then).
 pub fn run_walk(state: SearchState, pool: &Pool, o: &Options) -> Run {
-    let parts = WALK_PARTS;
+    let parts = o.walk_parts.max(1);
     let at = o.steps / parts;
     if o.restart > 0 || at == 0 {
         return run_restarts(state, pool, o);
     }
+    let stagnation = o.stagnation_polish > 0;
+    // with stagnation_count, a part ends only when its best stalls, and only parts - 1 do
+    let stagnant = |polishes: usize| if stagnation && (!o.stagnation_count || polishes + 1 < parts) { o.stagnation_polish } else { 0 };
     let began = Instant::now();
     let mut first = o.clone();
-    first.steps = at;
+    first.steps = if stagnation && o.stagnation_count { o.steps } else { at };
+    first.stagnant = stagnant(0);
     let mut r = run_restarts(state, pool, &first);
-    for k in 1..parts {
+    let mut k = 1;
+    loop {
+        if (stagnation && r.steps >= o.steps) || (!stagnation && k >= parts) {
+            break;
+        }
         // a part's end is a checkpoint only where the steps make one
         if r.checkpoints.last().is_some_and(|c| c.0 == r.steps) && (o.checkpoint_every == 0 || !r.steps.is_multiple_of(o.checkpoint_every)) {
             r.checkpoints.pop();
@@ -512,10 +538,19 @@ pub fn run_walk(state: SearchState, pool: &Pool, o: &Options) -> Run {
             return r;
         }
         let mut s = r.best.clone();
-        crate::search::polish::polish(&mut s, pool.cost.as_ref(), pool.threads, false);
+        let po = crate::search::polish::PolishOptions { rounds: o.mid_polish_rounds, ..Default::default() };
+        crate::search::polish::polish_with(&mut s, pool.cost.as_ref(), pool.threads, &po);
         pool.cost.refit(&mut s);
         let mut next = o.clone();
-        next.steps = if k + 1 == parts { o.steps - r.steps } else { at };
+        next.steps = if stagnation {
+            let rest = o.steps - r.steps;
+            if o.stagnation_count { rest } else { at.min(rest) }
+        } else if k + 1 == parts {
+            o.steps - r.steps
+        } else {
+            at
+        };
+        next.stagnant = stagnant(k);
         next.seed = o.seed.wrapping_add(0x9e37_79b9_7f4a_7c15u64.wrapping_mul(k as u64));
         if let Some((b, i, before)) = &o.board {
             next.board = Some((b.clone(), *i, before + r.steps));
@@ -533,6 +568,7 @@ pub fn run_walk(state: SearchState, pool: &Pool, o: &Options) -> Run {
         // each part starts from the polished best, so it ends at or below the one before
         r.best = r2.best;
         r.best_cost = r2.best_cost;
+        k += 1;
     }
     r.seconds = began.elapsed().as_secs_f64();
     r

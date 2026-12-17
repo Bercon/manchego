@@ -14,7 +14,7 @@ All of manchego's settings in one place: the keys of the project file (`manchego
 - [opt](#opt): `js.*`, `html.minify`, `skip_passes`, `skip_moves`, `keep_short_names`, `short_name_release`, `group_local_names`, `local_group_moves`, `clone_names`, `literal_spellings`, `webgl_aliases`
 - [brotli](#brotli): `zopfli_passes`, `zopfli_candidates`, `refine_iterations`; the experiments `splitter_rounds`, `splitter_seed`, `keep_best_pass`, `zopfli_damping`, `context_literal_costs`, `context_map_search`
 - [search](#search): `steps`, `seed`, `walks`, `queue`, `threads`, `polish`
-- [experimental](#experimental): `restart`, `strains`, `strain_share`, `fixed_model_passes`
+- [experimental](#experimental): `restart`, `strains`, `strain_share`, `fixed_model_passes`, `walk_parts`, `mid_polish_rounds`, `stagnation_polish`, `stagnation_count`
 - [export](#export): the `export` section, `--export`, `--video`, `--audio`, `--no-audio`, `--export-frames`, `--headed`, `--chrome`
 - [parameters.yaml](#parametersyaml): `constants`, `tokens`
 - [Index](#index)
@@ -491,6 +491,19 @@ With `strains: S`, each round after the first searches S strains of the best sta
 ### `experimental.fixed_model_passes`
 
 Off by default (`0`). At each of a walk's quick polishes (after its first quarter of steps, and each later one), the walk fits a Zopfli cost model to its polished best: what each literal byte, command symbol and distance symbol cost in the parse of the encoder's last pass. Until the next polish the walk costs candidates with this many Zopfli passes from that model, instead of the encoder's own passes (`brotli.zopfli_passes`) from its literal estimate. One pass is cheaper than three, and the model fits pages near the one it was fitted to; how well it ranks moves is what `brotli_probe fixed-model` measures. The model is part of the cost cache's key, and checkpoints store each walk's model, so a resume costs the walks as they were costed. After the walks each walk's best is costed again with the encoder, and the choice of the walk, the polish and the written file use the encoder as always. Not with `--no-search`.
+The settings below are the capabilities of the experiments in [TODO.md](TODO.md) (the item id in brackets), for `tools/arms_bench.py`'s arms. Each is off by default (or at today's value), so the pages stay byte for byte the same without them; each is an error where it would change nothing.
+
+### `experimental.walk_parts`, `.mid_polish_rounds`, `.stagnation_polish`, `.stagnation_count` (P1)
+
+The mid-walk polishes. A walk runs in `walk_parts` parts (default `4`): after each part but the last it quick-polishes its best and goes on from the polished state with a fresh acceptance history. `1` is a walk without mid-walk polishes; 8 or 16 polish more often.
+
+- `mid_polish_rounds` (default `0`: until none helps): at most this many rounds in each mid-walk polish; `1` is a one-round (depth-limited) polish. The final polish is unchanged.
+- `stagnation_polish: S` (default `0`, off): a part also ends, and the polish runs, when the walk's best hasn't improved for S steps; a part still ends after its share of the steps (steps / `walk_parts`) at the latest.
+- `stagnation_count: true` (with `stagnation_polish`): parts end only on stagnation, and `walk_parts` counts them instead: at most `walk_parts` - 1 polishes, the last part runs to the end.
+
+Errors: `walk_parts` 0; these with `experimental.restart` (whose walks have no parts); `stagnation_count` without `stagnation_polish` or with `walk_parts: 1`; `mid_polish_rounds` without mid-walk polishes.
+
+Arms: `python tools/arms_bench.py --out target/arms/p1 --arm base= --arm parts8="--experimental.walk_parts 8" --arm parts16="--experimental.walk_parts 16" --arm parts8r1="--experimental.walk_parts 8 --experimental.mid_polish_rounds 1" --steps 20k`, and polish on stagnation `--arm stag1k="--experimental.stagnation_polish 1000"`, `--arm stag3k="--experimental.stagnation_polish 3000"`.
 
 ## export
 
@@ -626,6 +639,7 @@ One token has one value. When the shaders and the script need different values, 
 | `search.polish` (`--polish`, `--no-polish`) | `auto` | [search](#searchpolish) |
 | `experimental.restart`, `.strains`, `.strain_share` | off | [experimental](#experimentalrestart-experimentalstrains-experimentalstrain_share) |
 | `experimental.fixed_model_passes` | off | [experimental](#experimentalfixed_model_passes) |
+| `experimental.walk_parts`, `.mid_polish_rounds`, `.stagnation_polish`, `.stagnation_count` | `4`, `0`, `0`, `false` | [experimental](#experimentalwalk_parts-mid_polish_rounds-stagnation_polish-stagnation_count-p1) |
 | `export.type`, `.fps`, `.duration`, `.width`, `.height`, `.start`, `.clock` | `intro`, `60`, audio length, `1920`, `1080`, `audio`, `chrome` | [export](#the-export-section) |
 | `--export`, `--video`, `--audio`, `--no-audio` | off | [export](#--export-dir) |
 | `--export-frames`, `--headed`, `--chrome` | off | [export](#--export-frames-list) |

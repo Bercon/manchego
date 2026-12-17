@@ -169,19 +169,48 @@ pub fn apply(state: &mut SearchState, mv: Move) -> Move {
 /// orders, and relocations), so the wide polish ends where the single changes alone would, or
 /// lower. The wide moves are many (pairs), so that polish takes about as long as a 20k search.
 pub fn polish(state: &mut SearchState, cost: &dyn CostFn, threads: usize, wide: bool) -> usize {
-    let c = descend(state, cost, threads, false, false);
-    if wide {
-        descend(state, cost, threads, true, false)
+    polish_with(state, cost, threads, &PolishOptions { wide, ..PolishOptions::default() }).cost
+}
+
+/// How a polish runs (polish_with). The default is `polish`'s quick polish.
+#[derive(Clone, Debug, Default)]
+pub struct PolishOptions {
+    /// the wide moves too, after the single changes alone (polish's `wide`)
+    pub wide: bool,
+    /// at most this many rounds in each descent (experimental.mid_polish_rounds); 0: until none
+    /// helps
+    pub rounds: usize,
+}
+
+/// A polish's outcome: the final cost, and the moves of the descent's last round with their
+/// costs (each made alone on the state that round started from; usize::MAX: not valid there).
+pub struct Polished {
+    pub cost: usize,
+    pub last: Vec<(Move, usize)>,
+}
+
+/// `polish` with its options.
+pub fn polish_with(state: &mut SearchState, cost: &dyn CostFn, threads: usize, o: &PolishOptions) -> Polished {
+    let p = descend_with(state, cost, threads, false, false, o);
+    if o.wide {
+        descend_with(state, cost, threads, true, false, o)
     } else {
-        c
+        p
     }
 }
 
 /// Greedy descent: every change costed at once, then the improving ones made best first, each
 /// kept only if the cost still falls with the ones before it; until none helps.
 fn descend(state: &mut SearchState, cost: &dyn CostFn, threads: usize, wide: bool, groups_only: bool) -> usize {
+    descend_with(state, cost, threads, wide, groups_only, &PolishOptions::default()).cost
+}
+
+/// `descend` with a polish's options (a round limit).
+fn descend_with(state: &mut SearchState, cost: &dyn CostFn, threads: usize, wide: bool, groups_only: bool, o: &PolishOptions) -> Polished {
     let mut best = cost.cost(state);
+    let mut round = 0;
     loop {
+        round += 1;
         let mut ms = if groups_only { group_moves_of(state) } else { moves(state) };
         if wide {
             let pairs: Vec<Move> = state.pair_moves().into_iter().map(|(k, i, j)| Move::Pair(k, i, j)).collect();
@@ -200,8 +229,8 @@ fn descend(state: &mut SearchState, cost: &dyn CostFn, threads: usize, wide: boo
         let order: Vec<usize> = improving.into_iter().map(|(_, k)| k).collect();
         let before = best;
         best = keep_improving(state, cost, threads, &ms, &order, best);
-        if best == before {
-            return best;
+        if best == before || (o.rounds > 0 && round >= o.rounds) {
+            return Polished { cost: best, last: ms.into_iter().zip(costs).collect() };
         }
     }
 }

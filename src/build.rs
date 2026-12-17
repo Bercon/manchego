@@ -543,6 +543,10 @@ pub fn search_options(project: &Project) -> SearchOptions {
     o.restart = x.restart;
     o.strains = x.strains;
     o.strain_share = x.strain_share;
+    o.walk_parts = x.walk_parts;
+    o.mid_polish_rounds = x.mid_polish_rounds;
+    o.stagnation_polish = x.stagnation_polish;
+    o.stagnation_count = x.stagnation_count;
     o.wide_polish = s.polish.wide(s.steps);
     o.auto_polish = s.polish == crate::project::Polish::Auto && o.wide_polish;
     o
