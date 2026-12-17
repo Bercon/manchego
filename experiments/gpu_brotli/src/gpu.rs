@@ -2,10 +2,11 @@
 
 use crate::enc::{HSIZE, K, Params};
 use std::time::Instant;
-use wgpu::util::DeviceExt;
 
 pub const SHADER: &str = include_str!("shader.wgsl");
 const WG: u32 = 64;
+/// The most arena memory a batch uses at once.
+const ARENA_BUDGET: u64 = 20 << 30;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -53,6 +54,10 @@ pub struct Batch {
     pub chunks: usize,
     /// split mode, timed: seconds in chain, match, parse, emit (summed over the chunks)
     pub stage_seconds: [f64; 4],
+    /// packing and uploading the pages, until the first dispatch is recorded
+    pub upload_seconds: f64,
+    /// from the submit to the results read back
+    pub wait_seconds: f64,
 }
 
 /// How a batch is dispatched.
@@ -160,112 +165,96 @@ impl Gpu {
         // a binding's byte offsets must fit in u32 words of the shader's indices too
         let max_bind = (self.limits.max_storage_buffer_binding_size as u64).min(self.limits.max_buffer_size).min(1 << 31);
         let per_chunk = ((max_bind / (aw as u64 * 4)) as usize).min((max_bind / (ow as u64 * 4)) as usize).min(pages.len()).max(1);
-        // pages packed into words
-        let mut data: Vec<u32> = Vec::new();
-        let mut info: Vec<u32> = Vec::new();
+        // pages packed into words, each from a word boundary
+        let mut data: Vec<u8> = Vec::with_capacity(pages.iter().map(|x| x.len() + 3).sum::<usize>() + 4);
+        let mut info: Vec<u32> = Vec::with_capacity(2 * pages.len());
         for pg in pages {
-            info.push(data.len() as u32);
+            info.push((data.len() / 4) as u32);
             info.push(pg.len() as u32);
-            for c in pg.chunks(4) {
-                let mut w = [0u8; 4];
-                w[..c.len()].copy_from_slice(c);
-                data.push(u32::from_le_bytes(w));
-            }
+            data.extend_from_slice(pg);
+            data.resize(data.len().div_ceil(4) * 4, 0);
         }
-        data.push(0);
+        data.extend_from_slice(&[0; 4]);
         let dev = &self.device;
-        let data_b = dev.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("data"),
-            contents: bytemuck::cast_slice(&data),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
-        let info_b = dev.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("info"),
-            contents: bytemuck::cast_slice(&info),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
-        let uni_b = self.buffer(0, "params", 32, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
-        let arena_b = self.buffer(1, "arena", per_chunk as u64 * aw as u64 * 4, wgpu::BufferUsages::STORAGE);
-        let out_bytes = per_chunk as u64 * ow as u64 * 4;
-        let out_b = self.buffer(2, "out", out_bytes, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
-        let read_b = self.buffer(3, "readback", pages.len() as u64 * ow as u64 * 4, wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST);
-        let bg = dev.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &self.pipeline.get_bind_group_layout(0),
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: uni_b.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: data_b.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: info_b.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 3, resource: arena_b.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 4, resource: out_b.as_entire_binding() },
-            ],
-        });
-        let mut chunks = 0;
-        let mut stage_seconds = [0.0; 4];
-        let mut first = 0;
-        while first < pages.len() {
-            let n = per_chunk.min(pages.len() - first);
-            let u = Uniform {
-                npages: n as u32,
-                flags: p.flags(),
-                maxn,
-                arena_words: aw,
-                out_words: ow,
-                write: write as u32,
-                first: first as u32,
-                _p: 0,
-            };
+        let data_b = self.buffer(1000, "data", data.len() as u64, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
+        let info_b = self.buffer(1001, "info", info.len() as u64 * 4, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
+        self.queue.write_buffer(&data_b, 0, &data);
+        self.queue.write_buffer(&info_b, 0, bytemuck::cast_slice(&info));
+        let read_b = self.buffer(0, "readback", pages.len() as u64 * ow as u64 * 4, wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST);
+        // chunks of equal size, each with its own arena, out and params buffers, so that their
+        // dispatches can run at once; at most ARENA_BUDGET bytes of arenas, slots reused beyond
+        let nch = pages.len().div_ceil(per_chunk);
+        let per = pages.len().div_ceil(nch);
+        let slots = ((ARENA_BUDGET / (per as u64 * aw as u64 * 4)) as usize).clamp(1, nch);
+        let mut groups_of = Vec::new();
+        for k in 0..nch {
+            let first = k * per;
+            let n = per.min(pages.len() - first);
+            let sl = k % slots;
+            let uni_b = self.buffer(1 + 3 * sl, "params", 32, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
+            let arena_b = self.buffer(2 + 3 * sl, "arena", per as u64 * aw as u64 * 4, wgpu::BufferUsages::STORAGE);
+            let out_b = self.buffer(3 + 3 * sl, "out", per as u64 * ow as u64 * 4, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
+            let u = Uniform { npages: n as u32, flags: p.flags(), maxn, arena_words: aw, out_words: ow, write: write as u32, first: first as u32, _p: 0 };
             self.queue.write_buffer(&uni_b, 0, bytemuck::bytes_of(&u));
-            let groups = (n as u32).div_ceil(WG);
-            if mode == Mode::Fused {
-                let mut enc = dev.create_command_encoder(&Default::default());
-                {
-                    let mut pass = enc.begin_compute_pass(&Default::default());
-                    pass.set_pipeline(&self.pipeline);
-                    pass.set_bind_group(0, &bg, &[]);
-                    pass.dispatch_workgroups(groups, 1, 1);
-                }
-                self.queue.submit([enc.finish()]);
-            } else {
-                let wg = matches!(mode, Mode::Wg | Mode::WgTimed);
-                let timed = matches!(mode, Mode::SplitTimed | Mode::WgTimed);
-                for k in 0..4 {
-                    let st = if k == 2 && wg { &self.stages[4] } else { &self.stages[k] };
-                    let ts = Instant::now();
-                    let mut enc = dev.create_command_encoder(&Default::default());
-                    {
-                        let mut pass = enc.begin_compute_pass(&Default::default());
-                        pass.set_pipeline(st);
-                        pass.set_bind_group(0, &bg, &[]);
-                        if k == 1 {
-                            let (y, z) = if n > 65535 { (65535, (n as u32).div_ceil(65535)) } else { (n as u32, 1) };
-                            pass.dispatch_workgroups(maxn.div_ceil(WG), y, z);
-                        } else if k == 2 && wg {
-                            let (x, y) = if n > 65535 { (65535, (n as u32).div_ceil(65535)) } else { (n as u32, 1) };
-                            pass.dispatch_workgroups(x, y, 1);
-                        } else {
-                            pass.dispatch_workgroups(groups, 1, 1);
-                        }
-                    }
-                    self.queue.submit([enc.finish()]);
-                    if timed {
-                        dev.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-                        stage_seconds[k] += ts.elapsed().as_secs_f64();
+            let bg = dev.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &self.pipeline.get_bind_group_layout(0),
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: uni_b.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: data_b.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 2, resource: info_b.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 3, resource: arena_b.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 4, resource: out_b.as_entire_binding() },
+                ],
+            });
+            groups_of.push((first, n, bg, out_b));
+        }
+        let mut stage_seconds = [0.0; 4];
+        let upload_seconds = t.elapsed().as_secs_f64();
+        let tw = Instant::now();
+        let wg = matches!(mode, Mode::Wg | Mode::WgTimed);
+        let timed = matches!(mode, Mode::SplitTimed | Mode::WgTimed);
+        let stages: Vec<(&wgpu::ComputePipeline, usize)> = if mode == Mode::Fused {
+            vec![(&self.pipeline, 9)]
+        } else {
+            (0..4).map(|k| (if k == 2 && wg { &self.stages[4] } else { &self.stages[k] }, k)).collect()
+        };
+        let mut enc = dev.create_command_encoder(&Default::default());
+        for &(st, k) in &stages {
+            let ts = Instant::now();
+            {
+                let mut pass = enc.begin_compute_pass(&Default::default());
+                pass.set_pipeline(st);
+                for (_, n, bg, _) in &groups_of {
+                    let n = *n as u32;
+                    pass.set_bind_group(0, bg, &[]);
+                    let (y, z) = if n > 65535 { (65535, n.div_ceil(65535)) } else { (n, 1) };
+                    if k == 1 {
+                        pass.dispatch_workgroups(maxn.div_ceil(WG), y, z);
+                    } else if k == 2 && wg {
+                        pass.dispatch_workgroups(y, z, 1);
+                    } else {
+                        pass.dispatch_workgroups(n.div_ceil(WG), 1, 1);
                     }
                 }
             }
-            let mut enc = dev.create_command_encoder(&Default::default());
-            enc.copy_buffer_to_buffer(&out_b, 0, &read_b, first as u64 * ow as u64 * 4, n as u64 * ow as u64 * 4);
-            self.queue.submit([enc.finish()]);
-            // one chunk at a time: the arena and out buffers are reused
-            dev.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-            first += n;
-            chunks += 1;
+            if timed {
+                self.queue.submit([enc.finish()]);
+                dev.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+                stage_seconds[k] += ts.elapsed().as_secs_f64();
+                enc = dev.create_command_encoder(&Default::default());
+            }
         }
+        for (first, n, _, out_b) in &groups_of {
+            enc.copy_buffer_to_buffer(out_b, 0, &read_b, *first as u64 * ow as u64 * 4, *n as u64 * ow as u64 * 4);
+        }
+        self.queue.submit([enc.finish()]);
+        let chunks = nch;
         let slice = read_b.slice(..pages.len() as u64 * ow as u64 * 4);
         slice.map_async(wgpu::MapMode::Read, |r| r.unwrap());
         dev.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         let words: Vec<u32> = bytemuck::cast_slice(&slice.get_mapped_range().unwrap()).to_vec();
+        let wait_seconds = tw.elapsed().as_secs_f64();
         read_b.unmap();
         let mut bits = Vec::with_capacity(pages.len());
         let mut streams = Vec::new();
@@ -280,6 +269,6 @@ impl Gpu {
                 streams.push(s);
             }
         }
-        Batch { bits, streams, seconds: t.elapsed().as_secs_f64(), chunks, stage_seconds }
+        Batch { bits, streams, seconds: t.elapsed().as_secs_f64(), chunks, stage_seconds, upload_seconds, wait_seconds }
     }
 }
