@@ -351,9 +351,10 @@ pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o:
                 .iter()
                 .enumerate()
                 .map(|(i, r)| {
-                    let (_, seconds, cost, s) = &r.checkpoints[k];
+                    let (_, seconds, cost, s, (cur_cost, cur)) = &r.checkpoints[k];
                     let state = crate::search::checkpoint::save_state(&setup.start, s)?;
-                    Ok(crate::search::checkpoint::SavedWalk { seed: so.seed.wrapping_add(i as u64), cost: *cost, seconds: *seconds, state })
+                    let current = Some(crate::search::checkpoint::SavedCurrent { cost: *cur_cost, state: crate::search::checkpoint::save_state(&setup.start, cur)? });
+                    Ok(crate::search::checkpoint::SavedWalk { seed: so.seed.wrapping_add(i as u64), cost: *cost, seconds: *seconds, state, current })
                 })
                 .collect::<Result<Vec<_>>>()?;
             let c = crate::search::checkpoint::Checkpoint { step, unit, walks };

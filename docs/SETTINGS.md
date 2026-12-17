@@ -86,7 +86,7 @@ The details go to `data/build.log`: each rewrite of the measured shader passes, 
 
 ### `--checkpoints DIR`, `--checkpoint-every N`, `--resume FILE`
 
-For developing the search and the polish, not for normal builds. `--checkpoints DIR` writes every walk's best state to `DIR/step_<N>.json` at the end of the walks, and with `--checkpoint-every N` (`25k`) also every N steps. `--resume FILE` starts the walks from a checkpoint's walks instead of the search's start (walk i from the checkpoint's walk i); with `--steps 0` there are no walks, only the polish of the checkpoint's walks.
+For developing the search and the polish, not for normal builds. `--checkpoints DIR` writes every walk's best state to `DIR/step_<N>.json` at the end of the walks, and with `--checkpoint-every N` (`25k`) also every N steps. Each walk's current state (DLAS's, which drifts on ties between improvements) is saved beside its best, with its cost (`current`); a resume uses the best, and checkpoints without `current` (older ones) load as before. `--resume FILE` starts the walks from a checkpoint's walks instead of the search's start (walk i from the checkpoint's walk i); with `--steps 0` there are no walks, only the polish of the checkpoint's walks.
 
 A matured state is a quick start for trying a feature that works on such states, such as a final polish: one long build with checkpoints, and then each try takes only the time of the feature. It shows what a feature does to a matured state, not how fast the search would reach it.
 

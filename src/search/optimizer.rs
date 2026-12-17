@@ -274,10 +274,14 @@ pub struct Run {
     pub times: Vec<f64>,
     pub steps: usize,
     pub seconds: f64,
-    /// with Options::checkpoints: (step, seconds, best cost, best state) every
-    /// Options::checkpoint_every steps and at the end
-    pub checkpoints: Vec<(usize, f64, usize, SearchState)>,
+    /// with Options::checkpoints: (step, seconds, best cost, best state, (current cost, current
+    /// state)) every Options::checkpoint_every steps and at the end
+    pub checkpoints: Vec<Checkpointed>,
 }
+
+/// A walk at a checkpoint (Run::checkpoints): (step, seconds, best cost, best state, (current
+/// cost, current state)). The current state shows the walk's drift on ties between improvements.
+pub type Checkpointed = (usize, f64, usize, SearchState, (usize, SearchState));
 
 /// One walk from `state` (see the module docs).
 pub fn run(state: SearchState, pool: &Pool, o: &Options) -> Run {
@@ -337,7 +341,7 @@ pub fn run(state: SearchState, pool: &Pool, o: &Options) -> Run {
         }
         g += 1;
         if o.checkpoints && o.checkpoint_every > 0 && g % o.checkpoint_every == 0 {
-            checkpoints.push((g, began.elapsed().as_secs_f64(), best_cost, (*best).clone()));
+            checkpoints.push((g, began.elapsed().as_secs_f64(), best_cost, (*best).clone(), (rule.current as usize, (*current).clone())));
         }
         if let Some((b, i, before)) = &o.board {
             b.steps[*i].store(before + g, Ordering::Relaxed);
@@ -374,8 +378,8 @@ pub fn run(state: SearchState, pool: &Pool, o: &Options) -> Run {
         q.get();
     }
     let best = Arc::try_unwrap(best).unwrap_or_else(|a| (*a).clone());
-    if o.checkpoints && checkpoints.last().is_none_or(|c: &(usize, f64, usize, SearchState)| c.0 != g) {
-        checkpoints.push((g, began.elapsed().as_secs_f64(), best_cost, best.clone()));
+    if o.checkpoints && checkpoints.last().is_none_or(|c: &Checkpointed| c.0 != g) {
+        checkpoints.push((g, began.elapsed().as_secs_f64(), best_cost, best.clone(), (rule.current as usize, (*current).clone())));
     }
     Run { best, best_cost, history, times, steps: g, seconds: began.elapsed().as_secs_f64(), checkpoints }
 }
@@ -493,8 +497,8 @@ pub fn run_walk(state: SearchState, pool: &Pool, o: &Options) -> Run {
             r.history.push((r.steps + step, best.min(r.best_cost), cur));
             r.times.push(offset + t);
         }
-        for (step, t, c, st) in r2.checkpoints {
-            r.checkpoints.push((r.steps + step, offset + t, c, st));
+        for (step, t, c, st, cur) in r2.checkpoints {
+            r.checkpoints.push((r.steps + step, offset + t, c, st, cur));
         }
         r.steps += r2.steps;
         // each part starts from the polished best, so it ends at or below the one before
