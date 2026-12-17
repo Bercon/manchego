@@ -353,6 +353,9 @@ pub struct SearchState {
     /// shader's declarations in one order (polish::sort_decls)
     pub shared_first: bool,
     pub decl_order: bool,
+    /// experimental.fixed_model_passes (S2): the Zopfli cost model the walk last fitted, which
+    /// costs this state's page (PageCost); None: the encoder's own passes
+    pub zopfli_model: Option<Arc<crate::compress::ZopfliModel>>,
 }
 
 fn is_swizzle_name(s: &str, lang: Lang) -> bool {
@@ -624,6 +627,7 @@ impl SearchState {
             letter_moves: 0.0,
             shared_first: false,
             decl_order: false,
+            zopfli_model: None,
         };
         state.apply_field_set();
         Ok(state)

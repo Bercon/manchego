@@ -36,6 +36,9 @@ pub struct Options {
     pub resume: Option<std::path::PathBuf>,
     /// with resume and `--steps 0`: no walks, only the polish of the checkpoint's walks
     pub polish_only: bool,
+    /// experimental.fixed_model_passes (S2): the walks cost candidates with this many Zopfli
+    /// passes from a cost model fitted at each mid-walk polish; 0 off
+    pub fixed_model_passes: usize,
     pub search: SearchOptions,
     /// the options the build was run with that matter to a rebuild (for report.html): the command
     /// line without the project file, the output folder and the export's options
@@ -52,6 +55,7 @@ impl Default for Options {
             checkpoints: None,
             resume: None,
             polish_only: false,
+            fixed_model_passes: 0,
             search: SearchOptions::default(),
             command: Vec::new(),
         }
@@ -196,6 +200,7 @@ impl SearchSetup {
             modes,
             cache: cache.then(CostCache::default),
             bits: false,
+            fixed_model_passes: 0,
         }
     }
 }
@@ -289,7 +294,8 @@ pub fn checkpoint_walks(project: &Project, path: &std::path::Path) -> Result<(Se
         let mut s = crate::search::checkpoint::load_state(&setup.start, &wk.state)?;
         let page = setup.page(&mut s);
         let bits = compress::bits_cost(&page, &[compress::Mode::Generic]);
-        if bits.div_ceil(8) != wk.cost.div_ceil(c.unit) {
+        // a walk costed with a Zopfli model (experimental.fixed_model_passes) costed otherwise
+        if wk.zopfli_model.is_none() && bits.div_ceil(8) != wk.cost.div_ceil(c.unit) {
             return Err(format!("{}: walk {k} costs {} bytes here, {} when saved", path.display(), bits.div_ceil(8), wk.cost.div_ceil(c.unit)));
         }
         states.push(s);
@@ -308,6 +314,7 @@ pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o:
     // the search and the polish cost in bits, the stream's last byte without its padding: finer
     // than bytes, so fewer moves are neutral (docs/EXPERIMENTS.md)
     search_cost.bits = true;
+    search_cost.fixed_model_passes = o.fixed_model_passes;
     let unit = 8;
     let search_cost = Arc::new(search_cost);
     // the polish costs as the search does, generic mode only (it wins on every example; the
@@ -337,6 +344,10 @@ pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o:
         starts.clear();
         for (k, wk) in c.walks.iter().enumerate() {
             let mut s = crate::search::checkpoint::load_state(&setup.start, &wk.state)?;
+            if let Some(v) = &wk.zopfli_model {
+                let m = compress::ZopfliModel::from_vec(v).ok_or_else(|| format!("{}: walk {k}'s Zopfli model doesn't fit", path.display()))?;
+                s.zopfli_model = Some(Arc::new(m));
+            }
             let got = search_cost.cost(&mut s);
             let same = if c.unit == unit { got == wk.cost } else { got.div_ceil(unit) == wk.cost.div_ceil(c.unit) };
             if !same {
@@ -355,7 +366,7 @@ pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o:
         base_step = c.step;
         crate::note!("Resumed from {}: {} walks at step {}", path.display(), starts.len(), c.step);
     }
-    let (mut runs, w) = if o.polish_only {
+    let (mut runs, mut w) = if o.polish_only {
         // the checkpoint's walks as they are, for the polish
         let runs: Vec<Run> = starts
             .into_iter()
@@ -380,13 +391,25 @@ pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o:
                 .map(|(i, r)| {
                     let (_, seconds, cost, s) = &r.checkpoints[k];
                     let state = crate::search::checkpoint::save_state(&setup.start, s)?;
-                    Ok(crate::search::checkpoint::SavedWalk { seed: so.seed.wrapping_add(i as u64), cost: *cost, seconds: *seconds, state })
+                    let zopfli_model = s.zopfli_model.as_ref().map(|m| m.to_vec());
+                    Ok(crate::search::checkpoint::SavedWalk { seed: so.seed.wrapping_add(i as u64), cost: *cost, seconds: *seconds, state, zopfli_model })
                 })
                 .collect::<Result<Vec<_>>>()?;
             let c = crate::search::checkpoint::Checkpoint { step, unit, walks };
             crate::search::checkpoint::write(&dir.join(format!("step_{step}.json")), &c)?;
         }
         crate::note!("Checkpoints: {n} written to {}", dir.display());
+    }
+    // S2: a walk's best costed with the Zopfli model it last fitted; the choice of the walk, the
+    // polish and the file need the encoder's own cost
+    if runs.iter().any(|r| r.best.zopfli_model.is_some()) {
+        for r in &mut runs {
+            if r.best.zopfli_model.take().is_some() {
+                r.best.page_key = None;
+                r.best_cost = search_cost.cost(&mut r.best);
+            }
+        }
+        w = (0..runs.len()).min_by_key(|&i| (runs[i].best_cost, i)).unwrap();
     }
     // bits back to bytes (rounded up: the bytes the stream takes); the walk's best by bits stays
     let bits: Vec<usize> = runs.iter().map(|r| r.best_cost).collect();

@@ -14,7 +14,7 @@ All of manchego's settings in one place: the keys of the project file (`manchego
 - [opt](#opt): `js.*`, `html.minify`, `skip_passes`, `skip_moves`, `keep_short_names`, `short_name_release`, `group_local_names`, `local_group_moves`, `clone_names`, `literal_spellings`, `webgl_aliases`
 - [brotli](#brotli): `zopfli_passes`, `zopfli_candidates`, `refine_iterations`; the experiments `splitter_rounds`, `splitter_seed`, `keep_best_pass`, `zopfli_damping`, `context_literal_costs`, `context_map_search`
 - [search](#search): `steps`, `seed`, `walks`, `queue`, `threads`, `polish`
-- [experimental](#experimental): `restart`, `strains`, `strain_share`
+- [experimental](#experimental): `restart`, `strains`, `strain_share`, `fixed_model_passes`
 - [export](#export): the `export` section, `--export`, `--video`, `--audio`, `--no-audio`, `--export-frames`, `--headed`, `--chrome`
 - [parameters.yaml](#parametersyaml): `constants`, `tokens`
 - [Index](#index)
@@ -487,6 +487,10 @@ With `strains: S`, each round after the first searches S strains of the best sta
 
 `restart: 4000, strains: 3` helped INCENDIUM at 30 s builds. `seed: 1, restart: 8000, strains: 3` at 300 000 steps gave its best result in the days of one long search.
 
+### `experimental.fixed_model_passes`
+
+Off by default (`0`). At each of a walk's quick polishes (after its first quarter of steps, and each later one), the walk fits a Zopfli cost model to its polished best: what each literal byte, command symbol and distance symbol cost in the parse of the encoder's last pass. Until the next polish the walk costs candidates with this many Zopfli passes from that model, instead of the encoder's own passes (`brotli.zopfli_passes`) from its literal estimate. One pass is cheaper than three, and the model fits pages near the one it was fitted to; how well it ranks moves is what `brotli_probe fixed-model` measures. The model is part of the cost cache's key, and checkpoints store each walk's model, so a resume costs the walks as they were costed. After the walks each walk's best is costed again with the encoder, and the choice of the walk, the polish and the written file use the encoder as always. Not with `--no-search`.
+
 ## export
 
 `--export DIR`, `--video FILE` and `--audio FILE.wav` record the built intro after the build, in Chrome or Edge, a frame at a time on a virtual clock. The recording is deterministic. The project's `export` section holds its settings, each overridable by path (`--export.duration 30`). Without one of the three outputs there is no export, and any other export option or override is an error. [How the recording works](#how-the-recording-works) explains the clock and its limits.
@@ -620,6 +624,7 @@ One token has one value. When the shaders and the script need different values, 
 | `search.threads` (`--threads`) | all | [search](#searchthreads) |
 | `search.polish` (`--polish`, `--no-polish`) | `auto` | [search](#searchpolish) |
 | `experimental.restart`, `.strains`, `.strain_share` | off | [experimental](#experimentalrestart-experimentalstrains-experimentalstrain_share) |
+| `experimental.fixed_model_passes` | off | [experimental](#experimentalfixed_model_passes) |
 | `export.type`, `.fps`, `.duration`, `.width`, `.height`, `.start`, `.clock` | `intro`, `60`, audio length, `1920`, `1080`, `audio`, `chrome` | [export](#the-export-section) |
 | `--export`, `--video`, `--audio`, `--no-audio` | off | [export](#--export-dir) |
 | `--export-frames`, `--headed`, `--chrome` | off | [export](#--export-frames-list) |

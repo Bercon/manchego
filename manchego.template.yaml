@@ -250,6 +250,11 @@ experimental:
     # The share randomized in a strain, above 0 and at most 1. 0: 1 / strains.
     strain_share: 0
 
+    # The walks cost candidates with this many Zopfli passes from a cost model fitted to the
+    # walk's best at each mid-walk polish (from the second quarter of the steps), instead of
+    # the encoder's own passes. The polish after the walks and the file use the encoder. 0: off.
+    fixed_model_passes: 0
+
 # manchego --export DIR or --video FILE: record the built intro in Chrome, a frame at a time on a
 # virtual clock.
 export:

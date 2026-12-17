@@ -111,11 +111,14 @@ pub struct PageCost {
     pub cache: Option<CostCache>,
     /// costs in bits (compress::bits_cost) instead of bytes: the search's finer objective
     pub bits: bool,
+    /// experimental.fixed_model_passes (S2): refit gives a state a Zopfli cost model fitted to
+    /// its page, and a state with a model costs this many passes from it; 0 off
+    pub fixed_model_passes: usize,
 }
 
 impl PageCost {
     pub fn new(templates: Vec<PageTemplate>, script: Option<Arc<ScriptNames>>) -> PageCost {
-        PageCost { templates, script, modes: compress::MODES.to_vec(), cache: Some(CostCache::default()), bits: false }
+        PageCost { templates, script, modes: compress::MODES.to_vec(), cache: Some(CostCache::default()), bits: false, fixed_model_passes: 0 }
     }
 
     /// The script's variable names for this state (empty without a script).
@@ -140,11 +143,31 @@ impl PageCost {
 }
 
 impl PageCost {
+    /// The key of a state's page: with a Zopfli cost model, the model's too (S2).
+    fn key(state: &SearchState, data: &[u8]) -> PageKey {
+        let k = page_key(data);
+        match &state.zopfli_model {
+            Some(m) => (k.0 ^ m.id, k.1 ^ m.id.rotate_left(29), k.2),
+            None => k,
+        }
+    }
+
     fn cost_of(&self, state: &mut SearchState, data: Vec<u8>, key: PageKey) -> usize {
         let parent = state.page_key.replace(key);
-        let brotli = || match self.bits {
-            true => time(Step::Brotli, || compress::bits_cost(&data, &self.modes)),
-            false => time(Step::Brotli, || compress::bytes_cost(&data, &self.modes)),
+        let model = state.zopfli_model.clone();
+        let brotli = || match (&model, self.bits) {
+            (Some(m), bits) => time(Step::Brotli, || {
+                // S2: passes from the walk's model; the encoder's other limits as set
+                let e = compress::encoder();
+                let passes = self.fixed_model_passes.max(1);
+                let streams = self.modes.iter().map(|&mode| compress::stream_from_model(&data, mode, 0, e, m, passes));
+                match bits {
+                    true => compress::bootstrapped_size(0, compress::DEFAULT) * 8 + streams.map(|s| compress::stream_bits(&s)).min().unwrap(),
+                    false => compress::bootstrapped_size(streams.map(|s| s.len()).min().unwrap(), compress::DEFAULT),
+                }
+            }),
+            (None, true) => time(Step::Brotli, || compress::bits_cost(&data, &self.modes)),
+            (None, false) => time(Step::Brotli, || compress::bytes_cost(&data, &self.modes)),
         };
         match &self.cache {
             Some(cache) => cache.get(key, parent, brotli),
@@ -156,13 +179,22 @@ impl PageCost {
 impl CostFn for PageCost {
     fn cost(&self, state: &mut SearchState) -> usize {
         let data = self.page(state);
-        let key = time(Step::Key, || page_key(&data));
+        let key = time(Step::Key, || PageCost::key(state, &data));
         self.cost_of(state, data, key)
     }
     fn cost_if_changed(&self, state: &mut SearchState, parent: Option<PageKey>) -> Option<usize> {
         let data = self.page(state);
-        let key = time(Step::Key, || page_key(&data));
+        let key = time(Step::Key, || PageCost::key(state, &data));
         (Some(key) != parent).then(|| self.cost_of(state, data, key))
+    }
+    fn refit(&self, state: &mut SearchState) {
+        if self.fixed_model_passes == 0 {
+            return;
+        }
+        let data = self.page(state);
+        let (_, m) = compress::fit_model(&data, compress::Mode::Generic, 0, compress::encoder());
+        state.zopfli_model = Some(Arc::new(m));
+        state.page_key = None;
     }
 }
 

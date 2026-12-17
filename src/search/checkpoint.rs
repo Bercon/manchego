@@ -33,6 +33,10 @@ pub struct SavedWalk {
     /// the walk's seconds to the step
     pub seconds: f64,
     pub state: SavedState,
+    /// experimental.fixed_model_passes (S2): the Zopfli cost model the state was costed with
+    /// (compress::ZopfliModel::to_vec); a checkpoint without one costs with the encoder's passes
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zopfli_model: Option<Vec<f32>>,
 }
 
 /// A tree node the moves change: its new contents.

@@ -237,6 +237,7 @@ fn run(args: Args) {
     let every = o.search.checkpoint_every;
     o.search = build::search_options(&project);
     o.search.checkpoint_every = every;
+    o.fixed_model_passes = project.experimental.fixed_model_passes;
     o.search.stats = debug.iter().any(|d| d == "moves");
     o.profile_cost = debug.iter().any(|d| d == "profile");
     o.cost_cache = !debug.iter().any(|d| d == "no-cost-cache");

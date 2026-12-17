@@ -464,11 +464,14 @@ pub struct ExperimentalConfig {
     pub restart: usize,
     pub strains: usize,
     pub strain_share: f64,
+    /// S2: the walks cost candidates with this many Zopfli passes from a cost model fitted to the
+    /// walk's best at each mid-walk polish; 0 off
+    pub fixed_model_passes: usize,
 }
 
 impl Default for ExperimentalConfig {
     fn default() -> ExperimentalConfig {
-        ExperimentalConfig { restart: 0, strains: 0, strain_share: 0.0 }
+        ExperimentalConfig { restart: 0, strains: 0, strain_share: 0.0, fixed_model_passes: 0 }
     }
 }
 

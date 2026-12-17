@@ -33,6 +33,11 @@ pub trait CostFn: Send + Sync {
         let _ = parent;
         Some(self.cost(state))
     }
+    /// experimental.fixed_model_passes (S2): a new cost model for the state's walk, fitted to it
+    /// (at each mid-walk polish); nothing by default.
+    fn refit(&self, state: &mut SearchState) {
+        let _ = state;
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -481,6 +486,7 @@ pub fn run_walk(state: SearchState, pool: &Pool, o: &Options) -> Run {
         }
         let mut s = r.best.clone();
         crate::search::polish::polish(&mut s, pool.cost.as_ref(), pool.threads, false);
+        pool.cost.refit(&mut s);
         let mut next = o.clone();
         next.steps = if k + 1 == parts { o.steps - r.steps } else { at };
         next.seed = o.seed.wrapping_add(0x9e37_79b9_7f4a_7c15u64.wrapping_mul(k as u64));
