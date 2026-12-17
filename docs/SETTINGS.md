@@ -99,6 +99,7 @@ For measuring the search, not for normal builds. Comma-separated:
 - `profile`: times each step of the candidates (clone, mutate, print, page, cache, Brotli) and prints the profile;
 - `history`: writes `data/history.csv`, the search's best and current cost over steps and seconds, for plotting and for `tools/search_bench.py`. `data/search.svg` plots the same for every searched build;
 - `no-cost-cache`: compresses every candidate, also pages already costed. The cache returns exactly Brotli's sizes (keyed by a 128-bit hash of the page), so the search is the same without it, only slower. For checking the cache.
+- `walks`: prints every walk's final cost in bits (its best, before the polish) on a line `Walk costs (bits): ...`, and its steps on a line `Walk steps: ...`, also with `--quiet`. For `tools/arms_bench.py`, which runs paired arms of an experiment (fresh or resumed builds, blocks of seeds) and reports the best walk's total, the mean walk's total and the sign split against a baseline arm.
 
 ## Project and sources
 
@@ -545,7 +546,7 @@ One token has one value. When the shaders and the script need different values, 
 | `PROJECT` | `manchego.yaml` | [Command line](#project) |
 | `--<setting> VALUE` | | [Command line](#--setting-value) |
 | `--clean`, `--quiet`, `--verbose` | off | [Command line](#--clean) |
-| `--debug moves,profile,history,no-cost-cache` | off | [Command line](#--debug-list) |
+| `--debug moves,profile,history,no-cost-cache,walks` | off | [Command line](#--debug-list) |
 | `--checkpoints`, `--checkpoint-every`, `--resume` | off | [Command line](#--checkpoints-dir---checkpoint-every-n---resume-file) |
 | `-h` / `--help` | | prints the usage |
 | `api` | `webgl1` | [Project and sources](#api) |

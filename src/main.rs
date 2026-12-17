@@ -43,7 +43,8 @@ const USAGE: &str = "usage: manchego [PROJECT] [options]
                      with --steps 0 only the polish runs on them
   --debug LIST       comma-separated: moves (the moves' statistics), profile (time each step of
                      the candidates), history (data/history.csv: best and current cost over the
-                     steps), no-cost-cache (compress every candidate, also those costed before)
+                     steps), no-cost-cache (compress every candidate, also those costed before),
+                     walks (every walk's final cost in bits and steps, one line each, for tools)
 
 export (after the build; export.* settings as above, e.g. --export.fps 30):
   --export DIR       record the built page: PNG frames and audio.wav (intro), or <name>.png
@@ -180,7 +181,7 @@ impl Args {
 
 /// --debug: its items.
 fn debug_items(args: &Args) -> Vec<String> {
-    const ITEMS: [&str; 4] = ["moves", "profile", "history", "no-cost-cache"];
+    const ITEMS: [&str; 5] = ["moves", "profile", "history", "no-cost-cache", "walks"];
     let list: Vec<String> = args.value("--debug").map_or(vec![], |l| l.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect());
     for (k, item) in list.iter().enumerate() {
         if !ITEMS.contains(&item.as_str()) {
@@ -235,6 +236,7 @@ fn run(args: Args) {
     o.search.stats = debug.iter().any(|d| d == "moves");
     o.profile_cost = debug.iter().any(|d| d == "profile");
     o.cost_cache = !debug.iter().any(|d| d == "no-cost-cache");
+    o.walk_costs = debug.iter().any(|d| d == "walks");
     let quiet = args.flag("--quiet");
     o.search.progress = !quiet;
     manchego::log::start(args.flag("--verbose"));
