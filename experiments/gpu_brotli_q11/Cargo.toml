@@ -1,0 +1,18 @@
+[package]
+name = "gpu_brotli_q11"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Experiment G2: rust-brotli quality 11 ported to CUDA, equal compression on average"
+build = "build.rs"
+
+# Standalone: not part of manchego's build
+[workspace]
+
+[dependencies]
+cudarc = { version = "0.19.10", default-features = false, features = ["std", "driver", "cuda-13040", "dynamic-loading", "nvrtc"] }
+brotli = { path = "../../vendor/brotli" }
+brotli-decompressor = "6.4.2"
+
+[profile.release]
+debug = 1
