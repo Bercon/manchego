@@ -29,9 +29,9 @@ builds then check that the result holds from the start.
   a schedule on what is accepted, lost to DLAS; a schedule on what is tried hasn't been tested.
   Two moves per candidate on mature walks gained nothing ([EXPERIMENTS.md](EXPERIMENTS.md)).
 - **More mid-walk polishes.** A quick polish after each quarter of a walk's steps took 192 bytes
-  off 27 fresh 20k builds (one at half the steps 101). More parts, a polish every 25k steps on long
-  builds, polishing the current state rather than the best, the wide polish part way on long
-  builds, and the time against equal steps on 200k builds are untested.
+  off 27 fresh 20k builds (one at half the steps 101) and 77 off 45 fresh 200k builds, where the
+  polishes cost no measurable time. More parts, a polish every 25k steps on long builds, polishing
+  the current state rather than the best, and the wide polish part way on long builds are untested.
 - **Gray-box linkage.** Brotli's metablock callback already gives every copy (`compress::stream_logged`,
   `src/heat.rs`). Map the copied byte ranges back to the state's parts, weight each pair of parts by
   the copies between them, and use that as the linkage for partition crossover or GOMEA, or for
@@ -181,7 +181,8 @@ question; only what survives gets a couple of full builds from the start.
     200k with `--steps 0 --polish`, the walk ideas from 50k for 20k steps) and fresh 20k builds
     ([EXPERIMENTS.md](EXPERIMENTS.md)):
     - **Kept:** a quick polish after each quarter of every walk's steps, 192 bytes smaller over
-      27 fresh builds at 28% more time; relocations as well as swaps in the walks' orders, about half a
+      27 fresh 20k builds at 28% more time and 77 over 45 fresh 200k builds at no more time;
+      relocations as well as swaps in the walks' orders, about half a
       byte a build.
     - **No gain:** the wide polish of every walk, choosing its walks after a quick polish,
       relocations of statements, module names and script reorder groups in the polish, pairs of
