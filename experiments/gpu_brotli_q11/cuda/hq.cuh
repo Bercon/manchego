@@ -19,8 +19,9 @@ struct EncParams {
 // A bump allocator over one page's slice of the arena.
 struct Arena {
     u8* base;
-    u64 size, used;
+    u64 size, used, peak;
     u32* err;
+    u64* stats;  // per page: [0] arena peak, [1..] clocks of the stages (encode.cuh)
     template <class T> __device__ T* alloc(u64 n) {
         u64 at = (used + 15) & ~15ull;
         u64 bytes = n * sizeof(T);
@@ -31,6 +32,7 @@ struct Arena {
             return (T*)base;
         }
         used = at + bytes;
+        if (used > peak) peak = used;
         return (T*)(base + at);
     }
 };
@@ -779,6 +781,7 @@ __device__ __noinline__ static void CreateHqZopfliBackwardReferences(Arena& ar, 
             }
         }
     }
+    if (ar.stats) ar.stats[2] = clock64();
     u64 orig_num_literals = *num_literals;
     u64 orig_last_insert_len = *last_insert_len;
     for (int t = 0; t < 4; t++) orig_dist_cache[t] = dist_cache[t];
