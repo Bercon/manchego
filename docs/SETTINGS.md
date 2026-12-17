@@ -95,7 +95,7 @@ A checkpoint holds a state as its difference from the search's start. The start 
 ### `--debug LIST`
 
 For measuring the search, not for normal builds. Comma-separated:
-- `moves`: each move kind's statistics at the end of the search (tries, acceptances, improvements);
+- `moves`: each move kind's statistics at the end of each walk part (tries, candidates at or below the current cost, improvements, ties, and the exact DLAS acceptances, of them those worse than the current state), and the total acceptances;
 - `profile`: times each step of the candidates (clone, mutate, print, page, cache, Brotli) and prints the profile;
 - `history`: writes `data/history.csv`, the search's best and current cost over steps and seconds, for plotting and for `tools/search_bench.py`. `data/search.svg` plots the same for every searched build;
 - `no-cost-cache`: compresses every candidate, also pages already costed. The cache returns exactly Brotli's sizes (keyed by a 128-bit hash of the page), so the search is the same without it, only slower. For checking the cache.

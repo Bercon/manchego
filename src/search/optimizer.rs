@@ -290,6 +290,8 @@ pub fn run(state: SearchState, pool: &Pool, o: &Options) -> Run {
     let mut q = Queue { pool, order: VecDeque::new(), ready: HashMap::new(), next: 0, rand: Rng::new(o.seed) };
     // per move kind: (tries, accepted at <= cost (equal = 1/2), improvements, equal cost)
     let mut stats = [(0usize, 0f64, 0usize, 0usize); MoveKind::COUNT];
+    // per move kind: (accepted by DLAS, of them worse than the current state)
+    let mut accepted = [(0usize, 0usize); MoveKind::COUNT];
     let init = Arc::new(state);
     q.put(&init, false);
     for _ in 0..o.queue_length {
@@ -324,6 +326,11 @@ pub fn run(state: SearchState, pool: &Pool, o: &Options) -> Run {
             st.3 += (cand_cost as f64 == new) as usize;
         }
         if rule.accepts(cand_cost as f64) {
+            if let Some(kind) = kind {
+                let a = &mut accepted[kind as usize];
+                a.0 += 1;
+                a.1 += (cand_cost as f64 > new) as usize;
+            }
             current = cand.clone();
             new = cand_cost as f64;
         }
@@ -364,12 +371,28 @@ pub fn run(state: SearchState, pool: &Pool, o: &Options) -> Run {
         eprintln!();
     }
     if o.stats {
-        eprintln!("Moves: kind, tries, accepted at <= cost (equal = 1/2), improvements, equal cost (neutral)");
+        eprintln!("Moves: kind, tries, accepted at <= cost (equal = 1/2), improvements, equal cost (neutral), accepted by DLAS, accepted worse");
+        let mut total = (0usize, 0usize, 0usize);
         for (k, s) in stats.iter().enumerate() {
             if s.0 > 0 {
                 let pct = |n: f64| 100.0 * n / s.0 as f64;
-                eprintln!("  {:<13} {:>7} {:>6.2}% {:>6.2}% {:>6.2}%", MoveKind::ALL[k].name(), s.0, pct(s.1), pct(s.2 as f64), pct(s.3 as f64));
+                let a = accepted[k];
+                total = (total.0 + s.0, total.1 + a.0, total.2 + a.1);
+                eprintln!(
+                    "  {:<13} {:>7} {:>6.2}% {:>6.2}% {:>6.2}% {:>6.2}% {:>6.2}%",
+                    MoveKind::ALL[k].name(),
+                    s.0,
+                    pct(s.1),
+                    pct(s.2 as f64),
+                    pct(s.3 as f64),
+                    pct(a.0 as f64),
+                    pct(a.1 as f64)
+                );
             }
+        }
+        if total.0 > 0 {
+            let pct = |n: usize| 100.0 * n as f64 / total.0 as f64;
+            eprintln!("  {:<13} {:>7} accepted {} ({:.2}%), {} of them worse ({:.2}%)", "all", total.0, total.1, pct(total.1), total.2, pct(total.2));
         }
     }
     history.push((g, best_cost, rule.current as usize));
