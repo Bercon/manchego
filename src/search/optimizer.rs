@@ -113,6 +113,20 @@ pub struct Options {
     /// acceptance drops those still in flight (their parent is stale), so every candidate taken
     /// is a mutation of the current state, as at queue 1
     pub speculative: usize,
+    /// which mid-walk polishes are wide (experimental.mid_polish_wide)
+    pub mid_polish_wide: MidWide,
+}
+
+/// Which of a walk's mid-walk polishes are the wide polish (Options::mid_polish_wide).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MidWide {
+    /// none: all are the quick polish
+    #[default]
+    None,
+    /// the first at or after half the steps
+    Half,
+    /// every one
+    Every,
 }
 
 /// The walks' progress, for run_walks' status line: per walk its steps and best cost; and the
@@ -220,6 +234,7 @@ impl Default for Options {
             adaptive_stop: 0.0,
             adaptive_min: 50_000,
             speculative: 0,
+            mid_polish_wide: MidWide::None,
         }
     }
 }
@@ -659,6 +674,7 @@ pub fn run_walk(state: SearchState, pool: &Pool, o: &Options) -> Run {
     first.stagnant = stagnant(0);
     let mut r = run_restarts(state, pool, &first);
     let mut k = 1;
+    let mut wide_done = false;
     loop {
         if (stagnation && r.steps >= o.steps) || (!stagnation && k >= parts) {
             break;
@@ -675,7 +691,13 @@ pub fn run_walk(state: SearchState, pool: &Pool, o: &Options) -> Run {
             Some((_, c)) if o.polish_current => c,
             _ => r.best.clone(),
         };
-        let po = crate::search::polish::PolishOptions { rounds: o.mid_polish_rounds, ..Default::default() };
+        let wide = match o.mid_polish_wide {
+            MidWide::None => false,
+            MidWide::Half => !wide_done && 2 * r.steps >= o.steps,
+            MidWide::Every => true,
+        };
+        wide_done |= wide;
+        let po = crate::search::polish::PolishOptions { wide, rounds: o.mid_polish_rounds };
         crate::search::polish::polish_with(&mut s, pool.cost.as_ref(), pool.threads, &po);
         pool.cost.refit(&mut s);
         let mut next = o.clone();

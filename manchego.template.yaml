@@ -288,6 +288,10 @@ experimental:
     # queue 1 on that many threads (S6). Set walks too. 0: off.
     speculative: 0
 
+    # Which mid-walk polishes are the wide polish instead of the quick one: none, half (the first
+    # at or after half the steps) or every (P3). For long builds.
+    mid_polish_wide: none
+
 # manchego --export DIR or --video FILE: record the built intro in Chrome, a frame at a time on a
 # virtual clock.
 export:

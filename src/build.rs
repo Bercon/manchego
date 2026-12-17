@@ -565,6 +565,11 @@ pub fn search_options(project: &Project) -> SearchOptions {
     o.adaptive_stop = x.adaptive_stop;
     o.adaptive_min = x.adaptive_min;
     o.speculative = x.speculative;
+    o.mid_polish_wide = match x.mid_polish_wide.as_str() {
+        "half" => crate::search::optimizer::MidWide::Half,
+        "every" => crate::search::optimizer::MidWide::Every,
+        _ => crate::search::optimizer::MidWide::None,
+    };
     o.wide_polish = s.polish.wide(s.steps);
     o.auto_polish = s.polish == crate::project::Polish::Auto && o.wide_polish;
     o
