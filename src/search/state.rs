@@ -229,6 +229,9 @@ pub struct Analysis {
     /// the shaders' annotated `#reorder` groups of terms (Module::term_groups, still whole)
     pub terms: Vec<Vec<Id>>,
     pub operands: Vec<Id>,
+    /// calls of min, max, dot and distance whose two arguments may trade places (opt.rewrites'
+    /// arg_flips): drawn and polished as choices
+    pub arg_flips: Vec<Id>,
     pub comma_blocks: Vec<Id>,
     pub swizzles: Vec<(Id, Vec<u8>)>,
     /// each swizzle as written
@@ -545,6 +548,7 @@ impl SearchState {
         let operands = if search { swappable_binaries(m) } else { vec![] };
         // a flip would break a term chain
         let operands: Vec<Id> = operands.into_iter().filter(|n| !terms.iter().any(|g| g.contains(n))).collect();
+        let arg_flips = if search && m.arg_flips { flippable_calls(m) } else { vec![] };
 
         let a = Analysis {
             module_syms: r.module_syms.clone(),
@@ -564,6 +568,7 @@ impl SearchState {
                 && m.decls.iter().flat_map(|&d| walk(m, d)).any(|n| matches!(m.node(n), Node::If { .. } | Node::While { .. } | Node::Switch { .. })),
             terms,
             operands,
+            arg_flips,
             comma_blocks,
             swizzles,
             swizzle_text,
@@ -712,7 +717,7 @@ impl SearchState {
     pub(crate) fn part_nodes(&self) -> Vec<Id> {
         let a = &self.a;
         let mut v: Vec<Id> = a.stmt_runs.iter().map(|r| r.0).chain(a.forced.iter().map(|f| f.0)).collect();
-        v.extend(a.comma_blocks.iter().chain(&a.choices).chain(&a.operands));
+        v.extend(a.comma_blocks.iter().chain(&a.choices).chain(&a.operands).chain(&a.arg_flips));
         v.sort();
         v.dedup();
         v
@@ -813,6 +818,12 @@ impl SearchState {
                     changed += 1;
                 }
             }
+            for &c in &a.arg_flips {
+                if pick(c) && rand.below(2) == 1 {
+                    flip_args(&mut self.module, c);
+                    changed += 1;
+                }
+            }
         }
         if self.shader_on(MoveKind::Operands) {
             for &e in &a.operands {
@@ -883,7 +894,7 @@ impl SearchState {
             MoveKind::Decls | MoveKind::ModuleNames | MoveKind::LocalNames => 1,
             MoveKind::Fields => usize::from(a.field_groups.len() > 1),
             MoveKind::Statements => a.stmt_runs.len() + a.forced.len() + a.terms.len(),
-            MoveKind::Choices => a.choices.len() + usize::from(a.has_conds),
+            MoveKind::Choices => a.choices.len() + a.arg_flips.len() + usize::from(a.has_conds),
             MoveKind::Operands => a.operands.len(),
             MoveKind::Commas => a.comma_blocks.len(),
             MoveKind::FieldSet => usize::from(!a.swizzles.is_empty()),
@@ -1329,9 +1340,16 @@ impl SearchState {
                     swap_members(&mut self.module, *block, members, i, j);
                 }
             }
-            MoveKind::Choices if a.has_conds && rand.below(a.choices.len() + 1) == 0 => self.module.cond_parens = !self.module.cond_parens,
+            MoveKind::Choices if a.has_conds && rand.below(a.choices.len() + a.arg_flips.len() + 1) == 0 => {
+                self.module.cond_parens = !self.module.cond_parens
+            }
             MoveKind::Choices => {
-                let c = a.choices[rand.below(a.choices.len())];
+                let k = rand.below(a.choices.len() + a.arg_flips.len());
+                if k >= a.choices.len() {
+                    flip_args(&mut self.module, a.arg_flips[k - a.choices.len()]);
+                    return;
+                }
+                let c = a.choices[k];
                 let n = match self.module.node(c) {
                     Node::Choice { options, .. } => options.len(),
                     _ => unreachable!(),
@@ -1844,6 +1862,42 @@ pub fn flip_operands(m: &mut Module, e: Id) {
     }
 }
 
+/// f(a, b) -> f(b, a) (its own inverse).
+pub fn flip_args(m: &mut Module, call: Id) {
+    if let Node::Call { args, .. } = m.node_mut(call) {
+        args.swap(0, 1);
+    }
+}
+
+/// The builtins whose two arguments may trade places (opt.rewrites' arg_flips): the same value
+/// either way, bit for bit (min and max but for NaN and the sign of a zero).
+pub const FLIPPABLE: &[&str] = &["min", "max", "dot", "distance"];
+
+/// The calls of FLIPPABLE builtins (not shadowed by a declaration) with two pure arguments of one
+/// known type: `min(v, 0.)` with v a vector stays.
+fn flippable_calls(m: &Module) -> Vec<Id> {
+    let declared: HashSet<&str> = m.decls.iter().filter_map(|&d| m.name(d)).collect();
+    let fx = Effects::new(m, &m.decls);
+    let mut finder = SwizzleFinder { t: ScopedTypes::new(m, &m.decls), found: Vec::new(), scalar_mul: None, known: Some(HashMap::new()) };
+    finder.run(m);
+    let known = finder.known.unwrap();
+    let ty = |e: Id| known.get(&e).filter(|t| !t.starts_with('?'));
+    let mut out: Vec<Id> = m
+        .decls
+        .iter()
+        .flat_map(|&d| walk(m, d))
+        .filter_map(|e| match m.node(e) {
+            Node::Call { callee, args } if args.len() == 2 => Some((e, m.type_name(*callee), args)),
+            _ => None,
+        })
+        .filter(|(_, f, _)| FLIPPABLE.contains(f) && !declared.contains(f))
+        .filter(|(_, _, args)| ty(args[0]).is_some() && ty(args[0]) == ty(args[1]) && fx.pure(m, args[0]) && fx.pure(m, args[1]))
+        .map(|(e, ..)| e)
+        .collect();
+    out.sort_unstable();
+    out
+}
+
 pub fn toggle_comma(m: &mut Module, b: Id) {
     if let Node::Block { comma, .. } = m.node_mut(b) {
         *comma = !*comma;
@@ -1857,7 +1911,7 @@ pub(crate) fn swappable_binaries(m: &Module) -> Vec<Id> {
     let wgsl = m.lang == Lang::Wgsl;
     let has_matrix = all.iter().any(|&n| matches!(m.node(n), Node::Type { name, .. } if name.starts_with("mat")));
     if has_matrix {
-        let mut finder = SwizzleFinder { t: ScopedTypes::new(m, &m.decls), found: Vec::new(), scalar_mul: Some(HashSet::new()) };
+        let mut finder = SwizzleFinder { t: ScopedTypes::new(m, &m.decls), found: Vec::new(), scalar_mul: Some(HashSet::new()), known: None };
         finder.run(m);
         scalar_mul = finder.scalar_mul;
     }
@@ -2617,7 +2671,7 @@ pub fn add_print_choices(m: &mut Module) -> (Vec<Id>, Vec<(Id, Vec<u8>)>) {
     if m.literal_spellings {
         add_literal_spellings(m);
     }
-    let mut finder = SwizzleFinder { t: ScopedTypes::new(m, &m.decls), found: Vec::new(), scalar_mul: None };
+    let mut finder = SwizzleFinder { t: ScopedTypes::new(m, &m.decls), found: Vec::new(), scalar_mul: None, known: None };
     finder.run(m);
     (blocks, finder.found)
 }
@@ -2650,6 +2704,9 @@ struct SwizzleFinder {
     t: ScopedTypes,
     found: Vec<(Id, Vec<u8>)>,
     scalar_mul: Option<HashSet<Id>>,
+    /// when asked: the type of each argument of a call of two arguments, where the inference
+    /// knows it
+    known: Option<HashMap<Id, String>>,
 }
 
 impl SwizzleFinder {
@@ -2694,6 +2751,15 @@ impl SwizzleFinder {
                 self.expr(m, *b);
             }
             Node::Call { args, .. } => {
+                if args.len() == 2
+                    && let Some(known) = self.known.as_mut()
+                {
+                    for &a in args {
+                        if let Some(t) = type_of(&self.t, m, a) {
+                            known.insert(a, t);
+                        }
+                    }
+                }
                 for &a in args {
                     self.expr(m, a);
                 }
@@ -3374,6 +3440,35 @@ const k = 2.; /*@END_ALTERNATIVE*/
         assert!(text.contains("var<private>H:f32;") && text.contains("cold_one:f32") && text.contains("(v:f32)"), "{text}");
         // both loops keep `i`, as written
         assert_eq!(text.matches("var i=0").count(), 2, "{text}");
+    }
+
+    #[test]
+    fn argument_flips_where_exact() {
+        use crate::glsl::print::print_decls;
+        let src = "precision highp float;uniform vec3 V;uniform float T;float f(float x){return x;}void main(){float a=min(T,f(T)),b=max(V.x,T),c=dot(V,V.zyx),d=min(V,0.).x,e=distance(V,vec3(T));gl_FragColor=vec4(a,b,c,d+e);}";
+        let mut m = parse_program(&[("common", ""), ("scene", src)]).unwrap();
+        m.arg_flips = true;
+        let mut s = SearchState::new(m, true, false).unwrap();
+        // min(V, 0.): a vector and a float; the others have one type each
+        assert_eq!(s.a.arg_flips.len(), 4);
+        for &c in &s.a.arg_flips.clone() {
+            super::flip_args(&mut s.module, c);
+        }
+        let text = print_decls(&s.module, &s.module.decls);
+        assert!(text.contains("min(f(T),T)") && text.contains("max(T,V.x)") && text.contains("dot(V.zyx,V)") && text.contains("min(V,0.)") && text.contains("distance(vec3(T),V)"), "{text}");
+        // the group moves: every min, max, dot, distance at once (none: one call each) and by argument
+        assert!(crate::search::polish::arg_groups(&s).is_empty());
+        let src = "fn f(a:f32,b:f32)->f32{return min(a,b)+min(a,2.)+min(b,a);}@compute @workgroup_size(1) fn c(){_=f(1.,2.);}";
+        let mut m = crate::glsl::program::parse_program_lang(crate::glsl::ast::Lang::Wgsl, &[("common", ""), ("pass", src)], "").unwrap();
+        m.arg_flips = true;
+        let s = SearchState::new(m, true, false).unwrap();
+        assert_eq!(s.a.arg_flips.len(), 3);
+        let groups = crate::search::polish::arg_groups(&s);
+        // all three; a first everywhere ([2]: a single, left out); b first; a second ([0, 1]); b second
+        assert!(groups.contains(&vec![0, 1, 2]) && groups.contains(&vec![0, 1]), "{groups:?}");
+        // without the setting: none
+        let m = crate::glsl::program::parse_program_lang(crate::glsl::ast::Lang::Wgsl, &[("common", ""), ("pass", src)], "").unwrap();
+        assert!(SearchState::new(m, true, false).unwrap().a.arg_flips.is_empty());
     }
 
     #[test]

@@ -9,7 +9,7 @@
 use crate::glsl::ast::Node;
 use crate::search::optimizer::{par_map, CostFn};
 use crate::annotations::GroupKind;
-use crate::search::state::{flip_operands, swap_choice, toggle_comma, MoveKind, PairKind, SearchState};
+use crate::search::state::{flip_args, flip_operands, swap_choice, toggle_comma, MoveKind, PairKind, SearchState};
 
 #[derive(Clone, Debug)]
 pub enum Move {
@@ -30,6 +30,10 @@ pub enum Move {
     SortRuns(u8),
     /// two one-letter names trade letters (SearchState::letter_swaps)
     Letter(usize, usize),
+    /// a call's arguments trade places (Analysis::arg_flips)
+    Arg(usize),
+    /// a group move: these calls' arguments flipped at once (arg_groups)
+    ArgFlips(std::sync::Arc<Vec<usize>>),
 }
 
 impl Move {
@@ -37,7 +41,7 @@ impl Move {
         match self {
             Move::Op(_) | Move::Flips(_) => MoveKind::Operands,
             Move::SortRuns(_) => MoveKind::Statements,
-            Move::Choice(..) | Move::Parens => MoveKind::Choices,
+            Move::Choice(..) | Move::Parens | Move::Arg(_) | Move::ArgFlips(_) => MoveKind::Choices,
             Move::Comma(_) => MoveKind::Commas,
             Move::Fields(_) => MoveKind::FieldSet,
             Move::Alias(_) => MoveKind::Alias,
@@ -85,6 +89,7 @@ fn all_moves(state: &SearchState) -> Vec<Move> {
             GroupKind::Reorder => out.extend((0..n).flat_map(|i| (i + 1..n).map(move |j| Move::Page(g, i, j)))),
         }
     }
+    out.extend((0..a.arg_flips.len()).map(Move::Arg));
     if state.letter_moves > 0.0 && state.rename {
         out.extend(state.letter_swaps().into_iter().map(|(p, q)| Move::Letter(p, q)));
     }
@@ -128,6 +133,12 @@ pub fn apply(state: &mut SearchState, mv: Move) -> Move {
         }
         Move::Page(g, i, j) => state.swap_page(g, i, j),
         Move::Letter(p, q) => state.swap_letters(p, q),
+        Move::Arg(i) => flip_args(&mut state.module, a.arg_flips[i]),
+        Move::ArgFlips(ref f) => {
+            for &i in f.iter() {
+                flip_args(&mut state.module, a.arg_flips[i]);
+            }
+        }
         Move::Parens => state.module.cond_parens = !state.module.cond_parens,
         Move::Alias(k) => {
             let undo = Move::Alias(state.alias);
@@ -218,6 +229,56 @@ fn group_moves_of(state: &SearchState) -> Vec<Move> {
     if state.shader_on(MoveKind::Statements) && !state.a.stmt_runs.is_empty() {
         out.extend((0..4).map(Move::SortRuns));
     }
+    if state.shader_on(MoveKind::Choices) && !state.a.arg_flips.is_empty() {
+        out.extend(arg_groups(state).into_iter().map(|f| Move::ArgFlips(std::sync::Arc::new(f))));
+    }
+    out
+}
+
+/// The argument group moves (opt.rewrites' arg_flips), as op_groups for operands: per builtin,
+/// every call flipped at once; and for every argument text in two or more calls of one builtin,
+/// the flips that put it first everywhere, and those that put it second.
+pub fn arg_groups(state: &SearchState) -> Vec<Vec<usize>> {
+    use std::collections::HashMap;
+    let m = &state.module;
+    let text = |e| {
+        let mut p = crate::glsl::print::Printer::new(false, None);
+        p.expr(m, e, false);
+        crate::glsl::print::join(&p.out)
+    };
+    // (builtin, text) -> (site index, the text is first); (builtin, "") -> every site
+    let mut groups: HashMap<(String, String), Vec<(usize, bool)>> = HashMap::new();
+    for (i, &c) in state.a.arg_flips.iter().enumerate() {
+        if let Node::Call { callee, args } = m.node(c) {
+            let f = m.type_name(*callee).to_string();
+            groups.entry((f.clone(), String::new())).or_default().push((i, false));
+            let (x, y) = (text(args[0]), text(args[1]));
+            if x != y {
+                groups.entry((f.clone(), x)).or_default().push((i, true));
+                groups.entry((f, y)).or_default().push((i, false));
+            }
+        }
+    }
+    let mut keys: Vec<_> = groups.keys().cloned().collect();
+    keys.sort();
+    let mut out = Vec::new();
+    for k in keys {
+        let g = &groups[&k];
+        if k.1.is_empty() {
+            if g.len() >= 2 {
+                out.push(g.iter().map(|x| x.0).collect());
+            }
+            continue;
+        }
+        for first in [true, false] {
+            let f: Vec<usize> = g.iter().filter(|&&(_, is_first)| is_first != first).map(|&(i, _)| i).collect();
+            if f.len() >= 2 {
+                out.push(f);
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
     out
 }
 

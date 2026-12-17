@@ -158,6 +158,9 @@ pub struct Module {
     /// lower-case two-letter names come before upper-case one-letter names (opt.name_alphabet's
     /// lower_first)
     pub lower_first: bool,
+    /// the arguments of `min`, `max`, `dot` and `distance` may trade places, a choice for the search
+    /// (manchego.yaml "opt.rewrites": arg_flips)
+    pub arg_flips: bool,
 }
 
 impl Module {
@@ -300,6 +303,7 @@ impl Module {
         m.glsl_es3 = self.glsl_es3;
         m.name_letters = self.name_letters.clone();
         m.lower_first = self.lower_first;
+        m.arg_flips = self.arg_flips;
         m
     }
 }
