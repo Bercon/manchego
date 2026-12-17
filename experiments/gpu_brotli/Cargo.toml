@@ -1,0 +1,20 @@
+[package]
+name = "gpu_brotli"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Experiment G1: a subset Brotli encoder in Rust and in WGSL (wgpu), to see whether a GPU can cost candidate pages faster"
+
+# Standalone: not part of manchego's build
+[workspace]
+
+[dependencies]
+wgpu = "*"
+pollster = "0.4"
+bytemuck = { version = "1", features = ["derive"] }
+brotli-decompressor = "6.4.2"
+brotli = { path = "../../vendor/brotli" }
+
+[profile.release]
+opt-level = 3
+debug = 1
