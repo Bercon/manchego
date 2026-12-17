@@ -115,6 +115,10 @@ pub struct Options {
     pub speculative: usize,
     /// which mid-walk polishes are wide (experimental.mid_polish_wide)
     pub mid_polish_wide: MidWide,
+    /// don't-look bits in the mid-walk polishes (experimental.dont_look; polish::polish_dont_look),
+    /// with this margin in cost units (experimental.dont_look_bits)
+    pub dont_look: bool,
+    pub dont_look_bits: usize,
 }
 
 /// Which of a walk's mid-walk polishes are the wide polish (Options::mid_polish_wide).
@@ -235,6 +239,8 @@ impl Default for Options {
             adaptive_min: 50_000,
             speculative: 0,
             mid_polish_wide: MidWide::None,
+            dont_look: false,
+            dont_look_bits: 16,
         }
     }
 }
@@ -675,6 +681,8 @@ pub fn run_walk(state: SearchState, pool: &Pool, o: &Options) -> Run {
     let mut r = run_restarts(state, pool, &first);
     let mut k = 1;
     let mut wide_done = false;
+    // dont_look: what the walk's last polish left
+    let mut memory = None;
     loop {
         if (stagnation && r.steps >= o.steps) || (!stagnation && k >= parts) {
             break;
@@ -697,8 +705,13 @@ pub fn run_walk(state: SearchState, pool: &Pool, o: &Options) -> Run {
             MidWide::Every => true,
         };
         wide_done |= wide;
-        let po = crate::search::polish::PolishOptions { wide, rounds: o.mid_polish_rounds };
-        crate::search::polish::polish_with(&mut s, pool.cost.as_ref(), pool.threads, &po);
+        let po = crate::search::polish::PolishOptions { wide, rounds: o.mid_polish_rounds, focus: None };
+        if o.dont_look {
+            let (_, m) = crate::search::polish::polish_dont_look(&mut s, pool.cost.as_ref(), pool.threads, &po, memory.as_ref(), o.dont_look_bits);
+            memory = Some(m);
+        } else {
+            crate::search::polish::polish_with(&mut s, pool.cost.as_ref(), pool.threads, &po);
+        }
         pool.cost.refit(&mut s);
         let mut next = o.clone();
         next.steps = if stagnation {

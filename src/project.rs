@@ -490,11 +490,14 @@ pub struct ExperimentalConfig {
     /// which mid-walk polishes are wide: none, half (the first at or after half the steps) or
     /// every (P3)
     pub mid_polish_wide: String,
+    /// don't-look bits in the mid-walk polishes (S5), and their margin in bits
+    pub dont_look: bool,
+    pub dont_look_bits: usize,
 }
 
 impl Default for ExperimentalConfig {
     fn default() -> ExperimentalConfig {
-        ExperimentalConfig { restart: 0, strains: 0, strain_share: 0.0, fixed_model_passes: 0, walk_parts: 4, mid_polish_rounds: 0, stagnation_polish: 0, stagnation_count: false, polish_slack: 0, polish_current: false, adaptive_stop: 0.0, adaptive_min: 50_000, speculative: 0, mid_polish_wide: "none".into() }
+        ExperimentalConfig { restart: 0, strains: 0, strain_share: 0.0, fixed_model_passes: 0, walk_parts: 4, mid_polish_rounds: 0, stagnation_polish: 0, stagnation_count: false, polish_slack: 0, polish_current: false, adaptive_stop: 0.0, adaptive_min: 50_000, speculative: 0, mid_polish_wide: "none".into(), dont_look: false, dont_look_bits: 16 }
     }
 }
 
@@ -1125,6 +1128,12 @@ impl Project {
         if !["none", "half", "every"].contains(&x.mid_polish_wide.as_str()) {
             return Err(format!("experimental.mid_polish_wide '{}': none, half or every", x.mid_polish_wide));
         }
+        if x.dont_look_bits != d.dont_look_bits && !x.dont_look {
+            return Err("experimental.dont_look_bits: only with experimental.dont_look".into());
+        }
+        if !x.mid_polishes() && x.dont_look {
+            return Err("experimental.dont_look: the walks have no mid-walk polishes (walk_parts 1)".into());
+        }
         if !x.mid_polishes() && x.mid_polish_wide != "none" {
             return Err("experimental.mid_polish_wide: the walks have no mid-walk polishes (walk_parts 1)".into());
         }
@@ -1597,6 +1606,7 @@ mod tests {
             ("experimental: {walk_parts: 0}", "experimental.walk_parts: at least 1"),
             ("experimental: {stagnation_count: true}", "experimental.stagnation_count: only with"),
             ("experimental: {walk_parts: 1, mid_polish_rounds: 1}", "experimental.mid_polish_rounds: the walks have no"),
+            ("experimental: {dont_look_bits: 8}", "experimental.dont_look_bits: only with"),
             ("experimental: {mid_polish_wide: some}", "experimental.mid_polish_wide 'some'"),
             ("experimental: {adaptive_min: 1000}", "experimental.adaptive_min: only with"),
             ("experimental: {adaptive_stop: -1}", "experimental.adaptive_stop -1"),

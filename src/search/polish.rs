@@ -180,6 +180,8 @@ pub struct PolishOptions {
     /// at most this many rounds in each descent (experimental.mid_polish_rounds); 0: until none
     /// helps
     pub rounds: usize,
+    /// only the moves with these keys (`format!("{mv:?}")`; polish_dont_look); None: all
+    pub focus: Option<std::sync::Arc<std::collections::HashSet<String>>>,
 }
 
 /// A polish's outcome: the final cost, and the moves of the descent's last round with their
@@ -199,6 +201,51 @@ pub fn polish_with(state: &mut SearchState, cost: &dyn CostFn, threads: usize, o
     }
 }
 
+/// What a mid-walk polish leaves for the next one's don't-look bits (polish_dont_look, S5): the
+/// polished state, and per move of its last round how far above the polished cost it came.
+pub struct Memory {
+    state: SearchState,
+    above: std::collections::HashMap<String, usize>,
+}
+
+/// Whether the part a single change `mv` makes differs between `a` and `b` (states of one
+/// search); true for the wide moves.
+fn part_changed(mv: &Move, a: &SearchState, b: &SearchState) -> bool {
+    let node = |n: crate::glsl::ast::Id| format!("{:?}", a.module.node(n)) != format!("{:?}", b.module.node(n));
+    match *mv {
+        Move::Op(i) => node(a.a.operands[i]),
+        Move::Choice(i, _) => node(a.a.choices[i]),
+        Move::Comma(i) => node(a.a.comma_blocks[i]),
+        Move::Fields(_) => a.field_set != b.field_set,
+        Move::Alias(_) => a.alias != b.alias,
+        Move::Page(g, ..) => a.page_choices[g] != b.page_choices[g],
+        Move::Parens => a.module.cond_parens != b.module.cond_parens,
+        _ => true,
+    }
+}
+
+/// The polish `o` with don't-look bits (experimental.dont_look, S5). With the memory of the walk's
+/// last polish, first a descent over only the single changes that are new, on parts changed
+/// since then, or that came within `near` cost units of improving then; then the full polish `o`
+/// certifies, so the end is a local optimum of the same moves as without, though it may be
+/// another one (the order of the improvements differs). Returns the polish and the memory for
+/// the next.
+pub fn polish_dont_look(state: &mut SearchState, cost: &dyn CostFn, threads: usize, o: &PolishOptions, memory: Option<&Memory>, near: usize) -> (Polished, Memory) {
+    if let Some(m) = memory {
+        let focus: std::collections::HashSet<String> = moves(state)
+            .into_iter()
+            .filter(|mv| part_changed(mv, &m.state, state) || m.above.get(&format!("{mv:?}")).is_none_or(|&d| d <= near))
+            .map(|mv| format!("{mv:?}"))
+            .collect();
+        let first = PolishOptions { wide: false, rounds: o.rounds, focus: Some(std::sync::Arc::new(focus)) };
+        polish_with(state, cost, threads, &first);
+    }
+    let p = polish_with(state, cost, threads, o);
+    let above = p.last.iter().filter(|(_, c)| *c != usize::MAX).map(|(mv, c)| (format!("{mv:?}"), c.saturating_sub(p.cost))).collect();
+    let memory = Memory { state: state.clone(), above };
+    (p, memory)
+}
+
 /// Greedy descent: every change costed at once, then the improving ones made best first, each
 /// kept only if the cost still falls with the ones before it; until none helps.
 fn descend(state: &mut SearchState, cost: &dyn CostFn, threads: usize, wide: bool, groups_only: bool) -> usize {
@@ -212,6 +259,9 @@ fn descend_with(state: &mut SearchState, cost: &dyn CostFn, threads: usize, wide
     loop {
         round += 1;
         let mut ms = if groups_only { group_moves_of(state) } else { moves(state) };
+        if let Some(f) = &o.focus {
+            ms.retain(|m| f.contains(&format!("{m:?}")));
+        }
         if wide {
             let pairs: Vec<Move> = state.pair_moves().into_iter().map(|(k, i, j)| Move::Pair(k, i, j)).collect();
             ms.extend(pairs);

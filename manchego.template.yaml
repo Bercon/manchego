@@ -292,6 +292,12 @@ experimental:
     # at or after half the steps) or every (P3). For long builds.
     mid_polish_wide: none
 
+    # Don't-look bits in the mid-walk polishes (S5): first only the changes on parts changed since
+    # the walk's last polish, or within dont_look_bits bits of improving then; then the full
+    # polish certifies. Faster; the pages may differ.
+    dont_look: false
+    dont_look_bits: 16
+
 # manchego --export DIR or --video FILE: record the built intro in Chrome, a frame at a time on a
 # virtual clock.
 export:

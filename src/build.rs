@@ -565,6 +565,8 @@ pub fn search_options(project: &Project) -> SearchOptions {
     o.adaptive_stop = x.adaptive_stop;
     o.adaptive_min = x.adaptive_min;
     o.speculative = x.speculative;
+    o.dont_look = x.dont_look;
+    o.dont_look_bits = x.dont_look_bits;
     o.mid_polish_wide = match x.mid_polish_wide.as_str() {
         "half" => crate::search::optimizer::MidWide::Half,
         "every" => crate::search::optimizer::MidWide::Every,

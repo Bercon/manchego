@@ -14,7 +14,7 @@ All of manchego's settings in one place: the keys of the project file (`manchego
 - [opt](#opt): `js.*`, `html.minify`, `skip_passes`, `skip_moves`, `keep_short_names`, `short_name_release`, `group_local_names`, `local_group_moves`, `clone_names`, `literal_spellings`, `webgl_aliases`
 - [brotli](#brotli): `zopfli_passes`, `zopfli_candidates`, `refine_iterations`; the experiments `splitter_rounds`, `splitter_seed`, `keep_best_pass`, `zopfli_damping`, `context_literal_costs`, `context_map_search`
 - [search](#search): `steps`, `seed`, `walks`, `queue`, `threads`, `polish`
-- [experimental](#experimental): `restart`, `strains`, `strain_share`, `fixed_model_passes`, `walk_parts`, `mid_polish_rounds`, `stagnation_polish`, `stagnation_count`, `polish_slack`, `polish_current`, `adaptive_stop`, `adaptive_min`, `speculative`, `mid_polish_wide`
+- [experimental](#experimental): `restart`, `strains`, `strain_share`, `fixed_model_passes`, `walk_parts`, `mid_polish_rounds`, `stagnation_polish`, `stagnation_count`, `polish_slack`, `polish_current`, `adaptive_stop`, `adaptive_min`, `speculative`, `mid_polish_wide`, `dont_look`, `dont_look_bits`
 - [export](#export): the `export` section, `--export`, `--video`, `--audio`, `--no-audio`, `--export-frames`, `--headed`, `--chrome`
 - [parameters.yaml](#parametersyaml): `constants`, `tokens`
 - [Index](#index)
@@ -528,6 +528,12 @@ Both need mid-walk polishes. Arms, resumed: `python tools/arms_bench.py --out ta
 
 Default `none`. Which mid-walk polishes are the wide polish ([search.polish](#searchpolish): also every pair swap and relocation) instead of the quick one: `half`, the first mid-walk polish at or after half the steps (with 4 parts, the second); `every`, all of them. On the walk's own threads, so each takes several times the quick polish's time; meant for long builds, where the walks still move in the names. Needs mid-walk polishes. Arms: `python tools/arms_bench.py --out target/arms/p3 --arm base= --arm wide_half="--experimental.mid_polish_wide half" --resume-dir ../manchego/build/polish_bench/checkpoints --at 100k --steps 100k` (both with the final wide polish, the default from 100k steps).
 
+### `experimental.dont_look`, `.dont_look_bits` (S5)
+
+`dont_look: true` makes the mid-walk polishes after a walk's first one faster with don't-look bits. Each polish remembers its state and, for every move of its last round, how far above the polished cost it came. The next polish first descends over only the single changes that are new, on parts that changed since (an operand, choice or comma body that differs, the swizzle set, the alias choice, a page group), or that came within `dont_look_bits` bits (default `16`) of improving last time; then the full polish runs as usual and certifies the result, so the end is a local optimum of the same moves. It may be another optimum than without (the improvements come in another order), so the pages differ; the question is whether the time saved, spent on steps, pays. `dont_look_bits` alone is an error, and so is `dont_look` without mid-walk polishes.
+
+Arms (timed: the gain is time): `python tools/arms_bench.py --out target/arms/s5 --arm base= --arm dl="--experimental.dont_look true" --steps 20k`, then with the time saved spent on steps.
+
 ## export
 
 `--export DIR`, `--video FILE` and `--audio FILE.wav` record the built intro after the build, in Chrome or Edge, a frame at a time on a virtual clock. The recording is deterministic. The project's `export` section holds its settings, each overridable by path (`--export.duration 30`). Without one of the three outputs there is no export, and any other export option or override is an error. [How the recording works](#how-the-recording-works) explains the clock and its limits.
@@ -667,6 +673,7 @@ One token has one value. When the shaders and the script need different values, 
 | `experimental.adaptive_stop`, `.adaptive_min` | `0`, `50000` | [experimental](#experimentaladaptive_stop-adaptive_min-s7) |
 | `experimental.speculative` | `0` | [experimental](#experimentalspeculative-s6) |
 | `experimental.mid_polish_wide` | `none` | [experimental](#experimentalmid_polish_wide-p3) |
+| `experimental.dont_look`, `.dont_look_bits` | `false`, `16` | [experimental](#experimentaldont_look-dont_look_bits-s5) |
 | `export.type`, `.fps`, `.duration`, `.width`, `.height`, `.start`, `.clock` | `intro`, `60`, audio length, `1920`, `1080`, `audio`, `chrome` | [export](#the-export-section) |
 | `--export`, `--video`, `--audio`, `--no-audio` | off | [export](#--export-dir) |
 | `--export-frames`, `--headed`, `--chrome` | off | [export](#--export-frames-list) |
