@@ -152,6 +152,12 @@ pub struct Module {
     /// GLSL ES 3.00 (api: webgl2): bitwise operators, and loop conditions not limited to
     /// `index op constant` (GLSL ES 1.00 Appendix A)
     pub glsl_es3: bool,
+    /// the shader names' first letters in the order the names take them (program::names_for);
+    /// empty: a-z A-Z (manchego.yaml "opt.name_alphabet")
+    pub name_letters: String,
+    /// lower-case two-letter names come before upper-case one-letter names (opt.name_alphabet's
+    /// lower_first)
+    pub lower_first: bool,
 }
 
 impl Module {
@@ -292,6 +298,8 @@ impl Module {
         m.cond_parens = self.cond_parens;
         m.literal_spellings = self.literal_spellings;
         m.glsl_es3 = self.glsl_es3;
+        m.name_letters = self.name_letters.clone();
+        m.lower_first = self.lower_first;
         m
     }
 }

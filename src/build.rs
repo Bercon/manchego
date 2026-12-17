@@ -625,6 +625,7 @@ pub fn prepare(project: &Project, o: &Options) -> Result<Prepared> {
         // no search, no costs: the clone grouping as it is
         state.local_groups = crate::search::clones::clone_groups(&state, None);
     }
+    set_name_alphabet(&mut state, &src, project, rename)?;
     if !src.annotations.is_empty() || !state.a.forced.is_empty() || !state.a.terms.is_empty() {
         crate::note!(
             "Annotations: {} page and script groups, {} shader #reorder groups of statements and {} of terms",
@@ -634,6 +635,37 @@ pub fn prepare(project: &Project, o: &Options) -> Result<Prepared> {
         );
     }
     Ok(Prepared { src, sources, program, rename, clone_names, state })
+}
+
+/// opt.name_alphabet: the order of the shader names' letters. frequency: by their count on the
+/// page printed with every name the search gives left out (Terser's count; the script's
+/// variables left out too, the WebGL methods without aliases), most first.
+fn set_name_alphabet(state: &mut SearchState, src: &page::PageSources, project: &Project, rename: bool) -> Result<()> {
+    let alphabet = project.name_alphabet.as_str();
+    state.module.lower_first = alphabet.ends_with("lower_first");
+    if !rename || !alphabet.starts_with("frequency") {
+        return Ok(());
+    }
+    let mut s = state.without_names();
+    let code = split_program(&mut s.module, PrintMode::Fast, None)?;
+    let uniforms = s.uniforms();
+    let page = match build_page_with(src, &code, false, &Aliases::default(), JsNames::Holes, &uniforms, Some(&s.page_choices)) {
+        Ok((_, page)) => page,
+        Err(_) => build_page_with(src, &code, false, &Aliases::default(), JsNames::AsWritten, &uniforms, Some(&s.page_choices))?.1,
+    };
+    // the script's name holes ($MJ12$) left out
+    let mut text = String::with_capacity(page.len());
+    let mut rest = page.as_str();
+    while let Some(at) = rest.find("$MJ") {
+        text.push_str(&rest[..at]);
+        let after = &rest[at + 3..];
+        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+        rest = if digits > 0 && after[digits..].starts_with('$') { &after[digits + 1..] } else { after };
+    }
+    text.push_str(rest);
+    state.module.name_letters = crate::glsl::program::letters_by_count(&text);
+    crate::note!("Name alphabet: {} ({alphabet})", state.module.name_letters);
+    Ok(())
 }
 
 /// The build's outputs from the searched (or unsearched) state.

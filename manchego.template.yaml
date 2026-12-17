@@ -132,6 +132,11 @@ opt:
     # Float literals with an exponent may also print without it, as a choice for the search.
     literal_spellings: true
 
+    # The shader names' letters: default (a-z A-Z), frequency (ordered by their count on the
+    # page), lower_first (lower-case two-letter names before upper-case letters) or
+    # frequency_lower_first (both). An experiment (docs/TODO.md, N1).
+    name_alphabet: default
+
     # WebGL method aliases, for(j in g)g[j[0]+j[6]]=g[j]. Not for WebGPU, whose methods are spread
     # over many objects, each of which would need a loop of its own.
     webgl_aliases:

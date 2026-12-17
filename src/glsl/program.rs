@@ -400,21 +400,27 @@ pub fn short_names() -> &'static [String] {
 
 /// The short names of a module's language: GLSL's short_names(), or WGSL's (skipping its
 /// reserved and predeclared words), in either without any name containing a substituted letter.
+/// With Module::name_letters the names' first letters come in that order, and with
+/// Module::lower_first the lower-case two-letter names before the upper-case letters
+/// (opt.name_alphabet).
 pub fn names_for(m: &Module) -> &'static [String] {
-    if m.lang == Lang::Glsl && m.substituted_letters.is_empty() {
+    let default_order = m.name_letters.is_empty() && !m.lower_first;
+    if m.lang == Lang::Glsl && m.substituted_letters.is_empty() && default_order {
         return short_names();
     }
-    static CACHE: std::sync::Mutex<Vec<(Lang, String, &'static [String])>> = std::sync::Mutex::new(Vec::new());
+    type Key = (Lang, String, String, bool);
+    static CACHE: std::sync::Mutex<Vec<(Key, &'static [String])>> = std::sync::Mutex::new(Vec::new());
+    let key: Key = (m.lang, m.substituted_letters.clone(), m.name_letters.clone(), m.lower_first);
     let mut cache = CACHE.lock().unwrap();
-    if let Some((_, _, v)) = cache.iter().find(|(l, k, _)| *l == m.lang && *k == m.substituted_letters) {
+    if let Some((_, v)) = cache.iter().find(|(k, _)| *k == key) {
         return v;
     }
     let free = |s: &str| !s.chars().any(|c| m.substituted_letters.contains(c));
-    let out: Vec<String> = if m.lang == Lang::Glsl {
+    let mut out: Vec<String> = if m.lang == Lang::Glsl && default_order {
         short_names().iter().filter(|s| free(s)).cloned().collect()
     } else {
-        let ok = |s: &str| !crate::wgsl::names::is_taken(s) && free(s);
-        let letters: Vec<char> = LETTERS.chars().collect();
+        let ok = |s: &str| free(s) && if m.lang == Lang::Glsl { !is_taken(s) } else { !crate::wgsl::names::is_taken(s) };
+        let letters: Vec<char> = if m.name_letters.is_empty() { LETTERS.chars().collect() } else { m.name_letters.chars().collect() };
         let tail: Vec<char> = LETTERS.chars().chain(DIGITS.chars()).collect();
         let mut out: Vec<String> = letters.iter().map(|c| c.to_string()).filter(|s| ok(s)).collect();
         for &a in &letters {
@@ -437,9 +443,33 @@ pub fn names_for(m: &Module) -> &'static [String] {
         }
         out
     };
+    if m.lower_first {
+        // shrinko8: lower-case letters, lower-case two-character names, then the upper-case
+        // letters and the rest
+        let class = |s: &String| match (s.len(), s.chars().any(|c| c.is_ascii_uppercase())) {
+            (1, false) => 0,
+            (2, false) => 1,
+            (1, true) => 2,
+            (2, true) => 3,
+            _ => 4,
+        };
+        out.sort_by_key(class);
+    }
     let v: &'static [String] = Box::leak(out.into_boxed_slice());
-    cache.push((m.lang, m.substituted_letters.clone(), v));
+    cache.push((key, v));
     v
+}
+
+/// opt.name_alphabet's frequency order: the 52 letters by how often each appears in `text` (the
+/// page with the renamed names left out), most first; ties in a-z A-Z order.
+pub fn letters_by_count(text: &str) -> String {
+    let mut count = [0usize; 128];
+    for b in text.bytes().filter(|b| b.is_ascii_alphabetic()) {
+        count[b as usize] += 1;
+    }
+    let mut letters: Vec<char> = LETTERS.chars().collect();
+    letters.sort_by_key(|&c| std::cmp::Reverse(count[c as usize]));
+    letters.into_iter().collect()
 }
 
 #[cfg(test)]
@@ -447,6 +477,23 @@ mod tests {
     use super::{parse_program, split_program, PrintMode};
     use crate::glsl::types::{type_of, ScopedTypes};
     use crate::glsl::ast::Node;
+
+    #[test]
+    fn name_alphabets() {
+        let mut m = parse_program(&[("common", ""), ("scene", "void main(){}")]).unwrap();
+        assert_eq!(super::names_for(&m), super::short_names());
+        m.name_letters = super::letters_by_count("eeet; T");
+        let n = super::names_for(&m);
+        assert_eq!(&n[..4], ["e", "t", "T", "a"]);
+        assert_eq!(n[52], "ea");
+        m.lower_first = true;
+        let n = super::names_for(&m);
+        assert_eq!(&n[..3], ["e", "t", "a"]);
+        assert!(n[26].len() == 2 && n[26].chars().all(|c| !c.is_ascii_uppercase()));
+        let upper = n.iter().position(|x| x == "T").unwrap();
+        assert!(n[..upper].iter().all(|x| x.len() <= 2 && !x.chars().any(|c| c.is_ascii_uppercase())));
+        assert_eq!(n.len(), super::short_names().len());
+    }
 
     #[test]
     fn uniform_arrays() {

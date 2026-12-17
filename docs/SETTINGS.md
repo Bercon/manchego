@@ -362,6 +362,16 @@ Use it unless a measurement says otherwise: on INCENDIUM with scrambled local na
 
 Default `true`. A float literal with an exponent may also print without it (`1e-4` or `.0001`), and the search chooses between them as a `choices` move. Turn it off to keep every literal spelled as the printer writes it, for example when comparing with another minifier.
 
+### `opt.name_alphabet`
+
+Default `default`. An experiment ([TODO.md](TODO.md), N1): the order in which the shader names take their letters. The search ranks the symbols; the i-th free short name of this order is what a rank gets.
+- `default`: `a–z A–Z`, then two letters (the first in that order, the second `a–z A–Z 0–9`), then three.
+- `frequency`: the one-letter names, and the first letters of the longer ones, ordered by how often each letter appears on the page, most first (ties in `a–z A–Z` order). The page is counted as Terser counts: printed with every name the search gives left out (the shaders' renamed names and the script's variables), the WebGL methods without aliases. The build log prints the order.
+- `lower_first`: as shrinko8 does: the lower-case letters, then the two-character names without an upper-case letter, then the upper-case letters and the rest.
+- `frequency_lower_first`: both.
+
+The script's names keep their own letters. The measured passes (`inline-multi`, ...) cost their pages with the default order. A checkpoint resumes only with the order it was saved with (its pages cost otherwise).
+
 ### `opt.webgl_aliases`
 
 WebGL method aliases, TeapotTracer's `for(j in g)g[j[0]+j[6]]=g[j]`, written where the script has `CODE_WEBGL_ALIASES`. The build scores every choice of letter indices by the bytes its renamed calls save, compresses the most promising, and keeps the smallest page, which may be no aliases at all. The search keeps switching between the promising choices (the `aliases` move). Not for WebGPU: there each key must stay at its default.
@@ -564,6 +574,7 @@ One token has one value. When the shaders and the script need different values, 
 | `opt.keep_short_names`, `opt.short_name_release` | `false`, `0` | [opt](#optkeep_short_names) |
 | `opt.group_local_names`, `opt.local_group_moves` | `false`, unset | [opt](#optgroup_local_names) |
 | `opt.clone_names`, `opt.literal_spellings` | `true` | [opt](#optclone_names) |
+| `opt.name_alphabet` | `default` | [opt](#optname_alphabet) |
 | `opt.webgl_aliases.mode`, `.letters`, `.loop_var`, `.candidates` | `chrome_firefox`, `2`, `j`, `6` | [opt](#optwebgl_aliases) |
 | `brotli.zopfli_passes`, `.zopfli_candidates`, `.refine_iterations` | `3`, `5`, `1000` | [brotli](#brotli) |
 | `search.steps` (`--steps`, `--no-search`) | `20k` | [search](#searchsteps) |

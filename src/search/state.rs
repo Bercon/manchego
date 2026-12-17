@@ -1074,6 +1074,18 @@ impl SearchState {
         }
     }
 
+    /// A copy with every name the search gives printed `_` (the kept names as written): the
+    /// page opt.name_alphabet's frequency counts the letters of.
+    pub fn without_names(&self) -> SearchState {
+        let mut s = self.clone();
+        for (n, name) in &self.a.original {
+            if !self.kept_names.contains(name) {
+                set_any_name(&mut s.module, *n, "_");
+            }
+        }
+        s
+    }
+
     /// Each function's locals on their own.
     pub fn ungroup_locals(&mut self) {
         let order = self.a.local_order.clone();

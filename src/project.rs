@@ -260,6 +260,11 @@ impl Default for SourceConfig {
     }
 }
 
+/// opt.name_alphabet's values: the shader names' letters a–z A–Z (default); ordered by their count
+/// on the page (frequency); lower-case two-letter names before upper-case letters (lower_first);
+/// both.
+pub const NAME_ALPHABETS: &[&str] = &["default", "frequency", "lower_first", "frequency_lower_first"];
+
 /// `opt:`: what the build may change to make the intro smaller; none of it can break the intro.
 #[derive(Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
@@ -274,6 +279,7 @@ pub struct OptConfig {
     pub local_group_moves: Option<f64>,
     pub clone_names: bool,
     pub literal_spellings: bool,
+    pub name_alphabet: String,
     pub webgl_aliases: AliasesConfig,
 }
 
@@ -290,6 +296,7 @@ impl Default for OptConfig {
             local_group_moves: None,
             clone_names: true,
             literal_spellings: true,
+            name_alphabet: "default".into(),
             webgl_aliases: AliasesConfig::default(),
         }
     }
@@ -753,6 +760,8 @@ pub struct Project {
     pub clone_names: bool,
     /// literal spellings as search choices
     pub literal_spellings: bool,
+    /// the order of the shader names' letters (NAME_ALPHABETS)
+    pub name_alphabet: String,
     /// shader names picked by hand (source name -> name)
     pub names: Vec<(String, String)>,
     /// the same tokens as the script gets them (JavaScript numbers), longest first
@@ -989,6 +998,9 @@ impl Project {
             true => Ok(()),
             false => Err(format!("opt.skip_passes: '{s}' is none of {}", PASSES.join(", "))),
         })?;
+        if !NAME_ALPHABETS.contains(&opt.name_alphabet.as_str()) {
+            return Err(format!("opt.name_alphabet '{}': {}", opt.name_alphabet, NAME_ALPHABETS.join(", ")));
+        }
         unique_list("opt.skip_moves", &opt.skip_moves, |s| MoveKind::from_off_key(s).map(|_| ()))?;
         if let Some((from, to)) = src.names.0.iter().find(|(f, t)| !word_name(f) || !word_name(t)) {
             return Err(format!("source.names: '{from}': '{to}': names are letters, digits and _"));
@@ -1044,6 +1056,7 @@ impl Project {
             local_group_moves: opt.local_group_moves.map(|x| check_share(x, "opt.local_group_moves")).transpose()?,
             clone_names: opt.clone_names,
             literal_spellings: opt.literal_spellings,
+            name_alphabet: opt.name_alphabet,
             names: src.names.0,
             js_tokens,
             webgl_context: src.webgl_context,
