@@ -132,6 +132,21 @@ pub struct BrotliEncoderParams {
     pub zopfli_candidates: usize,
     /// manchego fork: the block splitter's minimum refining iterations (stock 100)
     pub refine_iterations: usize,
+    /// manchego fork (E1): the block splitter's rounds of FindBlocks at quality 11 and below
+    /// (stock 3; Google's C encoder 10)
+    pub splitter_rounds: usize,
+    /// manchego fork (E3): the seed of the block splitter's random samples (stock 7)
+    pub splitter_seed: u32,
+    /// manchego fork (E2): quality 11's Zopfli passes after the first take their costs as
+    /// (damping x the previous pass's + the new) / (damping + 1); 0 (stock) the new alone
+    pub zopfli_damping: usize,
+    /// manchego fork (E4): quality 11's Zopfli passes after the first cost a literal by the
+    /// clustered histogram of its block type and context in the previous pass's metablock
+    /// (stock: one order-0 histogram)
+    pub context_literal_costs: bool,
+    /// manchego fork (E5): rounds of an exact local search of the literal context map (single
+    /// contexts moved between clusters while the metablock gets smaller); 0 (stock) none
+    pub context_map_search: usize,
 }
 
 impl Default for BrotliEncoderParams {
@@ -2577,6 +2592,7 @@ pub fn BrotliCreateBackwardReferences<
         commands,
         num_commands,
         num_literals,
+        None,
     )
     .is_err()
     {
@@ -2605,6 +2621,7 @@ pub(crate) fn try_create_backward_references<
     commands: &mut [Command],
     num_commands: &mut usize,
     num_literals: &mut usize,
+    literal_cost_hook: Option<hq::LiteralCostHook<Alloc>>,
 ) -> Result<(), AllocError> {
     match (hasher_union) {
         &mut UnionHasher::Uninit => panic!("working with uninitialized hash map"),
@@ -2633,6 +2650,7 @@ pub(crate) fn try_create_backward_references<
                 commands,
                 num_commands,
                 num_literals,
+                literal_cost_hook,
             );
         }
         &mut UnionHasher::H2(ref mut hasher) => CreateBackwardReferences(

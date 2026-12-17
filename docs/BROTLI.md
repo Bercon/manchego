@@ -55,4 +55,12 @@ Brotli's traits worth knowing when writing an intro:
   `<html>\n` is one, which is why the page gets a line break after `<html>`.
 - One long literal repeated beats several different short ones.
 
+**Encoder experiments** (the review's E1–E5, [TODO.md](TODO.md)), all off by default: the splitter's rounds
+(`splitter_rounds`) and seed (`splitter_seed`), keeping the smallest pass's stream (`keep_best_pass`),
+damped cost updates between passes (`zopfli_damping`), literal costs from the coder's own contexts
+(`context_literal_costs`) and an exact local search of the literal context map
+(`context_map_search`) ([SETTINGS.md](SETTINGS.md#brotli)). `brotli_probe sizes` compresses fixed pages
+with any of them, and `tools/encoder_probe.py` runs the experiments on the examples' unsearched pages and
+the final pages of checkpoints.
+
 Per-page encoder settings, our own encoder and GPU compression are in [FUTURE.md](FUTURE.md#brotli).

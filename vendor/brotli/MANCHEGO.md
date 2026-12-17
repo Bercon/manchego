@@ -3,15 +3,22 @@
 Dropbox's rust-brotli 9.1.5 from crates.io ("BSD-3-Clause AND MIT", see the LICENSE files), used
 through `[patch.crates-io]` in manchego's Cargo.toml. Removed: `src/bin` and the bin, example,
 test and bench targets in Cargo.toml. Everything else is the crate as published, except the speed
-changes below (the same streams) and three
-`BrotliEncoderParams` fields that were constants (their defaults are the stock values, so the
-default streams are byte-identical to the crate's):
+changes below (the same streams) and these
+`BrotliEncoderParams` fields, three of them constants made parameters (their defaults are the stock
+values, so the default streams are byte-identical to the crate's):
 
 | Field | Stock | Where |
 |---|---|---|
 | `zopfli_passes` | 2 | quality 11's optimal parse passes (`backward_references/hq.rs`) |
 | `zopfli_candidates` | 5 | quality 11's match candidates per position (`MaxZopfliCandidates`, `hq.rs`) |
 | `refine_iterations` | 100 | the block splitter's minimum refining iterations (`kMinItersForRefining`, `block_splitter.rs`) |
+| `splitter_rounds` | 3 | the block splitter's rounds of `FindBlocks` at quality 11 and below (`block_splitter.rs`; Google's C encoder: 10) |
+| `splitter_seed` | 7 | the seed of the block splitter's random samples (`InitialEntropyCodes`, `RefineEntropyCodes`) |
+| `zopfli_damping` | 0 | the Zopfli passes after the first take (damping × old + new) / (damping + 1) of the costs (`ZopfliCostModel::damp`, `hq.rs`) |
+| `context_literal_costs` | false | the Zopfli passes after the first cost literals by the previous pass's metablock: the clustered histogram of each byte's block type and context (`manchego_experiments.rs`, through a hook from `encode.rs`) |
+| `context_map_search` | 0 | rounds of an exact local search of the literal context map before the metablock is written (`manchego_experiments.rs`, from `WriteMetaBlockInternal`) |
+
+The last five are manchego's encoder experiments (docs/TODO.md E1-E5), off by default.
 
 Why, and what they gain: [docs/BROTLI.md](../../docs/BROTLI.md).
 

@@ -21,7 +21,7 @@ use crate::enc::static_dict::{
     BrotliDictionary, BrotliFindAllStaticDictionaryMatches, FindMatchLengthWithLimit,
 };
 use crate::enc::util::{floatX, FastLog2, FastLog2f64};
-use crate::memory::try_alloc_cell;
+use crate::memory::{alloc_default, try_alloc_cell};
 use crate::memory::AllocError;
 
 const BROTLI_WINDOW_GAP: usize = 16;
@@ -156,6 +156,12 @@ pub fn BrotliZopfliCreateCommands(
     }
     *last_insert_len = last_insert_len.wrapping_add(num_bytes.wrapping_sub(pos));
 }
+
+/// Manchego (E4): per-position literal costs from a pass's commands. Called with the allocator,
+/// the ring buffer and its mask, the position of the first byte, the pass's commands and its
+/// last insert length, and the costs to fill (one per byte); returns whether it filled them.
+pub type LiteralCostHook<'a, Alloc> =
+    &'a mut dyn FnMut(&mut Alloc, &[u8], usize, usize, &[Command], usize, &mut [floatX]) -> bool;
 
 #[inline(always)]
 fn MaxZopfliLen(params: &BrotliEncoderParams) -> usize {
@@ -1153,6 +1159,7 @@ pub fn BrotliCreateZopfliBackwardReferences<
         commands,
         num_commands,
         num_literals,
+        None,
     )
     .is_err()
     {
@@ -1179,10 +1186,12 @@ pub(crate) fn try_create_zopfli_backward_references<
     commands: &mut [Command],
     num_commands: &mut usize,
     num_literals: &mut usize,
+    literal_cost_hook: Option<LiteralCostHook<Alloc>>,
 ) -> Result<(), AllocError>
 where
     Buckets: PartialEq<Buckets>,
 {
+    let _ = literal_cost_hook;
     let max_backward_limit: usize = (1usize << params.lgwin).wrapping_sub(16);
     let node_count = num_bytes.checked_add(1).ok_or(AllocError)?;
     let mut nodes = try_alloc_cell::<ZopfliNode, _>(alloc, node_count)?;
@@ -1249,6 +1258,56 @@ fn SetCost(histogram: &[u32], histogram_size: usize, literal_histogram: bool, co
 }
 
 impl<AllocF: Allocator<floatX>> ZopfliCostModel<AllocF> {
+    /// Manchego: each position's literal cost (the differences of the running sums).
+    fn literal_costs_per_position(&self, out: &mut [floatX]) {
+        let sums = self.literal_costs_.slice();
+        for i in 0..self.num_bytes_ {
+            out[i] = sums[i + 1] - sums[i];
+        }
+    }
+
+    /// Manchego: the running sums of these literal costs per position, summed as
+    /// set_from_commands sums its own.
+    fn set_literal_costs_per_position(&mut self, costs: &[floatX]) {
+        let literal_costs: &mut [floatX] = self.literal_costs_.slice_mut();
+        let mut literal_carry: floatX = 0.0;
+        literal_costs[0] = 0.0 as (floatX);
+        for i in 0usize..self.num_bytes_ {
+            literal_carry += costs[i];
+            literal_costs[i.wrapping_add(1)] = literal_costs[i] + literal_carry;
+            literal_carry -= literal_costs[i.wrapping_add(1)] - literal_costs[i];
+        }
+    }
+
+    /// Manchego (E2): costs (damping x old + new) / (damping + 1), the old being a copy of this
+    /// model's command and distance costs and its literal costs per position.
+    fn damp(
+        &mut self,
+        damping: usize,
+        old_cmd: &[floatX],
+        old_dist: &[floatX],
+        old_literals: &[floatX],
+        scratch: &mut [floatX],
+    ) {
+        let w = damping as floatX;
+        let mix = |old: floatX, new: floatX| (w * old + new) / (w + 1.0);
+        let mut min_cost_cmd: floatX = kInfinity;
+        for i in 0..BROTLI_NUM_COMMAND_SYMBOLS {
+            self.cost_cmd_[i] = mix(old_cmd[i], self.cost_cmd_[i]);
+            min_cost_cmd = min_cost_cmd.min(self.cost_cmd_[i]);
+        }
+        self.min_cost_cmd_ = min_cost_cmd;
+        let n = self.distance_histogram_size as usize;
+        for (c, &o) in self.cost_dist_.slice_mut()[..n].iter_mut().zip(old_dist) {
+            *c = mix(o, *c);
+        }
+        self.literal_costs_per_position(scratch);
+        for (c, &o) in scratch[..self.num_bytes_].iter_mut().zip(old_literals) {
+            *c = mix(o, *c);
+        }
+        self.set_literal_costs_per_position(&scratch[..self.num_bytes_]);
+    }
+
     fn set_from_commands(
         &mut self,
         position: usize,
@@ -1449,6 +1508,7 @@ pub fn BrotliCreateHqZopfliBackwardReferences<
         commands,
         num_commands,
         num_literals,
+        None,
     )
     .is_err()
     {
@@ -1475,6 +1535,7 @@ pub(crate) fn try_create_hq_zopfli_backward_references<
     commands: &mut [Command],
     num_commands: &mut usize,
     num_literals: &mut usize,
+    literal_cost_hook: Option<LiteralCostHook<Alloc>>,
 ) -> Result<(), AllocError>
 where
     Buckets: PartialEq<Buckets>,
@@ -1639,11 +1700,27 @@ where
                 return Err(AllocError);
             }
         };
+        // Manchego (E2, E4): per-position literal costs of the previous pass, and from the hook
+        let extra = params.zopfli_damping > 0 || params.context_literal_costs;
+        let mut old_literals = alloc_default::<floatX, Alloc>();
+        let mut scratch = alloc_default::<floatX, Alloc>();
+        if extra {
+            old_literals = crate::enc::manchego::try_alloc_any(alloc, num_bytes, 0.0)?;
+            scratch = crate::enc::manchego::try_alloc_any(alloc, num_bytes, 0.0)?;
+        }
+        let mut literal_cost_hook = literal_cost_hook;
         for i in 0usize..params.zopfli_passes {
             BrotliInitZopfliNodes(nodes.slice_mut(), node_count);
             if i == 0usize {
                 model.set_from_literal_costs(position, ringbuffer, ringbuffer_mask);
             } else {
+                let old_cmd = model.cost_cmd_;
+                let mut old_dist = [0.0 as floatX; BROTLI_MAX_EFFECTIVE_DISTANCE_ALPHABET_SIZE];
+                if params.zopfli_damping > 0 {
+                    let n = model.distance_histogram_size as usize;
+                    old_dist[..n].copy_from_slice(&model.cost_dist_.slice()[..n]);
+                    model.literal_costs_per_position(old_literals.slice_mut());
+                }
                 model.set_from_commands(
                     position,
                     ringbuffer,
@@ -1652,6 +1729,30 @@ where
                     num_commands.wrapping_sub(orig_num_commands),
                     orig_last_insert_len,
                 );
+                if params.context_literal_costs && orig_num_commands == 0 && orig_last_insert_len == 0 {
+                    if let Some(hook) = literal_cost_hook.as_mut() {
+                        if hook(
+                            alloc,
+                            ringbuffer,
+                            ringbuffer_mask,
+                            position,
+                            &commands[..num_commands.wrapping_sub(orig_num_commands)],
+                            *last_insert_len,
+                            &mut scratch.slice_mut()[..num_bytes],
+                        ) {
+                            model.set_literal_costs_per_position(&scratch.slice()[..num_bytes]);
+                        }
+                    }
+                }
+                if params.zopfli_damping > 0 {
+                    model.damp(
+                        params.zopfli_damping,
+                        &old_cmd,
+                        &old_dist,
+                        old_literals.slice(),
+                        scratch.slice_mut(),
+                    );
+                }
             }
             *num_commands = orig_num_commands;
             *num_literals = orig_num_literals;
@@ -1692,6 +1793,8 @@ where
             );
         }
         model.cleanup(alloc);
+        <Alloc as Allocator<floatX>>::free_cell(alloc, old_literals);
+        <Alloc as Allocator<floatX>>::free_cell(alloc, scratch);
         <Alloc as Allocator<ZopfliNode>>::free_cell(alloc, nodes);
         Ok(())
     })();

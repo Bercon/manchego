@@ -12,7 +12,7 @@ All of manchego's settings in one place: the keys of the project file (`manchego
 - [output](#output): `dir`, `name`, `title`, `bootstrap`
 - [source](#source): `substituted_letters`, `names`, `webgl_context`, `js_pure_calls`
 - [opt](#opt): `js.*`, `html.minify`, `skip_passes`, `skip_moves`, `keep_short_names`, `short_name_release`, `group_local_names`, `local_group_moves`, `clone_names`, `literal_spellings`, `webgl_aliases`
-- [brotli](#brotli): `zopfli_passes`, `zopfli_candidates`, `refine_iterations`
+- [brotli](#brotli): `zopfli_passes`, `zopfli_candidates`, `refine_iterations`; the experiments `splitter_rounds`, `splitter_seed`, `keep_best_pass`, `zopfli_damping`, `context_literal_costs`, `context_map_search`
 - [search](#search): `steps`, `seed`, `walks`, `queue`, `threads`, `polish`
 - [experimental](#experimental): `restart`, `strains`, `strain_share`
 - [export](#export): the `export` section, `--export`, `--video`, `--audio`, `--no-audio`, `--export-frames`, `--headed`, `--chrome`
@@ -423,6 +423,15 @@ The effort of Brotli's quality 11. The same setting serves the search's costs, t
 - **`zopfli_candidates`**, default `5`, at least 1. The match candidates per position the optimal parse weighs.
 - **`refine_iterations`**, default `1000` (stock 100). The block splitter's minimum iterations refining its starting histograms.
 
+**Encoder experiments**, off by default: measured with `brotli_probe sizes` on fixed pages first ([TODO.md](TODO.md) E1–E5), and usable in a build to see whether a gain holds in the search. Each is slower per step, some much slower:
+
+- **`splitter_rounds`**, default `3` (Google's C encoder: 10), at least 1. The block splitter's rounds.
+- **`splitter_seed`**, default `7`. The seed of the block splitter's random samples.
+- **`keep_best_pass`**, default `false`. The smallest stream over 1 to `zopfli_passes` passes instead of the last pass's: a stream per pass count, so that many times the time.
+- **`zopfli_damping`**, default `0`. The passes after the first take (damping × the previous pass's costs + the new) / (damping + 1); `3` is Shrinkler's blend.
+- **`context_literal_costs`**, default `false`. The passes after the first cost each literal by the clustered histogram of its block type and context in the previous pass's metablock, as the stream codes it, instead of one order-0 histogram. A metablock built per pass.
+- **`context_map_search`**, default `0`. Rounds of an exact local search of the literal context map: single (block type, context) entries move to another cluster or a new one while the metablock as written gets smaller. Many metablock writes per stream.
+
 Higher values are slower per step and may compress better. The defaults beat stock on five of the nine examples. They made the `--no-search` builds 58 bytes smaller in total, and cost about 20â€“25% more time per step ([BROTLI.md](BROTLI.md)). `--brotli.zopfli_passes 2 --brotli.refine_iterations 100` gives stock rust-brotli. The build prints the setting when it is not the default.
 
 ## search
@@ -603,6 +612,7 @@ One token has one value. When the shaders and the script need different values, 
 | `opt.start_rules` | `[]` | [opt](#optstart_rules) |
 | `opt.webgl_aliases.mode`, `.letters`, `.loop_var`, `.candidates` | `chrome_firefox`, `2`, `j`, `6` | [opt](#optwebgl_aliases) |
 | `brotli.zopfli_passes`, `.zopfli_candidates`, `.refine_iterations` | `3`, `5`, `1000` | [brotli](#brotli) |
+| `brotli.splitter_rounds`, `.splitter_seed`, `.keep_best_pass`, `.zopfli_damping`, `.context_literal_costs`, `.context_map_search` | `3`, `7`, `false`, `0`, `false`, `0` | [brotli](#brotli) |
 | `search.steps` (`--steps`, `--no-search`) | `20k` | [search](#searchsteps) |
 | `search.seed` (`--seed`) | `0` | [search](#searchseed) |
 | `search.walks` (`--walks`) | threads / queue | [search](#searchwalks) |

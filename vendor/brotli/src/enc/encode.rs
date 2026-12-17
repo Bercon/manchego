@@ -415,6 +415,11 @@ pub fn BrotliEncoderInitParams() -> BrotliEncoderParams {
         zopfli_passes: 2,
         zopfli_candidates: 5,
         refine_iterations: 100,
+        splitter_rounds: 3,
+        splitter_seed: 7,
+        zopfli_damping: 0,
+        context_literal_costs: false,
+        context_map_search: 0,
         hasher: BrotliHasherParams {
             type_: 6,
             block_bits: 9 - 1,
@@ -2283,6 +2288,25 @@ where
             if num_effective_dist_codes > BROTLI_NUM_HISTOGRAM_DISTANCE_SYMBOLS as u32 {
                 num_effective_dist_codes = BROTLI_NUM_HISTOGRAM_DISTANCE_SYMBOLS as u32;
             }
+            if params.quality >= 10 && params.context_map_search > 0 {
+                super::manchego_experiments::search_context_map(
+                    alloc,
+                    &mut mb,
+                    data,
+                    wrapped_last_flush_pos as usize,
+                    bytes,
+                    mask,
+                    prev_byte,
+                    prev_byte2,
+                    is_last,
+                    &block_params,
+                    literal_context_mode,
+                    num_effective_dist_codes as usize,
+                    saved_dist_cache,
+                    commands,
+                    num_commands,
+                );
+            }
             BrotliOptimizeHistograms(num_effective_dist_codes as usize, &mut mb);
         }
         let store_result = try_store_meta_block(
@@ -2649,6 +2673,38 @@ impl<Alloc: BrotliAlloc> BrotliEncoderStateStruct<Alloc> {
         if self.num_commands_ != 0 && self.last_insert_len_ == 0 {
             self.extend_last_command(&mut bytes, &mut wrapped_last_processed_pos);
         }
+        // manchego (E4): literal costs from the metablock of a pass's commands
+        let hook_params = self.params.clone();
+        let (hook_prev_byte, hook_prev_byte2) = (self.prev_byte_, self.prev_byte2_);
+        let lit_scratch = &mut self.literal_scratch_space;
+        let cmd_scratch = &mut self.command_scratch_space;
+        let dst_scratch = &mut self.distance_scratch_space;
+        let mut hook = |m: &mut Alloc,
+                        rb: &[u8],
+                        mask: usize,
+                        pos: usize,
+                        cmds: &[Command],
+                        last_insert: usize,
+                        out: &mut [floatX]|
+         -> bool {
+            super::manchego_experiments::context_literal_costs(
+                m,
+                rb,
+                mask,
+                pos,
+                cmds,
+                last_insert,
+                out,
+                &hook_params,
+                hook_prev_byte,
+                hook_prev_byte2,
+                literal_context_mode,
+                lit_scratch,
+                cmd_scratch,
+                dst_scratch,
+            )
+        };
+        let use_hook = self.params.context_literal_costs;
         if try_create_backward_references(
             &mut self.m8,
             dictionary,
@@ -2664,6 +2720,7 @@ impl<Alloc: BrotliAlloc> BrotliEncoderStateStruct<Alloc> {
             &mut self.commands_.slice_mut()[self.num_commands_..],
             &mut self.num_commands_,
             &mut self.num_literals_,
+            if use_hook { Some(&mut hook) } else { None },
         )
         .is_err()
         {

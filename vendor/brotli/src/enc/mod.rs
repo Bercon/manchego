@@ -24,6 +24,7 @@ pub mod interface;
 pub mod ir_interpret;
 pub mod literal_cost;
 pub mod manchego;
+mod manchego_experiments;
 mod log_table_16;
 mod log_table_8;
 pub mod metablock;

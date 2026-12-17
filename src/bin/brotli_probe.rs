@@ -20,6 +20,14 @@ const USAGE: &str = "usage: brotli_probe COMMAND ...
                      (stock, the default, 8 candidates and 2000 refining iterations); one line per
                      page and a total. Two encoders that print the same lines give the same streams
 
+  sizes [-e SETTING]... [--threads N] PAGE...
+                     each page compressed with each encoder setting: the generic mode's bits (the
+                     search's cost, without the bootstrap) and the smaller mode's bytes, with the
+                     difference to the first setting. A SETTING is the brotli: section in YAML's
+                     flow style, keys left out at their defaults: -e '{}' (the default),
+                     -e '{splitter_rounds: 10}', -e '{keep_best_pass: true, zopfli_damping: 3}'.
+                     Without -e: the default alone. --threads: pages at once (default 1)
+
 A PAGE is a <name>_uncompressed.html or a tests/snapshots page (its size line skipped).";
 
 fn fail(msg: &str) -> ! {
@@ -131,7 +139,7 @@ fn streams(pages: &[String]) {
     let settings = [
         compress::Encoder::STOCK,
         compress::Encoder::default(),
-        compress::Encoder { zopfli_passes: 3, zopfli_candidates: 8, refine_iterations: 2000 },
+        compress::Encoder { zopfli_passes: 3, zopfli_candidates: 8, refine_iterations: 2000, ..compress::Encoder::STOCK },
     ];
     let mut total = std::collections::hash_map::DefaultHasher::new();
     let mut count = 0;
@@ -162,6 +170,81 @@ fn streams(pages: &[String]) {
     println!("total\t{count} streams\t{:016x}", std::hash::Hasher::finish(&total));
 }
 
+/// An encoder setting from YAML's flow style (the `brotli:` section's keys).
+fn parse_setting(yaml: &str) -> compress::Encoder {
+    let e: compress::Encoder = serde_yaml_ng::from_str(yaml).unwrap_or_else(|err| fail(&format!("-e {yaml}: {err}")));
+    e.check().unwrap_or_else(|err| fail(&format!("-e {yaml}: {err}")));
+    e
+}
+
+/// E1-E5: the pages' sizes under encoder settings.
+fn sizes(args: &[String]) {
+    let mut settings: Vec<(String, compress::Encoder)> = Vec::new();
+    let mut threads = 1;
+    let mut pages = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "-e" => {
+                let y = it.next().unwrap_or_else(|| fail("-e: a setting"));
+                settings.push((y.clone(), parse_setting(y)));
+            }
+            "--threads" => threads = it.next().and_then(|t| t.parse().ok()).filter(|&t| t > 0).unwrap_or_else(|| fail("--threads: a count")),
+            _ => pages.push(a.clone()),
+        }
+    }
+    if pages.is_empty() {
+        fail("sizes: no PAGE");
+    }
+    if settings.is_empty() {
+        settings.push(("{}".into(), compress::Encoder::default()));
+    }
+    for (k, (y, e)) in settings.iter().enumerate() {
+        println!("# setting {k}: {y} = {e}");
+    }
+    let mut head = "page\tbytes".to_string();
+    for k in 0..settings.len() {
+        head += &format!("\tbits{k}\tbytes{k}");
+        if k > 0 {
+            head += &format!("\tdbits{k}\tdbytes{k}");
+        }
+    }
+    println!("{head}");
+    let rows = manchego::search::optimizer::par_map(&pages, threads, |p| {
+        let data = read_page(Path::new(p));
+        let r: Vec<(usize, usize)> = settings
+            .iter()
+            .map(|(_, e)| {
+                let bits = compress::stream_bits(&compress::stream_with(&data, Mode::Generic, 0, *e));
+                let bytes = compress::MODES.iter().map(|&m| compress::stream_with(&data, m, 0, *e).len()).min().unwrap();
+                (bits, bytes)
+            })
+            .collect();
+        (data.len(), r)
+    });
+    let mut totals = vec![(0usize, 0usize); settings.len()];
+    for (p, (len, r)) in pages.iter().zip(&rows) {
+        let mut line = format!("{}\t{len}", name(Path::new(p)));
+        for (k, &(bits, bytes)) in r.iter().enumerate() {
+            line += &format!("\t{bits}\t{bytes}");
+            if k > 0 {
+                line += &format!("\t{}\t{}", bits as i64 - r[0].0 as i64, bytes as i64 - r[0].1 as i64);
+            }
+            totals[k].0 += bits;
+            totals[k].1 += bytes;
+        }
+        println!("{line}");
+    }
+    let mut line = format!("total\t{}", rows.iter().map(|r| r.0).sum::<usize>());
+    for (k, &(bits, bytes)) in totals.iter().enumerate() {
+        line += &format!("\t{bits}\t{bytes}");
+        if k > 0 {
+            line += &format!("\t{}\t{}", bits as i64 - totals[0].0 as i64, bytes as i64 - totals[0].1 as i64);
+        }
+    }
+    println!("{line}");
+}
+
 /// Bytes per element of the encoder's buffer types, for sorting the listing (an estimate for
 /// the histogram types).
 fn type_size(t: &str) -> usize {
@@ -183,6 +266,7 @@ fn main() {
     match args.first().map(String::as_str) {
         Some("alloc") => alloc(&args[1..]),
         Some("streams") => streams(&args[1..]),
+        Some("sizes") => sizes(&args[1..]),
         _ => {
             println!("{USAGE}");
             std::process::exit(if args.is_empty() { 0 } else { 2 })

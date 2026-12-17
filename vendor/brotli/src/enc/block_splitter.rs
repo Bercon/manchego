@@ -142,10 +142,11 @@ fn InitialEntropyCodes<
     stride: usize,
     num_histograms: usize,
     histograms: &mut [HistogramType],
+    seed: u32,
 ) where
     u64: core::convert::From<IntegerType>,
 {
-    let mut seed: u32 = 7u32;
+    let mut seed: u32 = seed;
     let block_length: usize = length.wrapping_div(num_histograms);
     ClearHistograms(histograms, num_histograms);
     for i in 0usize..num_histograms {
@@ -192,6 +193,7 @@ fn RefineEntropyCodes<
     num_histograms: usize,
     histograms: &mut [HistogramType],
     min_iters: usize,
+    seed: u32,
 ) where
     u64: core::convert::From<IntegerType>,
 {
@@ -199,7 +201,7 @@ fn RefineEntropyCodes<
         .wrapping_mul(length)
         .wrapping_div(stride)
         .wrapping_add(min_iters);
-    let mut seed: u32 = 7u32;
+    let mut seed: u32 = seed;
     iters = iters
         .wrapping_add(num_histograms)
         .wrapping_sub(1)
@@ -726,6 +728,7 @@ where
         sampling_stride_length,
         num_histograms,
         histograms.slice_mut(),
+        params.splitter_seed,
     );
     RefineEntropyCodes(
         data,
@@ -734,6 +737,7 @@ where
         num_histograms,
         histograms.slice_mut(),
         params.refine_iterations,
+        params.splitter_seed,
     );
     let mut block_ids = alloc_default::<u8, Alloc>();
     let mut insert_cost = alloc_default::<floatX, Alloc>();
@@ -750,7 +754,7 @@ where
         new_id = try_alloc_cell::<u16, _>(alloc, num_histograms)?;
 
         let mut num_blocks: usize = 0usize;
-        let iters: usize = (if params.quality <= 11 { 3i32 } else { 10i32 }) as usize;
+        let iters: usize = if params.quality <= 11 { params.splitter_rounds } else { 10 };
         for _i in 0usize..iters {
             num_blocks = FindBlocks(
                 data,
