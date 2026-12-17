@@ -1,6 +1,7 @@
-//! Checkpoints: a walk's best state saved to disk (`--checkpoints DIR`), and a search resumed
-//! from one (`--resume FILE`). A matured state is a quick start for trying out a feature that
-//! works on states like it (a final polish, say), without searching for hours first.
+//! Checkpoints: a walk's best state, and its current state, saved to disk (`--checkpoints DIR`),
+//! and a search resumed from one (`--resume FILE`, from the best states). A matured state is a
+//! quick start for trying out a feature that works on states like it (a final polish, say),
+//! without searching for hours first.
 //!
 //! A state is saved as its difference from the search's start (build::setup_search, which is
 //! deterministic for a project and its settings): the parts the moves change (SearchState::
@@ -15,7 +16,7 @@ use std::path::Path;
 
 type Result<T> = std::result::Result<T, String>;
 
-/// One checkpoint file: every walk's best at a step.
+/// One checkpoint file: every walk's best (and current state) at a step.
 #[derive(Serialize, Deserialize)]
 pub struct Checkpoint {
     /// the step every walk had made
@@ -37,6 +38,18 @@ pub struct SavedWalk {
     /// (compress::ZopfliModel::to_vec); a checkpoint without one costs with the encoder's passes
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zopfli_model: Option<Vec<f32>>,
+    /// the walk's current state at the step and its cost (DLAS's current; it drifts on ties
+    /// between improvements). Optional: older checkpoints have only the best
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current: Option<SavedCurrent>,
+}
+
+/// A walk's current state at a checkpoint (SavedWalk::current).
+#[derive(Serialize, Deserialize)]
+pub struct SavedCurrent {
+    /// in the checkpoint's units
+    pub cost: usize,
+    pub state: SavedState,
 }
 
 /// A tree node the moves change: its new contents.
