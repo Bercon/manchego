@@ -722,14 +722,7 @@ fn begin(page: u32) {
     set_layout(page - P.first);
 }
 
-// The whole encoder, one page per invocation.
-@compute @workgroup_size(64)
-fn encode_page(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let page = P.first + gid.x;
-    if (gid.x >= P.npages) { return; }
-    begin(page);
-    build_chain();
-    for (var i = 0u; i < N; i++) { find_matches(i); }
+fn parse() {
     let passes = (P.flags >> 8u) & 0xFFu;
     if ((P.flags & 1u) == 0u) {
         greedy_parse();
@@ -745,5 +738,196 @@ fn encode_page(@builtin(global_invocation_id) gid: vec3<u32>) {
             }
         }
     }
+}
+
+// The whole encoder, one page per invocation.
+@compute @workgroup_size(64)
+fn encode_page(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x >= P.npages) { return; }
+    begin(P.first + gid.x);
+    build_chain();
+    for (var i = 0u; i < N; i++) { find_matches(i); }
+    parse();
     emit();
+}
+
+// Stage B: the same work in four dispatches, the match search one invocation per position.
+@compute @workgroup_size(64)
+fn chain_page(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x >= P.npages) { return; }
+    begin(P.first + gid.x);
+    build_chain();
+}
+
+@compute @workgroup_size(64)
+fn match_pos(@builtin(global_invocation_id) gid: vec3<u32>) {
+    // x: the position, y + 65535 z: the page
+    let pg = gid.y + gid.z * 65535u;
+    if (pg >= P.npages) { return; }
+    begin(P.first + pg);
+    if (gid.x >= N) { return; }
+    find_matches(gid.x);
+}
+
+@compute @workgroup_size(64)
+fn parse_page(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x >= P.npages) { return; }
+    begin(P.first + gid.x);
+    parse();
+    // the command count for emit_page
+    outb[OB] = NCMD;
+}
+
+@compute @workgroup_size(64)
+fn emit_page(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x >= P.npages) { return; }
+    begin(P.first + gid.x);
+    NCMD = outb[OB];
+    emit();
+}
+
+// Stage C: the optimal parse with one workgroup per page. Positions stay sequential, but the
+// edges out of a position go to distinct targets: lane `l % 32` owns the target i + l and relaxes
+// every candidate for it in the sequential order, so the result is the one-thread parse's.
+const LANES: u32 = 32u;
+var<workgroup> wN: u32;
+var<workgroup> wml: array<u32, 4>;
+
+fn relax_owned(lane: u32, i: u32, base: u32, ic: u32, cache: vec4<u32>, dd: u32, lo: u32, to: u32) {
+    let dc = dist_code(dd, cache);
+    let code = dc.x;
+    let dcost = ar[O_CL + 960u + code] + dc.y * 256u;
+    let nc = push_cache(cache, code, dd);
+    // the sequential order visits lo+1 ..= upper one by one, then `to` if longer
+    let upper = min(to, max(lo + 1u, RELAX));
+    var l = lo + 1u + ((lane + LANES - ((lo + 1u) % LANES)) % LANES);
+    while (l <= upper) {
+        relax_one(i, l, base, ic, code, dcost, nc, dd);
+        l += LANES;
+    }
+    if (to > upper && to % LANES == lane) {
+        relax_one(i, to, base, ic, code, dcost, nc, dd);
+    }
+}
+
+fn relax_one(i: u32, t: u32, base: u32, ic: u32, code: u32, dcost: u32, nc: vec4<u32>, dd: u32) {
+    let cc = copy_code(t);
+    let sym = cmd_sym(ic, cc, code == 0u);
+    var v = base + ar[O_CL + 256u + sym] + COPY_EXTRA[cc] * 256u;
+    if (sym >= 128u) { v += dcost; }
+    let tg = i + t;
+    if (v < ar[O_COST + tg]) {
+        ar[O_COST + tg] = v;
+        ar[O_EDGE + tg] = (t << 16u) | dd;
+        ar[O_LITLEN + tg] = 0u;
+        set_cache(tg, nc);
+    }
+}
+
+fn path_to_cmds() {
+    var j = N;
+    while (j > 0u) {
+        let e = ar[O_EDGE + j];
+        var len = 1u;
+        if (e != 0u) { len = e >> 16u; }
+        j -= len;
+        ar[O_LITLEN + j] = e;
+    }
+    NCMD = 0u;
+    var i = 0u;
+    var ins = 0u;
+    while (i < N) {
+        let e = ar[O_LITLEN + i];
+        if (e == 0u) {
+            ins += 1u;
+            i += 1u;
+        } else {
+            push_cmd(ins, e >> 16u, e & 0xFFFFu);
+            ins = 0u;
+            i += e >> 16u;
+        }
+    }
+    if (ins > 0u) { push_cmd(ins, 0u, 0u); }
+}
+
+@compute @workgroup_size(32)
+fn parse_wg(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index) lane: u32) {
+    let pg = wid.x + wid.y * 65535u;
+    if (pg >= P.npages) { return; }
+    begin(P.first + pg);
+    if (lane == 0u) { wN = N; }
+    let n = workgroupUniformLoad(&wN);
+    if ((P.flags & 1u) == 0u) {
+        if (lane == 0u) {
+            greedy_parse();
+            outb[OB] = NCMD;
+        }
+        return;
+    }
+    let passes = (P.flags >> 8u) & 0xFFu;
+    if (lane == 0u) { initial_costs(); }
+    for (var ps = 0u; ps < passes; ps++) {
+        for (var i = lane; i <= n; i += LANES) {
+            ar[O_COST + i] = INF;
+            ar[O_EDGE + i] = 0u;
+            ar[O_LITLEN + i] = 0u;
+            set_cache(i, CACHE0);
+        }
+        storageBarrier();
+        workgroupBarrier();
+        if (lane == 0u) { ar[O_COST] = 0u; }
+        storageBarrier();
+        workgroupBarrier();
+        for (var i = 0u; i < n; i++) {
+            let ci = ar[O_COST + i];
+            let cache = get_cache(i);
+            let mx = min(n - i, MAXCMP);
+            if (lane < 4u) {
+                let dd = cache[lane];
+                var dup = false;
+                for (var q = 0u; q < lane; q++) { if (cache[q] == dd) { dup = true; } }
+                var l = 0u;
+                if (dd <= i && !dup) { l = match_len(i - dd, i, mx); }
+                wml[lane] = l;
+            }
+            workgroupBarrier();
+            if (lane == 1u) {
+                let lc = ci + ar[O_CL + byte_at(i)];
+                if (lc < ar[O_COST + i + 1u]) {
+                    ar[O_COST + i + 1u] = lc;
+                    ar[O_EDGE + i + 1u] = 0u;
+                    ar[O_LITLEN + i + 1u] = ar[O_LITLEN + i] + 1u;
+                    set_cache(i + 1u, cache);
+                }
+            }
+            let ic = ins_code(ar[O_LITLEN + i]);
+            let base = ci + INS_EXTRA[ic] * 256u;
+            for (var k = 0u; k < 4u; k++) {
+                let l = wml[k];
+                if (l >= 2u) { relax_owned(lane, i, base, ic, cache, cache[k], 1u, l); }
+            }
+            var prev_len = 3u;
+            for (var k = 0u; k < K; k++) {
+                let e = ar[O_MATCH + i * K + k];
+                if (e == 0u) { break; }
+                let l = e >> 16u;
+                relax_owned(lane, i, base, ic, cache, e & 0xFFFFu, prev_len, l);
+                prev_len = l;
+            }
+            storageBarrier();
+            workgroupBarrier();
+        }
+        if (lane == 0u) {
+            path_to_cmds();
+            if (ps + 1u < passes) {
+                histograms();
+                costs_from(O_HL, O_CL, 256u);
+                costs_from(O_HL + 256u, O_CL + 256u, 704u);
+                costs_from(O_HL + 960u, O_CL + 960u, 64u);
+            }
+        }
+        storageBarrier();
+        workgroupBarrier();
+    }
+    if (lane == 0u) { outb[OB] = NCMD; }
 }
