@@ -305,6 +305,10 @@ experimental:
     # With mildest_ascent: keep the smallest of them when it beats the polished page.
     mildest_keep: false
 
+    # The wide polish also rotates every three names within this many places of the module
+    # names' ranking, and of the local name groups that share a function (L1). 0: off.
+    name_cycles: 0
+
 # manchego --export DIR or --video FILE: record the built intro in Chrome, a frame at a time on a
 # virtual clock.
 export:

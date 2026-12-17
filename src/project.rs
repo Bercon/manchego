@@ -497,11 +497,13 @@ pub struct ExperimentalConfig {
     /// best kept when smaller
     pub mildest_ascent: usize,
     pub mildest_keep: bool,
+    /// the wide polish also rotates three names within this many places of a ranking (L1); 0: off
+    pub name_cycles: usize,
 }
 
 impl Default for ExperimentalConfig {
     fn default() -> ExperimentalConfig {
-        ExperimentalConfig { restart: 0, strains: 0, strain_share: 0.0, fixed_model_passes: 0, walk_parts: 4, mid_polish_rounds: 0, stagnation_polish: 0, stagnation_count: false, polish_slack: 0, polish_current: false, adaptive_stop: 0.0, adaptive_min: 50_000, speculative: 0, mid_polish_wide: "none".into(), dont_look: false, dont_look_bits: 16, mildest_ascent: 0, mildest_keep: false }
+        ExperimentalConfig { restart: 0, strains: 0, strain_share: 0.0, fixed_model_passes: 0, walk_parts: 4, mid_polish_rounds: 0, stagnation_polish: 0, stagnation_count: false, polish_slack: 0, polish_current: false, adaptive_stop: 0.0, adaptive_min: 50_000, speculative: 0, mid_polish_wide: "none".into(), dont_look: false, dont_look_bits: 16, mildest_ascent: 0, mildest_keep: false, name_cycles: 0 }
     }
 }
 
@@ -1132,6 +1134,12 @@ impl Project {
         if !["none", "half", "every"].contains(&x.mid_polish_wide.as_str()) {
             return Err(format!("experimental.mid_polish_wide '{}': none, half or every", x.mid_polish_wide));
         }
+        if x.name_cycles == 1 || x.name_cycles == 2 {
+            return Err(format!("experimental.name_cycles {}: 0 (off), or the window, at least 3 places", x.name_cycles));
+        }
+        if x.name_cycles > 0 && !search.polish.wide(search.steps) && x.mid_polish_wide == "none" {
+            return Err("experimental.name_cycles: in the wide polish, and there is none (search.polish, experimental.mid_polish_wide)".into());
+        }
         if x.mildest_keep && x.mildest_ascent == 0 {
             return Err("experimental.mildest_keep: only with experimental.mildest_ascent".into());
         }
@@ -1613,6 +1621,8 @@ mod tests {
             ("experimental: {walk_parts: 0}", "experimental.walk_parts: at least 1"),
             ("experimental: {stagnation_count: true}", "experimental.stagnation_count: only with"),
             ("experimental: {walk_parts: 1, mid_polish_rounds: 1}", "experimental.mid_polish_rounds: the walks have no"),
+            ("experimental: {name_cycles: 2}", "experimental.name_cycles 2"),
+            ("experimental: {name_cycles: 8}", "experimental.name_cycles: in the wide polish"),
             ("experimental: {mildest_keep: true}", "experimental.mildest_keep: only with"),
             ("experimental: {dont_look_bits: 8}", "experimental.dont_look_bits: only with"),
             ("experimental: {mid_polish_wide: some}", "experimental.mid_polish_wide 'some'"),

@@ -38,6 +38,10 @@ pub enum Move {
     Halves(bool),
     /// every part's declarations in one order (sort_decls)
     SortDecls(u8),
+    /// three places of a ranking (module names or local name groups) rotate: i takes j's, j
+    /// k's, k i's (backwards with `true`); with the pair swaps every assignment of three names
+    /// among themselves (cycle_moves)
+    Cycle(PairKind, usize, usize, usize, bool),
 }
 
 impl Move {
@@ -50,7 +54,7 @@ impl Move {
             Move::Fields(_) => MoveKind::FieldSet,
             Move::Alias(_) => MoveKind::Alias,
             Move::Page(..) => MoveKind::Page,
-            Move::Pair(..) | Move::SortDecls(_) => MoveKind::Decls,
+            Move::Pair(..) | Move::SortDecls(_) | Move::Cycle(..) => MoveKind::Decls,
             Move::Letter(..) => MoveKind::Letters,
         }
     }
@@ -118,6 +122,16 @@ pub fn apply(state: &mut SearchState, mv: Move) -> Move {
         Move::Pair(k, i, j) => {
             state.swap_pair(k, i, j);
         }
+        // two swaps of the same ranking (always valid)
+        Move::Cycle(k, i, j, l, back) => {
+            if back {
+                state.swap_pair(k, j, l);
+                state.swap_pair(k, i, j);
+            } else {
+                state.swap_pair(k, i, j);
+                state.swap_pair(k, j, l);
+            }
+        }
         Move::Op(i) => flip_operands(&mut state.module, a.operands[i]),
         Move::SortRuns(rule) => {
             sort_runs(state, rule);
@@ -182,6 +196,9 @@ pub struct PolishOptions {
     pub rounds: usize,
     /// only the moves with these keys (`format!("{mv:?}")`; polish_dont_look); None: all
     pub focus: Option<std::sync::Arc<std::collections::HashSet<String>>>,
+    /// the wide polish also rotates three names within this many places of a ranking
+    /// (cycle_moves; experimental.name_cycles); 0: off
+    pub cycles: usize,
 }
 
 /// A polish's outcome: the final cost, and the moves of the descent's last round with their
@@ -237,13 +254,42 @@ pub fn polish_dont_look(state: &mut SearchState, cost: &dyn CostFn, threads: usi
             .filter(|mv| part_changed(mv, &m.state, state) || m.above.get(&format!("{mv:?}")).is_none_or(|&d| d <= near))
             .map(|mv| format!("{mv:?}"))
             .collect();
-        let first = PolishOptions { wide: false, rounds: o.rounds, focus: Some(std::sync::Arc::new(focus)) };
+        let first = PolishOptions { wide: false, rounds: o.rounds, focus: Some(std::sync::Arc::new(focus)), cycles: 0 };
         polish_with(state, cost, threads, &first);
     }
     let p = polish_with(state, cost, threads, o);
     let above = p.last.iter().filter(|(_, c)| *c != usize::MAX).map(|(mv, c)| (format!("{mv:?}"), c.saturating_sub(p.cost))).collect();
     let memory = Memory { state: state.clone(), above };
     (p, memory)
+}
+
+/// The wide polish's small exhaustive neighbourhoods of the names (experimental.name_cycles, L1):
+/// for every three places i < j < k of the module names' ranking within `window` places (k - i <
+/// window), and of the local name groups when the three also share a function, both rotations.
+/// With the pair swaps of the three, every assignment of their names among themselves is costed.
+fn cycle_moves(state: &SearchState, window: usize) -> Vec<Move> {
+    let mut out = Vec::new();
+    let mut triples = |kind: PairKind, n: usize, ok: &dyn Fn(usize, usize, usize) -> bool| {
+        for i in 0..n {
+            for j in i + 1..n.min(i + window) {
+                for k in j + 1..n.min(i + window) {
+                    if ok(i, j, k) {
+                        out.push(Move::Cycle(kind, i, j, k, false));
+                        out.push(Move::Cycle(kind, i, j, k, true));
+                    }
+                }
+            }
+        }
+    };
+    if state.rename && state.shader_on(MoveKind::ModuleNames) {
+        triples(PairKind::ModuleRank, state.module_rank.len(), &|_, _, _| true);
+    }
+    if state.rename && state.shader_on(MoveKind::LocalNames) {
+        let g = &state.local_groups;
+        let shared = |i: usize, j: usize, k: usize| g[i].iter().any(|a| g[j].iter().any(|b| b.0 == a.0) && g[k].iter().any(|c| c.0 == a.0));
+        triples(PairKind::LocalGroups, g.len(), &shared);
+    }
+    out
 }
 
 /// One mildest ascent (mildest_ascent): the move made, the cost after it, after its quick polish,
@@ -296,6 +342,9 @@ fn descend_with(state: &mut SearchState, cost: &dyn CostFn, threads: usize, wide
         if wide {
             let pairs: Vec<Move> = state.pair_moves().into_iter().map(|(k, i, j)| Move::Pair(k, i, j)).collect();
             ms.extend(pairs);
+            if o.cycles > 1 {
+                ms.extend(cycle_moves(state, o.cycles));
+            }
         }
         let base = &*state;
         let costs = par_map(&ms, threads, |mv| {

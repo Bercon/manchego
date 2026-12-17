@@ -14,7 +14,7 @@ All of manchego's settings in one place: the keys of the project file (`manchego
 - [opt](#opt): `js.*`, `html.minify`, `skip_passes`, `skip_moves`, `keep_short_names`, `short_name_release`, `group_local_names`, `local_group_moves`, `clone_names`, `literal_spellings`, `webgl_aliases`
 - [brotli](#brotli): `zopfli_passes`, `zopfli_candidates`, `refine_iterations`; the experiments `splitter_rounds`, `splitter_seed`, `keep_best_pass`, `zopfli_damping`, `context_literal_costs`, `context_map_search`
 - [search](#search): `steps`, `seed`, `walks`, `queue`, `threads`, `polish`
-- [experimental](#experimental): `restart`, `strains`, `strain_share`, `fixed_model_passes`, `walk_parts`, `mid_polish_rounds`, `stagnation_polish`, `stagnation_count`, `polish_slack`, `polish_current`, `adaptive_stop`, `adaptive_min`, `speculative`, `mid_polish_wide`, `dont_look`, `dont_look_bits`, `mildest_ascent`, `mildest_keep`
+- [experimental](#experimental): `restart`, `strains`, `strain_share`, `fixed_model_passes`, `walk_parts`, `mid_polish_rounds`, `stagnation_polish`, `stagnation_count`, `polish_slack`, `polish_current`, `adaptive_stop`, `adaptive_min`, `speculative`, `mid_polish_wide`, `dont_look`, `dont_look_bits`, `mildest_ascent`, `mildest_keep`, `name_cycles`
 - [export](#export): the `export` section, `--export`, `--video`, `--audio`, `--no-audio`, `--export-frames`, `--headed`, `--chrome`
 - [parameters.yaml](#parametersyaml): `constants`, `tokens`
 - [Index](#index)
@@ -540,6 +540,12 @@ Arms (timed: the gain is time): `python tools/arms_bench.py --out target/arms/s5
 
 Run on matured states, deterministic (untimed): `python tools/arms_bench.py --out target/arms/p2 --arm base= --arm ma10="--experimental.mildest_ascent 10 --experimental.mildest_keep true" --resume-dir ../manchego/build/polish_bench/checkpoints --at 200k --steps 0 --common "--polish" --examples all` (the final-page column shows what keeping gains; the diagnostic lines are in results.csv's notes column).
 
+### `experimental.name_cycles` (L1)
+
+`name_cycles: W` (default `0`: off; else at least 3) adds small exhaustive neighbourhoods of the names to the wide polish (the final one, and the mid-walk ones of `mid_polish_wide`): for every three places i < j < k of the module names' ranking with k − i < W, and of the local name groups whose three share a function, both rotations (i takes j's place, j k's, k i's, and backwards). With the pair swaps the wide polish already has, every assignment of the three's names among themselves is costed at once. The walks end in funnels that differ mostly in the names, and the wide polish's pair swaps are its only name neighbourhood. The moves grow as the ranking × W², so W of 6–10 keeps a round to a few times the pair swaps'. Needs a wide polish (`search.polish` wide or auto at 100k steps or more, or `mid_polish_wide`). Not done: triples of module names linked by the functions that use them or by copies (the window stands in for that), and groups of four.
+
+Deterministic from matured states (untimed): `python tools/arms_bench.py --out target/arms/l1 --arm base= --arm cyc8="--experimental.name_cycles 8" --resume-dir ../manchego/build/polish_bench/checkpoints --at 200k --steps 0 --common "--polish" --examples all`; then on 200k builds.
+
 ## export
 
 `--export DIR`, `--video FILE` and `--audio FILE.wav` record the built intro after the build, in Chrome or Edge, a frame at a time on a virtual clock. The recording is deterministic. The project's `export` section holds its settings, each overridable by path (`--export.duration 30`). Without one of the three outputs there is no export, and any other export option or override is an error. [How the recording works](#how-the-recording-works) explains the clock and its limits.
@@ -681,6 +687,7 @@ One token has one value. When the shaders and the script need different values, 
 | `experimental.mid_polish_wide` | `none` | [experimental](#experimentalmid_polish_wide-p3) |
 | `experimental.dont_look`, `.dont_look_bits` | `false`, `16` | [experimental](#experimentaldont_look-dont_look_bits-s5) |
 | `experimental.mildest_ascent`, `.mildest_keep` | `0`, `false` | [experimental](#experimentalmildest_ascent-mildest_keep-p2) |
+| `experimental.name_cycles` | `0` | [experimental](#experimentalname_cycles-l1) |
 | `export.type`, `.fps`, `.duration`, `.width`, `.height`, `.start`, `.clock` | `intro`, `60`, audio length, `1920`, `1080`, `audio`, `chrome` | [export](#the-export-section) |
 | `--export`, `--video`, `--audio`, `--no-audio` | off | [export](#--export-dir) |
 | `--export-frames`, `--headed`, `--chrome` | off | [export](#--export-frames-list) |

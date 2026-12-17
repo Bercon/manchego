@@ -479,7 +479,7 @@ pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o:
     }
     for &i in order.iter().take(if wide { POLISH_WALKS } else { 1 }) {
         let mut s = runs[i].best.clone();
-        let po = crate::search::polish::PolishOptions { wide, ..Default::default() };
+        let po = crate::search::polish::PolishOptions { wide, cycles: o.search.name_cycles, ..Default::default() };
         let pd = crate::search::polish::polish_with(&mut s, cost.as_ref(), o.search.threads, &po);
         let p = pd.cost;
         crate::note!("Polish of walk {i}: {} -> {} bytes", runs[i].best_cost, p.div_ceil(unit));
@@ -595,6 +595,7 @@ pub fn search_options(project: &Project) -> SearchOptions {
     o.speculative = x.speculative;
     o.mildest_ascent = x.mildest_ascent;
     o.mildest_keep = x.mildest_keep;
+    o.name_cycles = x.name_cycles;
     o.dont_look = x.dont_look;
     o.dont_look_bits = x.dont_look_bits;
     o.mid_polish_wide = match x.mid_polish_wide.as_str() {

@@ -123,6 +123,9 @@ pub struct Options {
     /// mildest_ascent; build::run_search); with mildest_keep the best of them kept when smaller
     pub mildest_ascent: usize,
     pub mildest_keep: bool,
+    /// the wide polishes also rotate three names within this many places (experimental.
+    /// name_cycles; polish::cycle_moves); 0: off
+    pub name_cycles: usize,
 }
 
 /// Which of a walk's mid-walk polishes are the wide polish (Options::mid_polish_wide).
@@ -247,6 +250,7 @@ impl Default for Options {
             dont_look_bits: 16,
             mildest_ascent: 0,
             mildest_keep: false,
+            name_cycles: 0,
         }
     }
 }
@@ -711,7 +715,7 @@ pub fn run_walk(state: SearchState, pool: &Pool, o: &Options) -> Run {
             MidWide::Every => true,
         };
         wide_done |= wide;
-        let po = crate::search::polish::PolishOptions { wide, rounds: o.mid_polish_rounds, focus: None };
+        let po = crate::search::polish::PolishOptions { wide, rounds: o.mid_polish_rounds, focus: None, cycles: o.name_cycles };
         if o.dont_look {
             let (_, m) = crate::search::polish::polish_dont_look(&mut s, pool.cost.as_ref(), pool.threads, &po, memory.as_ref(), o.dont_look_bits);
             memory = Some(m);
