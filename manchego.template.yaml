@@ -149,6 +149,12 @@ opt:
     # An experiment (docs/TODO.md, R1).
     rewrites: []
 
+    # The consistent start's further group moves, as a list (the start keeps one only if the page
+    # gets smaller). shared_first: every statement run sorted with the statements repeated most
+    # elsewhere on the page first (by whole text, or by runs of 6 tokens). decl_order: every
+    # shader's declarations in one order, by kind and then text. An experiment (docs/TODO.md, O1).
+    start_rules: []
+
     # WebGL method aliases, for(j in g)g[j[0]+j[6]]=g[j]. Not for WebGPU, whose methods are spread
     # over many objects, each of which would need a loop of its own.
     webgl_aliases:

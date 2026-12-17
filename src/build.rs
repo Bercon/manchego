@@ -560,6 +560,8 @@ pub fn move_settings(state: &mut SearchState, project: &Project) {
     state.release = project.short_name_release;
     state.group_moves = project.local_group_moves.unwrap_or(if state.group_locals { 0.5 } else { 0.0 });
     state.letter_moves = project.letter_moves;
+    state.shared_first = project.start_rules.iter().any(|r| r == "shared_first");
+    state.decl_order = project.start_rules.iter().any(|r| r == "decl_order");
 }
 
 pub fn prepare(project: &Project, o: &Options) -> Result<Prepared> {

@@ -387,6 +387,14 @@ Default `[]`. An experiment ([TODO.md](TODO.md), R1): rewrites of the shaders th
 
 The `--no-search` page is the same with any of them: the start is the code as written. Compare with `--steps 1` builds, which make the consistent start and the quick polish.
 
+### `opt.start_rules`
+
+Default `[]`. An experiment ([TODO.md](TODO.md), O1): more group moves for the consistent start, the greedy descent before the walks that makes a spelling or an order the same everywhere at once (operand flips, statement runs sorted by text or by where a text first or last appears). The start keeps a group move only if the page gets smaller. As a list: `start_rules: [shared_first, decl_order]`.
+- `shared_first`: two more sorts of the statement runs, the statements repeated most elsewhere in the shaders first (ties by where the text first appears): by how often the statement's whole text appears, and by how many of its runs of 6 tokens do.
+- `decl_order`: every part's declarations in one order, so the shaders' heads repeat each other: declared before use, the smallest key first among those ready, by kind (variables, structs, functions) and then by the printed text, or by the text alone. Precision statements keep their places.
+
+Without a search there is no consistent start: compare with `--steps 1` builds.
+
 ### `opt.webgl_aliases`
 
 WebGL method aliases, TeapotTracer's `for(j in g)g[j[0]+j[6]]=g[j]`, written where the script has `CODE_WEBGL_ALIASES`. The build scores every choice of letter indices by the bytes its renamed calls save, compresses the most promising, and keeps the smallest page, which may be no aliases at all. The search keeps switching between the promising choices (the `aliases` move). Not for WebGPU: there each key must stay at its default.
@@ -592,6 +600,7 @@ One token has one value. When the shaders and the script need different values, 
 | `opt.name_alphabet` | `default` | [opt](#optname_alphabet) |
 | `opt.letter_moves` | `0` | [opt](#optletter_moves) |
 | `opt.rewrites` | `[]` | [opt](#optrewrites) |
+| `opt.start_rules` | `[]` | [opt](#optstart_rules) |
 | `opt.webgl_aliases.mode`, `.letters`, `.loop_var`, `.candidates` | `chrome_firefox`, `2`, `j`, `6` | [opt](#optwebgl_aliases) |
 | `brotli.zopfli_passes`, `.zopfli_candidates`, `.refine_iterations` | `3`, `5`, `1000` | [brotli](#brotli) |
 | `search.steps` (`--steps`, `--no-search`) | `20k` | [search](#searchsteps) |

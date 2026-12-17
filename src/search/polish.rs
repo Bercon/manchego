@@ -36,6 +36,8 @@ pub enum Move {
     ArgFlips(std::sync::Arc<Vec<usize>>),
     /// a group move: every `x*.5` / `x/2.` choice as written (false) or rewritten (true)
     Halves(bool),
+    /// every part's declarations in one order (sort_decls)
+    SortDecls(u8),
 }
 
 impl Move {
@@ -48,7 +50,7 @@ impl Move {
             Move::Fields(_) => MoveKind::FieldSet,
             Move::Alias(_) => MoveKind::Alias,
             Move::Page(..) => MoveKind::Page,
-            Move::Pair(..) => MoveKind::Decls,
+            Move::Pair(..) | Move::SortDecls(_) => MoveKind::Decls,
             Move::Letter(..) => MoveKind::Letters,
         }
     }
@@ -104,7 +106,7 @@ pub fn try_apply(state: &mut SearchState, mv: Move) -> Option<Move> {
     match mv {
         Move::Pair(k, i, j) => state.swap_pair(k, i, j).then_some(mv),
         // not its own inverse: undone by restoring the state
-        Move::SortRuns(_) | Move::Halves(_) => Some(apply(state, mv)),
+        Move::SortRuns(_) | Move::Halves(_) | Move::SortDecls(_) => Some(apply(state, mv)),
         _ => Some(apply(state, mv)),
     }
 }
@@ -119,6 +121,9 @@ pub fn apply(state: &mut SearchState, mv: Move) -> Move {
         Move::Op(i) => flip_operands(&mut state.module, a.operands[i]),
         Move::SortRuns(rule) => {
             sort_runs(state, rule);
+        }
+        Move::SortDecls(rule) => {
+            sort_decls(state, rule);
         }
         Move::Flips(ref f) => {
             for &i in f.iter() {
@@ -238,6 +243,12 @@ fn group_moves_of(state: &SearchState) -> Vec<Move> {
     }
     if state.shader_on(MoveKind::Statements) && !state.a.stmt_runs.is_empty() {
         out.extend((0..4).map(Move::SortRuns));
+        if state.shared_first {
+            out.extend((4..6).map(Move::SortRuns));
+        }
+    }
+    if state.decl_order && state.shader_on(MoveKind::Decls) && state.module.decls.len() > 2 {
+        out.extend((0..2).map(Move::SortDecls));
     }
     if state.shader_on(MoveKind::Choices) && !state.a.arg_flips.is_empty() {
         out.extend(arg_groups(state).into_iter().map(|f| Move::ArgFlips(std::sync::Arc::new(f))));
@@ -357,7 +368,9 @@ pub fn op_groups(state: &SearchState) -> Vec<Vec<usize>> {
 /// printed text, the same in every run, so statements that repeat across functions and shaders
 /// come in the same order: 0 by text, 1 by text descending, 2 by the order a text first appears
 /// in the runs (later runs follow earlier ones), 3 by the order it last appears (earlier follow
-/// later).
+/// later). With opt.start_rules' shared_first, the statements repeated most elsewhere on the page
+/// first (ties as rule 2): 4 by how often the statement's text appears elsewhere, 5 by how many
+/// of its runs of 6 tokens do (shared_counts).
 pub fn sort_runs(state: &mut SearchState, rule: u8) {
     use std::collections::HashMap;
     let a = state.a.clone();
@@ -382,12 +395,14 @@ pub fn sort_runs(state: &mut SearchState, rule: u8) {
             });
         }
     }
+    let shared = if rule >= 4 { shared_counts(state, rule == 5) } else { Vec::new() };
     for (k, &(block, lo, hi)) in a.stmt_runs.iter().enumerate() {
         let mut idx: Vec<usize> = (0..hi - lo).collect();
         let t = &texts[k];
         match rule {
             0 => idx.sort_by(|&x, &y| t[x].cmp(&t[y])),
             1 => idx.sort_by(|&x, &y| t[y].cmp(&t[x])),
+            4 | 5 => idx.sort_by_key(|&x| (std::cmp::Reverse(shared[k][x]), first[t[x].as_str()])),
             _ => idx.sort_by_key(|&x| first[t[x].as_str()]),
         }
         let Node::Block { stmts, .. } = state.module.node_mut(block) else { unreachable!() };
@@ -395,5 +410,148 @@ pub fn sort_runs(state: &mut SearchState, rule: u8) {
         for (i, &x) in idx.iter().enumerate() {
             stmts[lo + i] = old[x];
         }
+    }
+}
+
+/// The page's shaders printed as the page has them (all parts, unchecked), and a statement or a
+/// declaration of them printed the same way.
+fn shader_text(m: &crate::glsl::ast::Module, decls: &[crate::glsl::ast::Id]) -> String {
+    match m.lang {
+        crate::glsl::ast::Lang::Glsl => crate::glsl::print::print_decls(m, decls),
+        crate::glsl::ast::Lang::Wgsl => crate::glsl::print::join(&{
+            let mut p = crate::wgsl::print::Printer::new(false);
+            p.module(m, decls);
+            p.out
+        }),
+    }
+}
+
+fn stmt_text(m: &crate::glsl::ast::Module, s: crate::glsl::ast::Id) -> String {
+    match m.lang {
+        crate::glsl::ast::Lang::Glsl => {
+            let mut p = crate::glsl::print::Printer::new(false, None);
+            p.stmt(m, s);
+            crate::glsl::print::join(&p.out)
+        }
+        crate::glsl::ast::Lang::Wgsl => {
+            let mut p = crate::wgsl::print::Printer::new(false);
+            p.stmt(m, s);
+            crate::glsl::print::join(&p.out)
+        }
+    }
+}
+
+/// Code as tokens for the 6-token counts: runs of letters, digits, `_` and `.`, and every other
+/// character alone (spaces left out).
+fn tokens(text: &str) -> Vec<&str> {
+    let b = text.as_bytes();
+    let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'.';
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        let s = i;
+        if word(b[i]) {
+            while i < b.len() && word(b[i]) {
+                i += 1;
+            }
+        } else {
+            i += 1;
+            if b[s] == b' ' || !text.is_char_boundary(s) || !text.is_char_boundary(i) {
+                continue;
+            }
+        }
+        out.push(&text[s..i]);
+    }
+    out
+}
+
+/// Per statement run, per statement: how much of it the page repeats elsewhere. windows false:
+/// how many more times its text appears in the shaders; true: how many of its runs of 6 tokens
+/// appear in the shaders more often than in the statement itself (a statement of fewer tokens
+/// counts as one run).
+fn shared_counts(state: &SearchState, windows: bool) -> Vec<Vec<usize>> {
+    use std::collections::HashMap;
+    const K: usize = 6;
+    let m = &state.module;
+    let page = shader_text(m, &m.decls);
+    let page_tokens = tokens(&page);
+    let mut seen: HashMap<&[&str], usize> = HashMap::new();
+    if windows {
+        for w in page_tokens.windows(K) {
+            *seen.entry(w).or_default() += 1;
+        }
+    }
+    let mut out = Vec::new();
+    for &(block, lo, hi) in &state.a.stmt_runs {
+        let Node::Block { stmts, .. } = m.node(block) else { unreachable!() };
+        out.push(
+            stmts[lo..hi]
+                .iter()
+                .map(|&s| {
+                    let t = stmt_text(m, s);
+                    if !windows {
+                        return page.matches(t.as_str()).count().saturating_sub(1);
+                    }
+                    let own = tokens(&t);
+                    if own.len() < K {
+                        let n = page_tokens.windows(own.len().max(1)).filter(|w| *w == own.as_slice()).count();
+                        return usize::from(n > 1);
+                    }
+                    let mut mine: HashMap<&[&str], usize> = HashMap::new();
+                    for w in own.windows(K) {
+                        *mine.entry(w).or_default() += 1;
+                    }
+                    own.windows(K).filter(|w| seen.get(w).copied().unwrap_or(0) > mine[w]).count()
+                })
+                .collect(),
+        );
+    }
+    out
+}
+
+/// Every part's declarations in one order (opt.start_rules' decl_order): each part's declarations
+/// (the precision statements stay in their places) taken in a topological order (declared before
+/// use), the smallest key first among those ready. Rule 0: by kind (variables, structs,
+/// functions) and then the printed text; 1: by the text alone. The same key in every part, so
+/// the shaders' heads repeat each other.
+pub fn sort_decls(state: &mut SearchState, rule: u8) {
+    use crate::glsl::ast::Id;
+    use std::collections::HashSet;
+    let m = &state.module;
+    let kind = |d: Id| match m.node(d) {
+        Node::VarDecl { .. } => 1,
+        Node::Struct { .. } => 2,
+        Node::Function { .. } => 3,
+        _ => 4,
+    };
+    let key = |d: Id| (if rule == 0 { kind(d) } else { 0 }, shader_text(m, &[d]));
+    let decls = m.decls.clone();
+    let mut new = decls.clone();
+    let mut sections: Vec<_> = decls.iter().map(|&d| m.section(d)).collect();
+    sections.dedup();
+    for section in sections {
+        let slots: Vec<usize> =
+            (0..decls.len()).filter(|&i| m.section(decls[i]) == section && !matches!(m.node(decls[i]), Node::Precision { .. })).collect();
+        let mut left: Vec<(u8, String, Id)> = slots.iter().map(|&i| decls[i]).map(|d| {
+            let (k, t) = key(d);
+            (k, t, d)
+        }).collect();
+        left.sort();
+        let mine: HashSet<Id> = left.iter().map(|x| x.2).collect();
+        let mut placed: HashSet<Id> = HashSet::new();
+        let mut order = Vec::new();
+        while !left.is_empty() {
+            let Some(k) = left.iter().position(|x| state.a.deps[&x.2].iter().all(|d| !mine.contains(d) || placed.contains(d))) else { return };
+            let (_, _, d) = left.remove(k);
+            placed.insert(d);
+            order.push(d);
+        }
+        for (&i, d) in slots.iter().zip(order) {
+            new[i] = d;
+        }
+    }
+    let old = std::mem::replace(&mut state.module.decls, new);
+    if !state.order_ok(0, state.module.decls.len()) {
+        state.module.decls = old;
     }
 }

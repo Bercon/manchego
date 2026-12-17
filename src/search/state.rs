@@ -348,6 +348,11 @@ pub struct SearchState {
     /// the weight of the letter moves in the search, and whether the polish makes them (0: off;
     /// manchego.yaml "opt.letter_moves")
     pub letter_moves: f64,
+    /// the consistent start's further group moves (manchego.yaml "opt.start_rules"): statement
+    /// runs with the most repeated statements first (polish::sort_runs rules 4 and 5), and every
+    /// shader's declarations in one order (polish::sort_decls)
+    pub shared_first: bool,
+    pub decl_order: bool,
 }
 
 fn is_swizzle_name(s: &str, lang: Lang) -> bool {
@@ -617,6 +622,8 @@ impl SearchState {
             page_key: None,
             letters: Vec::new(),
             letter_moves: 0.0,
+            shared_first: false,
+            decl_order: false,
         };
         state.apply_field_set();
         Ok(state)
@@ -3553,6 +3560,27 @@ const k = 2.; /*@END_ALTERNATIVE*/
         // without the setting: none
         let m = crate::glsl::program::parse_program_lang(crate::glsl::ast::Lang::Wgsl, &[("common", ""), ("pass", src)], "").unwrap();
         assert!(SearchState::new(m, true, false).unwrap().a.arg_flips.is_empty());
+    }
+
+    #[test]
+    fn shared_statements_first_and_one_declaration_order() {
+        use crate::glsl::print::print_decls;
+        use crate::search::polish::{sort_decls, sort_runs};
+        let src = "precision highp float;float P,Q,R;void f(){P+=1.;Q+=2.;}void g(){Q+=2.;R+=3.;}void main(){f();g();gl_FragColor=vec4(P,Q,R,1);}";
+        for rule in [4, 5] {
+            let mut s = SearchState::new(parse_program(&[("common", ""), ("scene", src)]).unwrap(), true, false).unwrap();
+            sort_runs(&mut s, rule);
+            let text = print_decls(&s.module, &s.module.decls);
+            assert!(text.contains("void f(){Q+=2.;P+=1.;}void g(){Q+=2.;R+=3.;}"), "{rule}: {text}");
+        }
+        let src = "precision highp float;uniform float T;float g(float x){return x*T;}uniform float A;float f(float x){return g(x)+A;}void main(){gl_FragColor=vec4(f(T),g(T),0,1);}";
+        let mut s = SearchState::new(parse_program(&[("common", ""), ("scene", src)]).unwrap(), true, false).unwrap();
+        sort_decls(&mut s, 0);
+        assert_eq!(
+            print_decls(&s.module, &s.module.decls),
+            "precision highp float;uniform float A,T;float g(float x){return x*T;}float f(float x){return g(x)+A;}void main(){gl_FragColor=vec4(f(T),g(T),0,1);}"
+        );
+        assert!(s.order_ok(0, s.module.decls.len()));
     }
 
     #[test]

@@ -265,7 +265,7 @@ impl Printer {
         }
     }
 
-    fn stmt(&mut self, m: &Module, s: Id) {
+    pub(crate) fn stmt(&mut self, m: &Module, s: Id) {
         match m.node(s) {
             Node::Mark { .. } => {}
             // a statement #alternative: its active option inline (pretty: the others as comments)

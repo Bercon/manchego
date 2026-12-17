@@ -270,6 +270,11 @@ pub const NAME_ALPHABETS: &[&str] = &["default", "frequency", "lower_first", "fr
 /// power of two).
 pub const REWRITES: &[&str] = &["arg_flips", "halves"];
 
+/// opt.start_rules' items: the consistent start's further group moves. shared_first: statement
+/// runs sorted with the statements most repeated elsewhere first; decl_order: every shader's
+/// declarations in one order, by kind and then text.
+pub const START_RULES: &[&str] = &["shared_first", "decl_order"];
+
 /// `opt:`: what the build may change to make the intro smaller; none of it can break the intro.
 #[derive(Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
@@ -287,6 +292,7 @@ pub struct OptConfig {
     pub name_alphabet: String,
     pub letter_moves: f64,
     pub rewrites: Vec<String>,
+    pub start_rules: Vec<String>,
     pub webgl_aliases: AliasesConfig,
 }
 
@@ -306,6 +312,7 @@ impl Default for OptConfig {
             name_alphabet: "default".into(),
             letter_moves: 0.0,
             rewrites: Vec::new(),
+            start_rules: Vec::new(),
             webgl_aliases: AliasesConfig::default(),
         }
     }
@@ -776,6 +783,8 @@ pub struct Project {
     pub letter_moves: f64,
     /// the shaders' rewrites offered to the search as choices (REWRITES)
     pub rewrites: Vec<String>,
+    /// the consistent start's further sort rules (START_RULES)
+    pub start_rules: Vec<String>,
     /// shader names picked by hand (source name -> name)
     pub names: Vec<(String, String)>,
     /// the same tokens as the script gets them (JavaScript numbers), longest first
@@ -1019,6 +1028,10 @@ impl Project {
             true => Ok(()),
             false => Err(format!("opt.rewrites: '{s}' is none of {}", REWRITES.join(", "))),
         })?;
+        unique_list("opt.start_rules", &opt.start_rules, |s| match START_RULES.contains(&s) {
+            true => Ok(()),
+            false => Err(format!("opt.start_rules: '{s}' is none of {}", START_RULES.join(", "))),
+        })?;
         unique_list("opt.skip_moves", &opt.skip_moves, |s| MoveKind::from_off_key(s).map(|_| ()))?;
         if let Some((from, to)) = src.names.0.iter().find(|(f, t)| !word_name(f) || !word_name(t)) {
             return Err(format!("source.names: '{from}': '{to}': names are letters, digits and _"));
@@ -1077,6 +1090,7 @@ impl Project {
             name_alphabet: opt.name_alphabet,
             letter_moves: check_weight(opt.letter_moves, "opt.letter_moves")?,
             rewrites: opt.rewrites,
+            start_rules: opt.start_rules,
             names: src.names.0,
             js_tokens,
             webgl_context: src.webgl_context,
