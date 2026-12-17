@@ -69,6 +69,8 @@ pub enum MoveKind {
     Page,
     Keys,
     Release,
+    /// two of the shaders' one-letter names trade letters everywhere (opt.letter_moves)
+    Letters,
 }
 
 /// The polish's wide moves (SearchState::pair_moves): the rankings and orders it swaps pairs
@@ -122,7 +124,7 @@ impl MoveKind {
         }
     }
 
-    pub const COUNT: usize = 14;
+    pub const COUNT: usize = 15;
     pub const ALL: [MoveKind; MoveKind::COUNT] = [
         MoveKind::Decls,
         MoveKind::ModuleNames,
@@ -138,13 +140,14 @@ impl MoveKind {
         MoveKind::Page,
         MoveKind::Keys,
         MoveKind::Release,
+        MoveKind::Letters,
     ];
 
     /// The name in the move statistics.
     pub fn name(self) -> &'static str {
         [
             "decls", "module names", "local names", "fields", "statements", "choices", "operands", "commas", "field set", "js names", "alias key",
-            "page groups", "object keys", "short names",
+            "page groups", "object keys", "short names", "letters",
         ][self as usize]
     }
 
@@ -152,7 +155,7 @@ impl MoveKind {
     pub fn key(self) -> &'static str {
         [
             "decls", "module_names", "local_names", "fields", "statements", "choices", "operands", "commas", "swizzles", "js_names", "aliases", "page", "keys",
-            "short_names",
+            "short_names", "letters",
         ][self as usize]
     }
 
@@ -184,7 +187,7 @@ impl MoveKind {
         use MoveKind::*;
         match lang {
             SiteLang::Shader => match self {
-                Decls | ModuleNames | LocalNames | Fields | Statements | Choices | Operands | FieldSet | Release => true,
+                Decls | ModuleNames | LocalNames | Fields | Statements | Choices | Operands | FieldSet | Release | Letters => true,
                 Commas => !wgsl,
                 JsNames | Alias | Page | Keys => false,
             },
@@ -196,7 +199,8 @@ impl MoveKind {
     fn weight(self) -> f64 {
         // operands: 0 (the random search did worse with them); the polish flips them
         // release: none here; its share of the moves is SearchState::release (pick_kind)
-        [0.15, 0.35, 0.25, 0.05, 0.2, 0.1, 0.0, 0.03, 0.01, 0.25, 0.02, 0.15, 0.1, 0.0][self as usize]
+        // letters: SearchState::letter_moves (pick_kind)
+        [0.15, 0.35, 0.25, 0.05, 0.2, 0.1, 0.0, 0.03, 0.01, 0.25, 0.02, 0.15, 0.1, 0.0, 0.0][self as usize]
     }
 }
 
@@ -264,6 +268,7 @@ pub enum Part {
     JsNames,
     Alias,
     Released,
+    Letters,
 }
 
 /// A name keep_short_names keeps that the search may release (short_name_release): a shader
@@ -332,6 +337,12 @@ pub struct SearchState {
     pub group_moves: f64,
     /// the key of the page this state was last costed as (PageCost), None before
     pub page_key: Option<crate::search::PageKey>,
+    /// the shaders' one-letter names permuted (opt.letter_moves): the k-th one-letter short name
+    /// prints as the letters[k]-th (single_names); empty: as listed
+    pub letters: Vec<u8>,
+    /// the weight of the letter moves in the search, and whether the polish makes them (0: off;
+    /// manchego.yaml "opt.letter_moves")
+    pub letter_moves: f64,
 }
 
 fn is_swizzle_name(s: &str, lang: Lang) -> bool {
@@ -594,6 +605,8 @@ impl SearchState {
             group_locals: false,
             group_moves: 0.0,
             page_key: None,
+            letters: Vec::new(),
+            letter_moves: 0.0,
         };
         state.apply_field_set();
         Ok(state)
@@ -660,7 +673,7 @@ impl SearchState {
         }
         self.rename = rename;
         if !rename {
-            for k in [MoveKind::ModuleNames, MoveKind::LocalNames, MoveKind::Fields] {
+            for k in [MoveKind::ModuleNames, MoveKind::LocalNames, MoveKind::Fields, MoveKind::Letters] {
                 self.set_off(Some(SiteLang::Shader), k);
             }
             self.restore_names();
@@ -730,6 +743,7 @@ impl SearchState {
             (Part::JsNames, self.js_names != other.js_names),
             (Part::Alias, self.alias != other.alias),
             (Part::Released, self.released_names != other.released_names || self.released_js != other.released_js),
+            (Part::Letters, self.letters != other.letters),
         ];
         d.extend(parts.into_iter().filter(|p| p.1).map(|p| p.0));
         d
@@ -884,7 +898,23 @@ impl SearchState {
             return;
         }
         let names = names_for(&self.module);
-        let name_of = |n: usize| -> &str { &names[n] };
+        // the letter permutation (opt.letter_moves): the search's ranks and the fixed names work on
+        // the names as listed (virtual), printed through it (physical)
+        let singles = if self.letters.is_empty() { Vec::new() } else { single_names(names) };
+        let letters = self.letters.clone();
+        let phys = |n: usize| -> usize {
+            match singles.iter().position(|&x| x == n) {
+                Some(k) if k < letters.len() => singles[letters[k] as usize],
+                _ => n,
+            }
+        };
+        let virt = |p: usize| -> usize {
+            match singles.iter().position(|&x| x == p) {
+                Some(k) => letters.iter().position(|&l| l as usize == k).map_or(p, |j| singles[j]),
+                None => p,
+            }
+        };
+        let name_of = |n: usize| -> &'static str { &names[phys(n)] };
         let a = &*self.a;
         let script_first: &[usize] = &a.script_syms;
         // per program: names taken by non-functions; function name -> signatures
@@ -899,8 +929,8 @@ impl SearchState {
         let fixing = keep_short || !pinned.is_empty();
         let short = |name: &str| -> Option<usize> {
             match pinned.get(name) {
-                Some(to) => names.iter().position(|x| x == to),
-                None => (keep_short && name.len() == 1 && !released.contains(name)).then(|| names.iter().position(|x| x == name)).flatten(),
+                Some(to) => names.iter().position(|x| x == to).map(virt),
+                None => (keep_short && name.len() == 1 && !released.contains(name)).then(|| names.iter().position(|x| x == name)).flatten().map(virt),
             }
         };
         let progs_of = |sym: usize| -> Vec<usize> {
@@ -1052,9 +1082,9 @@ impl SearchState {
             for (g, nodes) in a.field_groups.iter().enumerate() {
                 if let Some(k) = nodes.first().and_then(|x| original.get(x)).and_then(|s| short(s)) {
                     keep_field[g] = true;
-                    kept_short.insert(names[k].as_str());
+                    kept_short.insert(name_of(k));
                     for &node in nodes {
-                        set_any_name(&mut self.module, node, &names[k]);
+                        set_any_name(&mut self.module, node, name_of(k));
                     }
                 }
             }
@@ -1064,11 +1094,11 @@ impl SearchState {
             if keep_field[g] || a.field_groups[g].first().and_then(|x| original.get(x)).is_some_and(|s| kept_names.contains(*s)) {
                 continue;
             }
-            while a.kept_fields.contains(&names[n]) || kept_short.contains(names[n].as_str()) {
+            while a.kept_fields.contains(name_of(n)) || kept_short.contains(name_of(n)) {
                 n += 1;
             }
             for &node in &a.field_groups[g] {
-                set_any_name(&mut self.module, node, &names[n]);
+                set_any_name(&mut self.module, node, name_of(n));
             }
             n += 1;
         }
@@ -1199,6 +1229,7 @@ impl SearchState {
             MoveKind::LocalNames => self.shader_sites(kind) > 0 || self.js_local_moves(),
             MoveKind::Alias => self.alias_choices > 1,
             MoveKind::Release => self.release > 0.0 && !self.soft.is_empty(),
+            MoveKind::Letters => self.letter_moves > 0.0 && self.rename && self.shader_on(kind),
             _ => self.shader_sites(kind) > 0 || !self.groups_of(kind).is_empty(),
         }
     }
@@ -1219,7 +1250,7 @@ impl SearchState {
         let mut options: Vec<(f64, MoveKind)> = MoveKind::ALL
             .into_iter()
             .filter(|&k| k != MoveKind::Release)
-            .map(|k| (k.weight(), k))
+            .map(|k| (if k == MoveKind::Letters { self.letter_moves } else { k.weight() }, k))
             .filter(|&(w, k)| self.enabled(k) && self.has_moves(k) && !(k == MoveKind::Operands && w == 0.0))
             .collect();
         if self.enabled(MoveKind::Release) && self.has_moves(MoveKind::Release) && self.release < 1.0 {
@@ -1245,7 +1276,7 @@ impl SearchState {
     /// A random move of this kind.
     pub fn apply_move(&mut self, pick: MoveKind, rand: &mut Rng) {
         // a place in the shaders or a group of the script (its own kind), each place as likely
-        if !matches!(pick, MoveKind::JsNames | MoveKind::Alias | MoveKind::Release) {
+        if !matches!(pick, MoveKind::JsNames | MoveKind::Alias | MoveKind::Release | MoveKind::Letters) {
             let groups = self.groups_of(pick);
             if !groups.is_empty() {
                 let n = self.shader_sites(pick);
@@ -1307,7 +1338,53 @@ impl SearchState {
             MoveKind::Alias => self.alias = (self.alias + rand.range(1, self.alias_choices)) % self.alias_choices,
             MoveKind::Page | MoveKind::Keys => {}
             MoveKind::Release => self.toggle_release(rand),
+            MoveKind::Letters => {
+                let moves = self.letter_swaps();
+                if !moves.is_empty() {
+                    let (p, q) = moves[rand.below(moves.len())];
+                    self.swap_letters(p, q);
+                }
+            }
         }
+    }
+
+    /// The letter moves (opt.letter_moves) of this state: (p, q), the p-th and q-th one-letter names
+    /// (single_names) trading letters in every scope, p one the shaders print now; with q unused that
+    /// renames every name with p's letter (Pakettic's rename). The letters a fixed name keeps
+    /// (source.names, keep_short_names) stay out.
+    pub(crate) fn letter_swaps(&self) -> Vec<(usize, usize)> {
+        let names = names_for(&self.module);
+        let singles = single_names(names);
+        let a = &self.a;
+        let mut fixed: HashSet<&str> = self.pinned.values().map(|s| s.as_str()).collect();
+        if self.keep_short {
+            fixed.extend(a.module_syms.iter().chain(&a.locals).map(|s| s.name.as_str()).filter(|n| n.len() == 1 && !self.released_names.contains(*n)));
+        }
+        let mut used = vec![false; singles.len()];
+        let printed = a.module_syms.iter().chain(&a.locals).filter_map(|s| s.nodes.first()).chain(a.field_groups.iter().filter_map(|g| g.first()));
+        for &n in printed {
+            let name = any_name(&self.module, n);
+            if name.len() == 1
+                && let Some(k) = singles.iter().position(|&x| names[x] == name)
+            {
+                used[k] = true;
+            }
+        }
+        let free = |k: usize| !fixed.contains(names[singles[k]].as_str());
+        let mut out = Vec::new();
+        for p in (0..singles.len()).filter(|&p| used[p] && free(p)) {
+            out.extend((0..singles.len()).filter(|&q| q != p && free(q) && !(used[q] && q < p)).map(|q| (p, q)));
+        }
+        out
+    }
+
+    /// The p-th and q-th one-letter names trade letters (letter_swaps).
+    pub(crate) fn swap_letters(&mut self, p: usize, q: usize) {
+        if self.letters.is_empty() {
+            self.letters = (0..single_names(names_for(&self.module)).len() as u8).collect();
+        }
+        let (Some(u), Some(v)) = (self.letters.iter().position(|&l| l as usize == p), self.letters.iter().position(|&l| l as usize == q)) else { return };
+        self.letters.swap(u, v);
     }
 
     /// The names keep_short_names keeps and short_name_release may release: the shaders'
@@ -1690,6 +1767,12 @@ impl SearchState {
             }
         }
     }
+}
+
+/// The places of the one-letter names among the short names (they come first, or with
+/// lower_first among the first few hundred).
+pub fn single_names(names: &[String]) -> Vec<usize> {
+    names.iter().take(2048).enumerate().filter(|(_, s)| s.len() == 1).map(|(k, _)| k).collect()
 }
 
 /// The name of a named node or a Member's field name.
@@ -3279,6 +3362,32 @@ const k = 2.; /*@END_ALTERNATIVE*/
         assert!(text.contains("var<private>H:f32;") && text.contains("cold_one:f32") && text.contains("(v:f32)"), "{text}");
         // both loops keep `i`, as written
         assert_eq!(text.matches("var i=0").count(), 2, "{text}");
+    }
+
+    #[test]
+    fn letter_moves_rename_everywhere_and_keep_fixed_names() {
+        use crate::glsl::print::print_decls;
+        let src = "precision highp float;uniform float T;float wave(float p){return sin(p*T);}void main(){float x=wave(1.);gl_FragColor=vec4(x,wave(x),0,1);}";
+        let mut s = SearchState::new(parse_program(&[("common", ""), ("scene", src)]).unwrap(), true, false).unwrap();
+        s.pinned = std::sync::Arc::new([("wave".to_string(), "w".to_string())].into_iter().collect());
+        s.letter_moves = 1.0;
+        s.ungroup_locals();
+        s.apply_names();
+        let before = print_decls(&s.module, &s.module.decls);
+        let swaps = s.letter_swaps();
+        // `w` is pinned: never moved; every used letter may go to any other free letter
+        let w = 22;
+        assert!(!swaps.is_empty() && swaps.iter().all(|&(p, q)| p != w && q != w), "{swaps:?}");
+        // the used `a` to the unused `Z`: every `a` becomes `Z`
+        assert_eq!(before, "precision highp float;uniform float a;float w(float b){return sin(b*a);}void main(){float a=w(1.);gl_FragColor=vec4(a,w(a),0,1);}");
+        s.swap_letters(0, 51);
+        s.verify().unwrap();
+        let after = print_decls(&s.module, &s.module.decls);
+        assert_eq!(after, "precision highp float;uniform float Z;float w(float b){return sin(b*Z);}void main(){float Z=w(1.);gl_FragColor=vec4(Z,w(Z),0,1);}");
+        // back
+        s.swap_letters(0, 51);
+        s.apply_names();
+        assert_eq!(print_decls(&s.module, &s.module.decls), before);
     }
 
     #[test]

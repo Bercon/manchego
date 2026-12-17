@@ -28,6 +28,8 @@ pub enum Move {
     Flips(std::sync::Arc<Vec<usize>>),
     /// every statement run sorted by one rule (sort_runs)
     SortRuns(u8),
+    /// two one-letter names trade letters (SearchState::letter_swaps)
+    Letter(usize, usize),
 }
 
 impl Move {
@@ -41,6 +43,7 @@ impl Move {
             Move::Alias(_) => MoveKind::Alias,
             Move::Page(..) => MoveKind::Page,
             Move::Pair(..) => MoveKind::Decls,
+            Move::Letter(..) => MoveKind::Letters,
         }
     }
 }
@@ -82,6 +85,9 @@ fn all_moves(state: &SearchState) -> Vec<Move> {
             GroupKind::Reorder => out.extend((0..n).flat_map(|i| (i + 1..n).map(move |j| Move::Page(g, i, j)))),
         }
     }
+    if state.letter_moves > 0.0 && state.rename {
+        out.extend(state.letter_swaps().into_iter().map(|(p, q)| Move::Letter(p, q)));
+    }
     out
 }
 
@@ -121,6 +127,7 @@ pub fn apply(state: &mut SearchState, mv: Move) -> Move {
             return undo;
         }
         Move::Page(g, i, j) => state.swap_page(g, i, j),
+        Move::Letter(p, q) => state.swap_letters(p, q),
         Move::Parens => state.module.cond_parens = !state.module.cond_parens,
         Move::Alias(k) => {
             let undo = Move::Alias(state.alias);
