@@ -91,7 +91,7 @@ fn heat_layers(report: &mut Report, heat: &crate::heat::Heat) {
     });
     report.add_layer(Layer {
         id: "dict".into(),
-        title: "Brotli dictionary words".into(),
+        title: "Brotli dictionary".into(),
         description: format!("{} words from Brotli's built-in dictionary.", words.len()),
         visible: false,
         data: LayerData::Spans { color: "#c792ea".into(), spans: words },

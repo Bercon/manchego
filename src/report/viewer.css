@@ -7,7 +7,7 @@
   --sel: rgba(239, 177, 23, .26); --sel-line: #efb117; --sel-near: rgba(239, 177, 23, .11);
   --k-kw: #efb117; --k-type: #c3a6ff; --k-builtin: #e98044; --k-id: #d6d6d6; --k-num: #79c0ff; --k-str: #9fcf8a;
   --k-punct: #8a8a8a; --k-tag: #efb117; --k-attr: #c3a6ff; --k-dir: #d73d32; --k-comment: #666666; --k-text: #c4c4c4;
-  --hws: rgba(255, 255, 255, .06); --hws-fg: rgba(139, 148, 158, .55);
+  --hws: rgba(255, 255, 255, .1); --hws-fg: rgba(160, 168, 176, .8);
   --name-bg: rgba(139, 148, 158, .14); --name-fg: #a0a6ad; --name-line: rgba(139, 148, 158, .35);
   --wrap-bar: rgba(139, 148, 158, .3);
   --tint-js: rgba(255, 166, 87, .05); --tint-glsl: rgba(121, 192, 255, .08); --tint-wgsl: rgba(121, 192, 255, .08);
@@ -69,12 +69,19 @@ kbd { font: 11px var(--mono); border: 1px solid var(--line); border-bottom-width
 .find-nav button:hover:not(:disabled) { border-color: var(--muted); }
 .find-nav button:disabled { opacity: .4; cursor: default; }
 .find-nav .hint { margin: 0; }
+#font { flex: 1; min-width: 0; accent-color: var(--accent); }
+#font-v { margin: 0; min-width: 4ch; text-align: right; font-family: var(--mono); }
 
 .layer { padding: 6px 0 8px; }
 .layer + .layer { border-top: 1px dashed var(--line); }
 .layer .head { display: flex; align-items: center; gap: 6px; font-weight: 600; cursor: pointer; }
+.layer div.head { cursor: default; flex-wrap: wrap; justify-content: space-between; }
+.layer .head .seg { font-weight: 400; font-size: 12px; }
+.layer .head .seg button { padding: 1px 7px; }
 .layer .desc { color: var(--muted); font-size: 12px; margin: 3px 0 0 22px; }
 .layer .ctl { margin: 6px 0 0 22px; }
+/* a layer with a None/Highlight/Underline switch has no checkbox to indent under */
+.layer:has(> div.head) .desc { margin-left: 0; }
 .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
 .ramp { height: 8px; border-radius: 4px; margin: 6px 0 2px 22px; }
 .ramp-l { display: flex; justify-content: space-between; margin-left: 22px; color: var(--muted); font: 11px var(--mono); }
@@ -119,7 +126,7 @@ body.dragging, body.dragging * { cursor: col-resize !important; user-select: non
 .chip:hover { border-color: var(--accent); }
 .pane-role b { color: var(--fg); font: 600 12px var(--mono); }
 .file .lang { font: 600 10px var(--mono); text-transform: uppercase; padding: 1px 5px; border-radius: 4px; background: var(--panel2); border: 1px solid var(--line); color: var(--muted); }
-.code { margin: 0; padding: 16px 20px 40vh; font: 13px/1.6 var(--mono); font-variant-ligatures: none; font-feature-settings: "liga" 0, "calt" 0; tab-size: 4; white-space: pre; color: var(--k-text); }
+.code { margin: 0; padding: 16px 20px 40vh; font: var(--code-size, 13px)/1.6 var(--mono); font-variant-ligatures: none; font-feature-settings: "liga" 0, "calt" 0; tab-size: 4; white-space: pre; color: var(--k-text); }
 .code.raw { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-all; }
 /* pretty lines: indented by padding, a wrapped line's rest 4 columns deeper than its start;
    unwrapped, the lines are as wide as the longest so a line's tint reaches its end */
@@ -151,7 +158,7 @@ body.dragging, body.dragging * { cursor: col-resize !important; user-select: non
 
 /* names */
 .nm-orig { text-decoration: underline dotted var(--name-line); text-underline-offset: 3px; }
-.nm-box { user-select: none; font-size: 10.5px; line-height: 1; padding: 1px 4px; margin: 0 1px 0 2px; border-radius: 4px; color: var(--name-fg);
+.nm-box { user-select: none; font-size: .8em; line-height: 1; padding: 1px 4px; margin: 0 1px 0 2px; border-radius: 4px; color: var(--name-fg);
   background: var(--name-bg); border: 1px solid var(--name-line); vertical-align: 1px; font-style: normal; }
 
 /* source files: numbered lines */
@@ -164,7 +171,7 @@ body.dragging, body.dragging * { cursor: col-resize !important; user-select: non
 .sl:has(.sel) .lno { color: var(--fg); opacity: 1; }
 
 /* a file's heat: the cost of each line in a gutter, what isn't in the page dimmed */
-.sl .lb { flex: none; width: 6ch; padding-right: 1ch; text-align: right; color: var(--accent); opacity: .8; font-size: 11px; user-select: none; }
+.sl .lb { flex: none; width: 6ch; padding-right: 1ch; text-align: right; color: var(--accent); opacity: .8; font-size: .85em; user-select: none; }
 .code.heat .gone { opacity: .35; }
 .sl:has(.sel-near) { background: var(--line-hl); }
 

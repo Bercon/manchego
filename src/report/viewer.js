@@ -101,7 +101,7 @@ const PANE = { doc: 'page', view: 'pretty', colour: 'syntax' };
 const SIDE = 300;
 const pickable = (id) => id === FOLLOW || DOCS.some((d) => d.id === id);
 const state = Object.assign(
-  { count: 3, panes: [], wrap: true, hard: true, tint: false, layers: {}, side: SIDE, widths: {} },
+  { count: 3, panes: [], wrap: true, hard: true, tint: false, font: 13, layers: {}, side: SIDE, widths: {} },
   (() => { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; } })()
 );
 // three panes always exist in the state; `count` of them are shown. The defaults: the page, the
@@ -176,6 +176,8 @@ const LAYER_KINDS = {
 
   // spans: [start, end, label]; color: css colour
   spans: {
+    // drawn as a tint behind the text or a bar under it (`visible` false: not drawn)
+    defaults: { draw: 'hl' },
     prepare(l) { l.edges = [...new Set(l.spans.flatMap((s) => [s[0], s[1]]))]; },
     cuts(l) { return l.edges; },
     begin(l) { l.cover = sweeper(l.spans); },
@@ -184,8 +186,8 @@ const LAYER_KINDS = {
       if (!c.length) return;
       (seg.cover ??= {})[l.id] = c;
       const alpha = Math.min(0.22 + 0.14 * (c.length - 1), 0.75);
-      // a tint, or a bar under the text where something drew the background already
-      if (out.style.some((x) => x.startsWith('background'))) out.style.push(`box-shadow:inset 0 -3px 0 ${withAlpha(l.color, Math.min(alpha + 0.3, 1))}`);
+      // a tint, or a bar under the text: asked for, or where something drew the background already
+      if (st.draw === 'line' || out.style.some((x) => x.startsWith('background'))) out.style.push(`box-shadow:inset 0 -3px 0 ${withAlpha(l.color, Math.min(alpha + 0.3, 1))}`);
       else out.style.push(`background-color:${withAlpha(l.color, alpha)}`);
       out.cls.push('seg-hl');
     },
@@ -197,6 +199,15 @@ const LAYER_KINDS = {
       const items = c.slice(0, 12).map((i) => `<li>${esc(l.spans[i][2])}</li>`).join('');
       const more = c.length > 12 ? `<li class="t-muted">and ${c.length - 12} more</li>` : '';
       return [`<b>${esc(l.title)}</b> <span class="t-muted">(${c.length})</span><ul class="t-list">${items}${more}</ul>`];
+    },
+    // None, Highlight, Underline in place of the layer's checkbox
+    toggle(l, st, rerender) {
+      const value = st.visible ? (st.draw === 'line' ? 'line' : 'hl') : 'none';
+      return segmented([['none', 'None'], ['hl', 'Highlight'], ['line', 'Underline']], value, (v) => {
+        st.visible = v !== 'none';
+        if (st.visible) st.draw = v;
+        rerender();
+      });
     },
     swatch(l) { return `<span class="swatch" style="background:${withAlpha(l.color, 0.6)}"></span> `; },
     // the description counts the spans (the copies, the words): the swatch goes in front of it
@@ -757,7 +768,19 @@ function header() {
   });
 }
 
+// the code's font size, px (the panes only, not the panel): a slider over these steps
+const FONTS = [10, 11, 12, 13, 14, 15, 16, 18, 20];
+function fontSize() {
+  if (!FONTS.includes(state.font)) state.font = 13;
+  document.documentElement.style.setProperty('--code-size', state.font + 'px');
+  $('font').max = FONTS.length - 1;
+  $('font').value = FONTS.indexOf(state.font);
+  $('font-v').textContent = state.font + 'px';
+}
+
 function viewControls() {
+  fontSize();
+  $('font').oninput = () => { state.font = FONTS[+$('font').value]; fontSize(); save(); };
   $('count').replaceWith(Object.assign(segmented([['1', '1'], ['2', '2'], ['3', '3']], String(state.count), (v) => { state.count = +v; save(); layout(); }), { id: 'count' }));
   for (const k of ['wrap', 'hard', 'tint']) {
     $(k).checked = state[k];
@@ -784,10 +807,13 @@ function layerPanel() {
     const st = layerState(l);
     const el = document.createElement('div');
     el.className = 'layer';
-    el.innerHTML = `<label class="head"><input type="checkbox"${st.visible ? ' checked' : ''}> ${esc(l.title)}</label>`
+    const toggle = LAYER_KINDS[l.kind].toggle?.(l, st, renderPages);
+    el.innerHTML = (toggle ? `<div class="head"><span class="title">${esc(l.title)}</span></div>`
+      : `<label class="head"><input type="checkbox"${st.visible ? ' checked' : ''}> ${esc(l.title)}</label>`)
       + (l.description ? `<div class="desc">${LAYER_KINDS[l.kind].swatch?.(l) || ''}${esc(l.description)}</div>` : '')
       + (LAYER_KINDS[l.kind].legend?.(l, st) || '');
-    el.querySelector('input').onchange = (e) => { st.visible = e.target.checked; renderPages(); };
+    if (toggle) el.querySelector('.head').appendChild(toggle);
+    else el.querySelector('input').onchange = (e) => { st.visible = e.target.checked; renderPages(); };
     const ctl = LAYER_KINDS[l.kind].controls?.(l, st, renderPages);
     if (ctl) { const c = document.createElement('div'); c.className = 'ctl'; c.appendChild(ctl); el.appendChild(c); }
     box.appendChild(el);
