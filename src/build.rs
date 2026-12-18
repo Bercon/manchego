@@ -740,10 +740,13 @@ pub fn finish_build(project: &Project, o: &Options, p: Prepared, searched: Optio
         let info = StatInfo {
             title: format!("The bootstrap: {header} B"),
             text: format!(
-                "The .cmd's first line. A Brotli stream may start with a metadata block, which decoders skip: the                  line is one. Its first two characters are the block's header (',' which cmd ignores, then '{}',                  the block's length: {} bytes, the rest of the line padded with spaces). cmd runs the line:                  PowerShell listens on http://[::1]:9999/, opens the browser there and answers with this very file,                  sent with Content-Encoding: br. The browser's own Brotli decoder skips the metadata block, the                  command, and inflates the page. With output.bootstrap: none the build writes the stream alone as                  {}.html.br.",
+                "The .cmd's first line, run by cmd when the file is opened.\n\
+                 - A Brotli stream may start with a metadata block that decoders skip: this line is one.\n\
+                 - Its first character is `,`, which cmd ignores; the second, `{}`, is the block's length: {} bytes, the rest of the line padded with spaces.\n\
+                 - PowerShell listens on http://[::1]:9999/, opens the browser there and answers with this very file, sent with Content-Encoding: br.\n\
+                 - The browser's Brotli decoder skips the metadata block and inflates the page.",
                 char::from(cmd[1]),
                 header - 2,
-                project.name
             ),
             code: line,
             // a few lines of what follows: the compressed page, to the end of the file

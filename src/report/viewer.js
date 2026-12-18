@@ -813,6 +813,28 @@ function segmented(options, value, onChange, name) {
 // (i) explains its label), the box's note on hover.
 function header() {
   $('title').textContent = D.title;
+  // the bootstrap's command line (cmd running PowerShell) in the syntax colours: strings,
+  // variables, [types], commands, -parameters, numbers, the members called
+  const shellColours = (code) => code.replace(
+    /('[^']*')|(\$\w+)|(\[[\w.]+\])|\b(cd|powershell|saps|gc|exit)\b|(\s-\w+)|(\b\d+\b)|(\.\w+)|([^\w\s'])|(\w+|\s+)/g,
+    (m, str, v, type, kw, param, num, member, punct) => {
+      const k = str ? 'str' : v ? 'attr' : type ? 'type' : kw ? 'kw' : param ? 'dir' : num ? 'num' : punct ? 'punct' : 'id';
+      if (member) return `<span class="k-punct">.</span><span class="k-builtin">${esc(m.slice(1))}</span>`;
+      return `<span class="k-${k}">${esc(m)}</span>`;
+    });
+  // an info's text: its lines, those starting with '- ' as a list
+  // (`x`: inline code)
+  const inline = (t) => esc(t).replace(/`([^`]+)`/g, '<code>$1</code>');
+  const infoText = (text) => text.split('\n').reduce((out, l) => {
+    if (!l.startsWith('- ')) return out + `<div class="t-row">${inline(l)}</div>`;
+    const item = `<li>${inline(l.slice(2))}</li>`;
+    return out.endsWith('</ul>') ? out.slice(0, -5) + item + '</ul>' : out + `<ul class="t-points">${item}</ul>`;
+  }, '');
+  // after the bootstrap's command line: the compressed bytes, as faded bits under a label
+  const tailBits = (tail) => {
+    const bits = [...tail].slice(0, 64).map((c) => (c.charCodeAt(0) & 255).toString(2).padStart(8, '0')).join('');
+    return `<span class="t-tail"><span class="t-bits">${bits}</span><span class="t-tail-l"><span>Brotli compressed data</span></span></span>`;
+  };
   const box = $('stats');
   box.innerHTML = D.stats.map((s) => `<span class="stat">${s.items.map((it, k) =>
     (k ? '<span class="stat-sep"></span>' : '')
@@ -824,8 +846,8 @@ function header() {
     const infos = s.items.filter((it) => it.info);
     el.querySelectorAll('.info').forEach((i, k) => {
       const f = infos[k].info;
-      hoverTip(i, () => `<div class="t-head"><span class="t-kind">${esc(f.title)}</span></div><div class="t-row">${esc(f.text)}</div>`
-        + (f.code ? `<div class="t-text t-code">${esc(f.code)}${f.tail ? `<span class="t-tail">${esc(f.tail)}…</span>` : ''}</div>` : ''));
+      hoverTip(i, () => `<div class="t-head"><span class="t-kind">${esc(f.title)}</span></div>${infoText(f.text)}`
+        + (f.code ? `<div class="t-text t-code syntax">${shellColours(f.code)}${f.tail ? tailBits(f.tail) : ''}</div>` : ''));
     });
   });
 }

@@ -192,13 +192,18 @@ body.dragging, body.dragging * { cursor: col-resize !important; user-select: non
 .tip .t-row { margin-top: 4px; }
 .tip .t-cost, .selbox { line-height: 1.75; }
 .tip .t-row b { font-weight: 600; }
+.tip .t-points code, .tip .t-row > code { font: 12px var(--mono); color: var(--accent); background: var(--bg); border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; }
+.tip .t-points { margin: 4px 0 0; padding-left: 18px; } .tip .t-points li { margin-top: 3px; }
 .tip .t-list { margin: 2px 0 0; padding-left: 16px; font-family: var(--mono); }
 .tip .t-muted { color: var(--muted); }
 .selbox { z-index: 9; border-color: var(--accent); white-space: nowrap; }
 .selbox b { font-weight: 600; }
 .tip .t-code { max-height: none; margin-top: 6px; }
 /* after the bootstrap's command line: the compressed bytes that follow it, faded */
-.tip .t-tail { display: block; color: var(--muted); opacity: .45; }
+.tip .t-tail { display: block; position: relative; margin-top: 4px; }
+.tip .t-bits { display: block; font-size: 9px; line-height: 1.15; color: var(--muted); opacity: .4; max-height: 4.6em; overflow: hidden; }
+.tip .t-tail-l { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+.tip .t-tail-l span { font: 600 12px system-ui, sans-serif; color: var(--accent); background: var(--bg); padding: 1px 8px; border-radius: 4px; }
 
 /* the dictionary search */
 .dict-h { margin: 8px 0 2px; font-size: 12px; font-weight: 600; }
