@@ -766,17 +766,6 @@ pub fn finish_build(project: &Project, o: &Options, p: Prepared, searched: Optio
         ],
         &format!("{}_uncompressed.html: what Brotli compresses and the browser runs; the ratio: its bytes per byte of the Brotli stream", project.name),
     );
-    let how_built = match &searched {
-        None => "--no-search".to_string(),
-        Some(s) => {
-            let steps = s.history.last().map_or(0, |h| h.0);
-            let seed = s.walk.unwrap_or(o.search.seed);
-            let walks = if s.walk.is_some() { format!(", the best of {} walks", o.search.walks) } else { String::new() };
-            let stopped = if s.stopped { ", stopped by Ctrl+C" } else { "" };
-            format!("{steps} steps, queue {}, seed {seed}{walks}{stopped}", o.search.queue_length)
-        }
-    };
-    rep.stat_box(vec![StatItem::new(how_built, "build")], "how the names and orders were found: the winning walk's steps, queue length and seed");
     let report_page = rep.to_html();
     let data = crate::report::data::files(&rep);
     let coverage = rep.coverage.clone();

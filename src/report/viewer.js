@@ -165,10 +165,8 @@ const LAYER_KINDS = {
       if (st.mode === 'orig') { out.text = orig; out.cls.push('nm-orig'); }
       if (st.mode === 'both') out.after += `<span class="nm-box">${esc(orig)}</span>`;
     },
-    tip(l, st, seg) {
-      const n = l.spans.find((s) => s[0] <= seg.s && s[1] >= seg.e);
-      return n ? [`<b>${esc(n[2])}</b> <span class="t-muted">in the source (${esc(n[3])})</span>`] : [];
-    },
+    // the original name heads the tooltip: no row of its own
+    name(l, seg) { return l.spans.find((s) => s[0] <= seg.s && s[1] >= seg.e)?.[2]; },
     controls(l, st, rerender) {
       return segmented([['short', 'Short'], ['both', 'Both'], ['orig', 'Original']], st.mode, (v) => { st.mode = v; rerender(); }, 'names');
     },
@@ -236,7 +234,7 @@ const LAYER_KINDS = {
       if (!v.length) return [];
       const sum = v.reduce((a, b) => a + b, 0);
       const f = (x) => (Math.abs(x) >= 100 ? x.toFixed(0) : x.toFixed(2));
-      return [`<b>${esc(l.title)}</b> ${f(sum / v.length)} ${esc(l.unit)}/byte${v.length > 1 ? ` <span class="t-muted">(${f(sum)} over ${v.length} bytes)</span>` : ''}`];
+      return [`<b>${esc(l.title)}</b> <span class="t-heat" style="background:${heat(l, sum / v.length, 0.85)}">${f(sum / v.length)}</span> ${esc(l.unit)}/byte${v.length > 1 ? ` <span class="t-muted">(${f(sum)} over ${v.length} bytes)</span>` : ''}`];
     },
     legend(l) {
       const stops = [0, 0.25, 0.5, 0.75, 1].map((t) => heat(l, l.min + t * (l.max - l.min))).join(',');
@@ -254,17 +252,18 @@ function withAlpha(color, a) {
 }
 
 // A colour for a value: a dark-to-bright ramp (blue, teal, yellow, red), or blue-clear-red
-// around zero for a diverging scale.
-function heat(l, v) {
+// around zero for a diverging scale. `solid`: one opacity for every value (a number's label).
+function heat(l, v, solid) {
   if (l.diverging) {
     const t = Math.max(-1, Math.min(1, v / (l.max || 1)));
-    return t < 0 ? `rgba(80,140,255,${(-t * 0.7).toFixed(3)})` : `rgba(255,90,70,${(t * 0.7).toFixed(3)})`;
+    const a = (solid ?? Math.abs(t) * 0.7).toFixed(3);
+    return t < 0 ? `rgba(80,140,255,${a})` : `rgba(255,90,70,${a})`;
   }
   const t = l.max > l.min ? Math.max(0, Math.min(1, (v - l.min) / (l.max - l.min))) : 0;
   const stops = [[40, 60, 160], [20, 150, 160], [230, 200, 40], [235, 60, 40]];
   const x = t * (stops.length - 1), i = Math.min(Math.floor(x), stops.length - 2), f = x - i;
   const c = stops[i].map((a, k) => Math.round(a + (stops[i + 1][k] - a) * f));
-  return `rgba(${c[0]},${c[1]},${c[2]},${(0.15 + 0.55 * t).toFixed(3)})`;
+  return `rgba(${c[0]},${c[1]},${c[2]},${(solid ?? 0.15 + 0.55 * t).toFixed(3)})`;
 }
 
 // ---------------------------------------------------------------- layers
@@ -332,6 +331,8 @@ function select(ranges, from, note) {
     else p.bar();
   }
   for (const p of PANES) p.mark();
+  selBadge();
+  selLater();
   const n = SEL.ranges.reduce((a, [s, e]) => a + e - s, 0);
   $('sel').textContent = note || (n ? `selected: ${n} page byte${n === 1 ? '' : 's'}${SEL.ranges.length > 1 ? ` in ${SEL.ranges.length} places` : ''} · ${MOBILE.matches ? 'tap to clear' : 'Esc clears'}` : '');
 }
@@ -507,6 +508,7 @@ class Pane {
       }
     }
     if (first && !quiet && SEL.from !== this.k) first.scrollIntoView({ block: 'center', inline: 'nearest' });
+    selLater();
   }
 
   click(e) {
@@ -550,28 +552,30 @@ class Pane {
     if (this.doc.page) {
       const tok = TOKENS[seg.t];
       const reg = REGIONS[tok.r];
-      const raw = text(seg.s, seg.e);
-      lines = [
-        `<div class="t-head"><span class="t-kind">${esc(tok.kind)}</span><span class="t-where">${esc(reg.label)} · ${esc(reg.lang)}</span></div>`,
-        `<div class="t-muted">bytes ${seg.s}–${seg.e} (${seg.e - seg.s})${seg.s !== tok.s || seg.e !== tok.e ? `, of the token ${tok.s}–${tok.e}` : ''}</div>`,
-        `<div class="t-text">${esc(raw.length > 200 ? raw.slice(0, 200) + '…' : raw).replace(/\n/g, '↵\n') || '&nbsp;'}</div>`,
-      ];
-      // every layer, whatever the pane draws: the drawn ones first, then the rest
+      // the head: the name in the source, and where it came from (else the region it is in)
+      const names = known.find((l) => l.kind === 'names');
+      const from = PAGE_LINKS.get(tok.s) || [];
+      // what it was in the source: the original of a replaced name, else the source text it came from
+      const name = (names && LAYER_KINDS.names.name(names, seg))
+        ?? (from.length && tok.kind !== 'ws' ? from[0].doc.text.slice(from[0].doc.b2c[from[0].s], from[0].doc.b2c[from[0].e]).trim().slice(0, 40) : '');
+      const where = from.length
+        ? `${esc(from[0].doc.label)}:${lineOf(from[0].doc, from[0].s)}${from[0].exact ? '' : ' (approximate)'}${from.length > 1 ? ` +${from.length - 1}` : ''}`
+        : `${esc(reg.label)} · ${esc(reg.lang)}`;
+      lines = [`<div class="t-head">${name ? `<span class="t-kind">${esc(name)}</span>` : ''}<span class="t-where">${where}</span></div>`];
+      // the Brotli heat first, then every other layer, whatever the pane draws: the drawn ones
+      // first, then the rest
       const vis = visibleLayers(this.st);
       const rest = known.filter((l) => !vis.includes(l) && !(l.transient && !l.spans.length));
-      for (const l of [...vis, ...rest]) for (const x of LAYER_KINDS[l.kind].tip?.(l, settings(l), seg) || []) lines.push(`<div class="t-row">${x}</div>`);
+      const order = [...vis, ...rest].filter((l) => l !== HEAT);
+      const cost = costLines(seg.e - seg.s, HEAT ? sumBits(seg.s, seg.e) : null);
+      lines.push(`<div class="t-row t-cost">${cost.map((x) => `<div>${x}</div>`).join('')}</div>`);
+      for (const l of order) for (const x of LAYER_KINDS[l.kind].tip?.(l, settings(l), seg) || []) lines.push(`<div class="t-row">${x}</div>`);
       // for a token Brotli didn't code as a dictionary word, whether the dictionary has it
       const dict = known.find((l) => l.id === 'dict');
       const coded = dict && dict.spans.some((x) => x[0] < seg.e && x[1] > seg.s);
       if (!coded && DICT && tok.kind !== 'ws') {
         const codes = dictTip(text(tok.s, tok.e));
         if (codes) lines.push(`<div class="t-row"><b>In the dictionary</b> <span class="t-muted">(not coded so here)</span><ul class="t-list">${codes}</ul></div>`);
-      }
-      // where it came from
-      const from = PAGE_LINKS.get(tok.s) || [];
-      if (from.length) {
-        const items = from.slice(0, 4).map((f) => `<li>${esc(f.doc.label)}:${lineOf(f.doc, f.s)} <span class="t-muted">${esc(f.doc.text.slice(f.doc.b2c[f.s], f.doc.b2c[f.e]).slice(0, 40))}${f.exact ? '' : ' (approximate)'}</span></li>`).join('');
-        lines.push(`<div class="t-row"><b>From</b><ul class="t-list">${items}</ul></div>`);
       }
     } else {
       const d = this.doc, tok = d.tokens[seg.t];
@@ -582,14 +586,72 @@ class Pane {
       const ls = d.tokLinks[seg.t].map((n) => d.links[n]);
       if (ls.length) {
         const bytes = ls.reduce((n, l) => n + l.pe - l.ps, 0);
-        const bits = HEAT ? ls.reduce((n, l) => n + sumBits(l.ps, l.pe), 0) : 0;
-        const near = ls.every((l) => !l.exact) ? ' <span class="t-muted">(approximate)</span>' : '';
-        lines.push(`<div class="t-row"><b>In the page</b> ${ls.length} place${ls.length === 1 ? '' : 's'}, ${bytes} B${HEAT ? `, ${(bits / 8).toFixed(1)} B of the stream` : ''}${near}</div>`);
+        const bits = HEAT ? ls.reduce((n, l) => n + sumBits(l.ps, l.pe), 0) : null;
+        const near = ls.every((l) => !l.exact) ? ' (approximate)' : '';
+        const where = ` <span class="t-muted">in the page${ls.length > 1 ? `, in ${ls.length} places` : ''}${near}</span>`;
+        lines.push(`<div class="t-row t-cost">${costLines(bytes, bits, where).map((x) => `<div>${x}</div>`).join('')}</div>`);
       } else if (d.tokLinks.length && tok.kind !== 'ws' && tok.kind !== 'comment') lines.push(`<div class="t-row t-muted">Not in the page</div>`);
     }
     showTip(lines.join(''), e.clientX, e.clientY);
   }
 }
+
+// The selection's cost: its page bytes, and with the heat the bits Brotli spends on them.
+function selStats() {
+  const bytes = SEL.ranges.reduce((a, [s, e]) => a + e - s, 0);
+  const bits = HEAT ? SEL.ranges.reduce((a, [s, e]) => a + sumBits(s, e), 0) : null;
+  return { bytes, bits };
+}
+
+// The badge by the selection: its cost, under the last selected piece in view of the pane that
+// made it (else of the first pane that shows some of it), kept in that pane as it scrolls.
+const selBox = document.createElement('div');
+selBox.className = 'tip selbox';
+selBox.hidden = true;
+document.body.append(selBox);
+function selBadge() {
+  const { bytes, bits } = selStats();
+  if (!bytes) { selBox.innerHTML = ''; return; }
+  const where = SEL.ranges.length > 1 ? ` <span class="t-muted">in ${SEL.ranges.length} places</span>` : '';
+  selBox.innerHTML = costLines(bytes, bits, where).map((x) => `<div>${x}</div>`).join('');
+}
+// What some page bytes cost: html lines (bits null: no heat, the size alone)
+function costLines(bytes, bits, where = '') {
+  const size = `<b>${bytes}</b> uncompressed byte${bytes === 1 ? '' : 's'}${where}`;
+  if (bits == null || !bytes) return [size];
+  return [
+    `<b>${(bits / 8).toFixed(1)}</b> bytes when compressed <span class="t-muted">(${bits.toFixed(0)} bits)</span>`,
+    size,
+    `<span class="t-heat" style="background:${heat(HEAT, bits / bytes, 0.85)}">${(bits / bytes).toFixed(2)}</span> bits/byte`,
+  ];
+}
+function placeSelBox() {
+  selBox.hidden = true;
+  if (!selBox.innerHTML) return;
+  const shown = PANES.slice(0, COUNT());
+  for (const p of [shown[SEL.from], ...shown]) {
+    if (!p?.els) continue;
+    const body = p.body.getBoundingClientRect();
+    let a = null;
+    for (let i = p.els.length - 1; i >= 0 && !a; i--) {
+      if (!p.els[i].classList.contains('sel')) continue;
+      const r = p.els[i].getBoundingClientRect();
+      if (r.width && r.bottom > body.top && r.top < body.bottom) a = r;
+    }
+    if (!a) continue;
+    selBox.hidden = false;
+    const w = selBox.offsetWidth, h = selBox.offsetHeight;
+    // under the piece, else over it; inside the pane
+    const top = a.bottom + 4 + h <= body.bottom ? a.bottom + 4 : Math.max(body.top, a.top - 4 - h);
+    selBox.style.left = Math.max(body.left + 4, Math.min(a.left, body.right - w - 4)) + 'px';
+    selBox.style.top = top + 'px';
+    return;
+  }
+}
+let selFrame = 0;
+const selLater = () => { if (!selFrame) selFrame = requestAnimationFrame(() => { selFrame = 0; placeSelBox(); }); };
+document.addEventListener('scroll', selLater, true);
+addEventListener('resize', selLater);
 
 let ACTIVE = 0;
 const tipEl = $('tip');

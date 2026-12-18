@@ -238,6 +238,9 @@ fn run(args: Args) {
     let quiet = args.flag("--quiet");
     o.search.progress = !quiet;
     manchego::log::start(args.flag("--verbose"));
+    // the log's first line: the command as run
+    let ran: Vec<String> = std::env::args().skip(1).map(|a| if a.contains(' ') { format!("\"{a}\"") } else { a }).collect();
+    manchego::note!("Command: manchego {}", ran.join(" "));
     let mut command = args.command.clone();
     // the walks change the result and their default follows the threads: the command says how
     // many this run had

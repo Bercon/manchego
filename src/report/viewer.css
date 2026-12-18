@@ -183,15 +183,19 @@ body.dragging, body.dragging * { cursor: col-resize !important; user-select: non
 [data-i]:hover { outline: 1px solid var(--muted); outline-offset: 0; border-radius: 2px; }
 
 .tip { position: fixed; z-index: 10; max-width: 460px; pointer-events: none; padding: 8px 10px; border-radius: 8px; background: var(--panel);
-  border: 1px solid var(--line); box-shadow: 0 8px 24px rgba(0, 0, 0, .35); font-size: 12px; }
+  border: 1px solid var(--line); box-shadow: 0 8px 24px rgba(0, 0, 0, .35); font-size: 13px; line-height: 1.45; }
 .tip .t-head { display: flex; gap: 8px; align-items: baseline; margin-bottom: 4px; }
-.tip .t-kind { font: 600 11px var(--mono); color: var(--accent); }
+.tip .t-kind { font: 600 13px var(--mono); color: var(--accent); }
+.tip .t-heat { font: 600 13px var(--mono); color: #fff; padding: 0 5px; border-radius: 3px; }
 .tip .t-where { color: var(--muted); }
 .tip .t-text { font: 12px var(--mono); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 2px 6px; margin: 4px 0; white-space: pre-wrap; word-break: break-all; max-height: 120px; overflow: hidden; }
-.tip .t-row { margin-top: 3px; }
+.tip .t-row { margin-top: 4px; }
+.tip .t-cost, .selbox { line-height: 1.75; }
 .tip .t-row b { font-weight: 600; }
 .tip .t-list { margin: 2px 0 0; padding-left: 16px; font-family: var(--mono); }
 .tip .t-muted { color: var(--muted); }
+.selbox { z-index: 9; border-color: var(--accent); white-space: nowrap; }
+.selbox b { font-weight: 600; }
 .tip .t-code { max-height: none; margin-top: 6px; }
 /* after the bootstrap's command line: the compressed bytes that follow it, faded */
 .tip .t-tail { display: block; color: var(--muted); opacity: .45; }
