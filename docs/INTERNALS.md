@@ -95,7 +95,7 @@ The names come from aligning each region's tokens with a print of the same code 
 | `src/search/` | `state` (the searched choices), `clones` (clone naming), `optimizer` (DLAS walks, each over its own thread pool), `polish`, `checkpoint` (walk states saved and resumed) |
 | `src/page/` | page templating (`mod`), JavaScript stripping (`strip`), WebGL aliases (`aliases`) and the browsers' property orders (`orders`) |
 | `src/js.rs`, `src/webgl_constants.rs`, `src/webgpu_constants.rs` | the script minifier (Oxc), the WebGL constant table and the WebGPU flag constants |
-| `src/compress.rs` | Brotli (rust-brotli, driven directly with a per-thread pool of the encoder's tables, byte-identical to the stock writer), the encoder setting (`brotli:`) and the bootstraps |
+| `src/compress.rs` | Brotli (rust-brotli, driven directly with a per-thread pool of the encoder's tables that skips the clearing the encoder doesn't need, byte-identical to the stock writer), the encoder setting (`brotli:`) and the bootstraps |
 | `vendor/brotli` | rust-brotli 9.1.5 with three more encoder parameters (`vendor/brotli/MANCHEGO.md`) |
 | `src/heat.rs` | the page's bits per byte, estimated from the parse Brotli reports (its metablock callback), and its HTML view |
 | `src/plot.rs` | `data/search.svg` |
@@ -103,6 +103,7 @@ The names come from aligning each region's tokens with a print of the same code 
 | `src/export/` | `--export` / `--video`: the clock script put in front of the page (`shim.js`), Chrome DevTools over a WebSocket (`cdp`), the browser, a local server for the page and the audio, ffmpeg |
 | `tests/examples.rs` | every example built end to end (below) |
 | `tools/process_examples.py` | builds every example but `minimal` with its own search settings and gathers each `.cmd`, report and uncompressed page into `build/site/` with `index.html` and `index.json`; times and sizes go to `build/process_examples/timings.csv`. Steps `clean`, `build`, `gather` can run alone; it refuses to run with uncommitted changes (`--force`). `--walks 8` gives a smaller machine the files of a 32-thread one. `.github/workflows/build_and_deploy.yml` runs it on each push to `main` and publishes `build/site/` on GitHub Pages |
+| `src/bin/brotli_probe.rs` | measurements of the encoder on fixed pages for encoder changes (`cargo run --release --bin brotli_probe`): `alloc`, the bytes a call allocates, zeroes and fills; `streams`, a digest of 3276 streams of a fixed corpus, for showing that an encoder change keeps every stream |
 | `tools/search_bench.py` | the search benchmark: K seeds per configuration at equal steps, one walk each (`--steps`, or `-e` per configuration), one CSV row per run; prints mean, sd, min, the hit rate and expected time to a target size, and paired differences between configurations |
 
 Dependencies: `brotli` (rust-brotli), `num-bigint` / `num-traits` / `num-integer` (exact literal folding), `serde` / `serde_yaml_ng` (the project file), `serde_json` (DevTools and the report), `brotli-decompressor` (the dictionary and its transforms, for the report), `oxc` (the script minifier), `tungstenite` and `base64` (DevTools, for exporting). The tests also use `naga` (wgpu's shader compiler) to validate WGSL.

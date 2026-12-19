@@ -54,6 +54,10 @@ pub trait Allocable<T: Copy, AllocT: Allocator<T>> {
         Ok(Self::new_uninit(m))
     }
     fn free(&mut self, m: &mut AllocT);
+    /// Manchego: element `key` is about to be set; it held `old`.
+    fn note_set(&mut self, _key: usize, _old: T) {}
+    /// Manchego: every element set to `value`.
+    fn reset(&mut self, value: T);
 }
 pub trait H10Params {
     fn max_tree_search_depth() -> u32;
@@ -74,13 +78,53 @@ impl H10Params for H10DefaultParams {
 
 const BUCKET_BITS: usize = 17;
 
-pub struct H10Buckets<AllocU32: Allocator<u32>>(AllocU32::AllocatedMemory);
+/// The bucket table. Manchego: it remembers the buckets set since it was all `fill`, so it is
+/// reset (in `Prepare`) and handed back to the allocator all `fill` again (`free`) by resetting
+/// only those, and an allocator that keeps it so (manchego's pool) hands it out without either
+/// the zeroing or the fill of 2^17 buckets. The same streams: the table's contents are the same.
+pub struct H10Buckets<AllocU32: Allocator<u32>> {
+    mem: AllocU32::AllocatedMemory,
+    /// the keys set since the table was all `fill` (any contents past `num_touched`); empty when
+    /// not tracked (a clone)
+    touched: AllocU32::AllocatedMemory,
+    num_touched: usize,
+    fill: u32,
+}
 
 impl<AllocU32: Allocator<u32>> H10Buckets<AllocU32> {
     fn try_new(m: &mut AllocU32, initializer: u32) -> Result<Self, AllocError> {
-        let mut buckets = Self::try_new_uninit(m)?;
-        buckets.slice_mut().fill(initializer);
-        Ok(buckets)
+        let (mut mem, filled) =
+            crate::enc::manchego::try_alloc_filled(m, 1 << BUCKET_BITS, initializer)?;
+        if !filled {
+            mem.slice_mut().fill(initializer);
+            crate::enc::manchego::count(|f| &mut f.h10_buckets, mem.slice().len() * 4);
+        }
+        let touched = match crate::enc::manchego::try_alloc_any(m, 1 << BUCKET_BITS, 0xA5A5_A5A5) {
+            Ok(t) => t,
+            Err(e) => {
+                m.free_cell(mem);
+                return Err(e);
+            }
+        };
+        Ok(Self {
+            mem,
+            touched,
+            num_touched: 0,
+            fill: initializer,
+        })
+    }
+    /// Whether every bucket is `fill` but those in `touched`.
+    fn tracked(&self) -> bool {
+        !self.touched.slice().is_empty()
+    }
+    /// Sets the touched buckets back to `fill`: the table is all `fill`.
+    fn untouch(&mut self) {
+        let fill = self.fill;
+        let mem = self.mem.slice_mut();
+        for &key in &self.touched.slice()[..self.num_touched] {
+            mem[key as usize] = fill;
+        }
+        self.num_touched = 0;
     }
 }
 
@@ -89,32 +133,73 @@ impl<AllocU32: Allocator<u32>> Allocable<u32, AllocU32> for H10Buckets<AllocU32>
         Self::try_new(m, initializer).expect("failed to allocate H10 buckets")
     }
     fn new_uninit(m: &mut AllocU32) -> H10Buckets<AllocU32> {
-        Self::try_new_uninit(m).unwrap_or_else(|_| Self(AllocU32::AllocatedMemory::default()))
+        Self::try_new_uninit(m).unwrap_or_else(|_| Self {
+            mem: AllocU32::AllocatedMemory::default(),
+            touched: AllocU32::AllocatedMemory::default(),
+            num_touched: 0,
+            fill: 0,
+        })
     }
     fn try_new_uninit(m: &mut AllocU32) -> Result<Self, AllocError> {
-        try_alloc_cell(m, 1 << BUCKET_BITS).map(Self)
+        try_alloc_cell(m, 1 << BUCKET_BITS).map(|mem| Self {
+            mem,
+            touched: AllocU32::AllocatedMemory::default(),
+            num_touched: 0,
+            fill: 0,
+        })
     }
     fn free(&mut self, m: &mut AllocU32) {
-        m.free_cell(core::mem::take(&mut self.0));
+        let mem = core::mem::take(&mut self.mem);
+        if self.tracked() && !mem.slice().is_empty() {
+            let fill = self.fill;
+            self.mem = mem;
+            self.untouch();
+            let mem = core::mem::take(&mut self.mem);
+            if crate::enc::manchego::poison() {
+                assert!(mem.slice().iter().all(|&b| b == fill), "H10 buckets freed unclean");
+            }
+            crate::enc::manchego::free_filled(m, mem, fill);
+        } else {
+            m.free_cell(mem);
+        }
+        m.free_cell(core::mem::take(&mut self.touched));
+        self.num_touched = 0;
+    }
+    #[inline(always)]
+    fn note_set(&mut self, key: usize, old: u32) {
+        if old == self.fill && self.tracked() {
+            self.touched.slice_mut()[self.num_touched] = key as u32;
+            self.num_touched += 1;
+        }
+    }
+    fn reset(&mut self, value: u32) {
+        if self.tracked() && value == self.fill {
+            self.untouch();
+        } else {
+            self.mem.slice_mut().fill(value);
+            crate::enc::manchego::count(|f| &mut f.h10_buckets, self.mem.slice().len() * 4);
+            self.fill = value;
+            self.num_touched = 0;
+        }
     }
 }
 
 impl<AllocU32: Allocator<u32>> PartialEq<H10Buckets<AllocU32>> for H10Buckets<AllocU32> {
     fn eq(&self, other: &H10Buckets<AllocU32>) -> bool {
-        return self.0.slice() == other.0.slice();
+        return self.mem.slice() == other.mem.slice();
     }
 }
 
 impl<AllocU32: Allocator<u32>> SliceWrapper<u32> for H10Buckets<AllocU32> {
     #[inline(always)]
     fn slice(&self) -> &[u32] {
-        self.0.slice()
+        self.mem.slice()
     }
 }
 impl<AllocU32: Allocator<u32>> SliceWrapperMut<u32> for H10Buckets<AllocU32> {
     #[inline(always)]
     fn slice_mut(&mut self) -> &mut [u32] {
-        self.0.slice_mut()
+        self.mem.slice_mut()
     }
 }
 
@@ -178,7 +263,8 @@ pub(crate) fn try_initialize_h10<AllocU32: Allocator<u32>>(
     let window_mask = (1 << params.lgwin) - 1;
     let invalid_pos = 0u32.wrapping_sub(window_mask);
     let mut buckets = H10Buckets::try_new(m32, invalid_pos)?;
-    let forest = match try_alloc_cell(m32, num_nodes * 2) {
+    // every node is written before it is read (a position's children are set when it is stored)
+    let forest = match crate::enc::manchego::try_alloc_any(m32, num_nodes * 2, 0xA5A5_A5A5) {
         Ok(forest) => forest,
         Err(AllocError) => {
             buckets.free(m32);
@@ -352,9 +438,7 @@ where
             return HowPrepared::ALREADY_PREPARED;
         }
         let invalid_pos = self.invalid_pos_;
-        for bucket in self.buckets_.slice_mut().iter_mut() {
-            *bucket = invalid_pos;
-        }
+        self.buckets_.reset(invalid_pos);
         self.common.is_prepared_ = 1;
         HowPrepared::NEWLY_PREPARED
     }
@@ -492,6 +576,7 @@ where
     let mut depth_remaining = 64_usize;
 
     if should_reroot_tree {
+        xself.buckets_.note_set(key, prev_ix as u32);
         xself.buckets_.slice_mut()[key] = cur_ix as u32;
     }
 

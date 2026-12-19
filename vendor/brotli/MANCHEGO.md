@@ -28,3 +28,11 @@ quality-11 call on the example pages, 14-17% off a build.
 | A start candidate is written once, in its sorted place in the queue, instead of built on the stack, copied in and swapped back (a store-forwarding stall per position) | `StartPosQueue::push_slot` (`hq.rs`) |
 | The common prefix of two byte strings is found eight bytes at a time | `FindMatchLengthWithLimit` (`static_dict.rs`) |
 | Runs of empty histogram bins are counted four at a time | `BrotliPopulationCost` (`bit_cost.rs`) |
+| No redundant clearing (the same streams, no measurable time). The H10 bucket table remembers the buckets a call set and puts back only those, so it is handed back to the allocator all "invalid" and manchego's pool hands it out again so: neither the pool's zeroing nor the fill of 2^17 buckets (1 MB of writes a call). The H10 forest, the matches and the Zopfli nodes, which the encoder writes before it reads, are asked without zeroing (`manchego::Want`). A pooled call on INCENDIUM's page writes 1.6 MB instead of 3.8, on kornell_box's 0.4 instead of 2.0 (`brotli_probe alloc`). An allocator that ignores the hints (stock's) gets the old behaviour. Checked: the 3276 streams of `brotli_probe streams` (14 pages, 12 edits each, both modes, three settings, quality 10 and 11, windows 16 and 22) are the same as before, and `compress::tests::skipped_clearing_is_not_needed` fills the unzeroed buffers with garbage and checks the table is clean when freed | `H10Buckets` (`hash_to_binary_tree.rs`), `try_create_hq_zopfli_backward_references` (`hq.rs`), `manchego.rs`; the pool in manchego's `compress.rs` |
+
+## Measuring
+
+`src/enc/manchego.rs` holds what manchego measures in the encoder, off unless a thread turns it
+on: counts of the bytes the encoder fills itself (the H10 bucket table, the Zopfli nodes), which
+`compress::alloc_stats` adds to what the pool hands out (`brotli_probe alloc`); and the hints the
+encoder gives its allocator (`Want`), with a test mode that poisons what it asked unzeroed.

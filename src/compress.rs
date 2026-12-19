@@ -133,6 +133,19 @@ pub fn stream_with(data: &[u8], mode: Mode, lgblock: i32, e: Encoder) -> Vec<u8>
     drive(data, params_with(mode, lgblock, e), &mut nop)
 }
 
+/// One stream through the pool with any quality and window (the probes' identity checks):
+/// quality 11 and window 16 are `stream_with`.
+pub fn stream_q(data: &[u8], mode: Mode, lgblock: i32, e: Encoder, quality: i32, lgwin: i32) -> Vec<u8> {
+    let mut p = params_with(mode, lgblock, e);
+    p.quality = quality;
+    p.lgwin = lgwin;
+    let mut nop = |_: &mut brotli::interface::PredictionModeContextMap<brotli::InputReferenceMut>,
+                   _: &mut [brotli::interface::StaticCommand],
+                   _: brotli::InputPair,
+                   _: &mut Pool| ();
+    drive(data, p, &mut nop)
+}
+
 /// One metablock's parse as the encoder reported it (heat.rs): its commands in order and its
 /// literal context modelling.
 #[derive(Clone, Debug, Default)]
@@ -212,7 +225,9 @@ where
 
 /// The encoder's memory: every buffer it frees is kept in a pool of this thread, by element type
 /// and length, and handed back reset to `T::default()` (the encoder expects zeroed memory, as the
-/// stock allocator's `vec![T::default(); len]` gives it).
+/// stock allocator's `vec![T::default(); len]` gives it), except where the encoder says it needs
+/// no zeroing (`brotli::enc::manchego::Want`): a buffer it writes before it reads, and the H10
+/// bucket table, which it hands back all one value and takes again so, without refilling it.
 #[derive(Default)]
 pub struct Pool;
 
@@ -238,21 +253,46 @@ impl<T> brotli::SliceWrapperMut<T> for PoolMem<T> {
 /// Buffers kept per (type, length); more than this many of one kind are dropped.
 const POOL_DEPTH: usize = 4;
 
+/// A shelf of the pool: element type, length, and the value every element has (a buffer the
+/// encoder freed as `freeing_filled`), or None (any contents).
+type Shelf = (std::any::TypeId, usize, Option<u32>);
+
 thread_local! {
-    static POOL: std::cell::RefCell<std::collections::HashMap<(std::any::TypeId, usize), Vec<Box<dyn std::any::Any>>>> =
+    static POOL: std::cell::RefCell<std::collections::HashMap<Shelf, Vec<Box<dyn std::any::Any>>>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
 impl<T: Clone + Default + 'static> brotli::Allocator<T> for Pool {
     type AllocatedMemory = PoolMem<T>;
     fn alloc_cell(&mut self, len: usize) -> PoolMem<T> {
+        use brotli::enc::manchego::{handed_filled, want, Want};
         if len == 0 {
             return PoolMem::default();
         }
-        let kept = POOL.with(|p| p.borrow_mut().get_mut(&(std::any::TypeId::of::<T>(), len)).and_then(|v| v.pop()));
-        match kept.and_then(|b| b.downcast::<Box<[T]>>().ok()) {
-            Some(mut b) => {
-                b.fill(T::default());
+        let want = want();
+        let t = std::any::TypeId::of::<T>();
+        // (the buffer, whether it is filled as Want::Filled asked)
+        let kept = POOL.with(|p| {
+            let mut p = p.borrow_mut();
+            let mut take = |filled| p.get_mut(&(t, len, filled)).and_then(|v| v.pop());
+            match want {
+                Want::Filled(v) => take(Some(v)).map(|b| (b, true)).or_else(|| take(None).map(|b| (b, false))),
+                _ => take(None).map(|b| (b, false)),
+            }
+        });
+        let kept = kept.and_then(|(b, filled)| b.downcast::<Box<[T]>>().ok().map(|b| (b, filled)));
+        let zero = want == Want::Zeroed && kept.is_some();
+        if STATS_ON.get() {
+            count_alloc::<T>(len, zero, kept.is_none());
+        }
+        match kept {
+            Some((mut b, filled)) => {
+                if filled {
+                    handed_filled();
+                }
+                if zero {
+                    b.fill(T::default());
+                }
                 PoolMem(*b)
             }
             None => PoolMem(vec![T::default(); len].into_boxed_slice()),
@@ -262,9 +302,10 @@ impl<T: Clone + Default + 'static> brotli::Allocator<T> for Pool {
         if mem.0.is_empty() {
             return;
         }
+        let shelf = (std::any::TypeId::of::<T>(), mem.0.len(), brotli::enc::manchego::freeing_filled());
         POOL.with(|p| {
             let mut p = p.borrow_mut();
-            let kept = p.entry((std::any::TypeId::of::<T>(), mem.0.len())).or_default();
+            let kept = p.entry(shelf).or_default();
             if kept.len() < POOL_DEPTH {
                 kept.push(Box::new(mem.0));
             }
@@ -273,6 +314,57 @@ impl<T: Clone + Default + 'static> brotli::Allocator<T> for Pool {
 }
 
 impl brotli::enc::BrotliAlloc for Pool {}
+
+/// What the encoder's calls on one thread asked of the pool, and what the encoder filled itself
+/// (`alloc_stats`).
+#[derive(Clone, Debug, Default)]
+pub struct AllocStats {
+    /// buffers handed out, and their bytes
+    pub allocs: usize,
+    pub bytes: usize,
+    /// bytes zeroed: reused buffers the pool reset, and fresh ones from the system allocator
+    pub zeroed_reused: usize,
+    pub zeroed_fresh: usize,
+    /// per element type and length: buffers handed out
+    pub by_kind: std::collections::BTreeMap<(&'static str, usize), usize>,
+    /// the bytes the encoder filled itself (the H10 bucket table, the Zopfli nodes)
+    pub fills: brotli::enc::manchego::Fills,
+}
+
+thread_local! {
+    static STATS_ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static STATS: std::cell::RefCell<AllocStats> = std::cell::RefCell::new(AllocStats::default());
+}
+
+fn count_alloc<T>(len: usize, zeroed: bool, fresh: bool) {
+    let bytes = len * size_of::<T>();
+    STATS.with(|s| {
+        let mut s = s.borrow_mut();
+        s.allocs += 1;
+        s.bytes += bytes;
+        if zeroed {
+            s.zeroed_reused += bytes;
+        }
+        if fresh {
+            s.zeroed_fresh += bytes;
+        }
+        let name = std::any::type_name::<T>();
+        *s.by_kind.entry((name.rsplit("::").next().unwrap_or(name), len)).or_default() += 1;
+    });
+}
+
+/// `f`'s result and what its encoder calls on this thread allocated, zeroed and filled. Off
+/// otherwise: a pool allocation then checks one thread-local flag.
+pub fn alloc_stats<R>(f: impl FnOnce() -> R) -> (R, AllocStats) {
+    STATS.with(|s| *s.borrow_mut() = AllocStats::default());
+    brotli::enc::manchego::start();
+    STATS_ON.set(true);
+    let r = f();
+    STATS_ON.set(false);
+    let mut stats = STATS.with(|s| std::mem::take(&mut *s.borrow_mut()));
+    stats.fills = brotli::enc::manchego::take();
+    (r, stats)
+}
 
 /// The bytes compressed: `<html>` gets a line break (`<html>\n` is a static dictionary word).
 pub fn page_bytes(html: &str) -> Vec<u8> {
@@ -466,6 +558,45 @@ mod tests {
             assert!(stream(&pages[0], Mode::Font, lb) == stream_stock(&pages[0], Mode::Font, lb), "{lb}");
         }
         assert!(stream(b"", Mode::Generic, 0) == stream_stock(b"", Mode::Generic, 0));
+    }
+
+    /// The clearing the pool and the encoder skip isn't needed: with the buffers the
+    /// encoder asks without zeroing filled with garbage, and the H10 bucket table checked to be
+    /// all its fill value when it is handed back, every stream is still the stock allocator's.
+    /// Pages and edits of them, both modes, quality 10 and 11, windows 16 and 22, and twice,
+    /// the second round on pooled buffers.
+    #[test]
+    fn skipped_clearing_is_not_needed() {
+        let mut corpus = pages();
+        for p in pages() {
+            let mut q = p.clone();
+            q.truncate(p.len() * 2 / 3);
+            q.extend_from_slice(&p[p.len() / 5..p.len() / 3]);
+            corpus.push(q);
+        }
+        let stock = |data: &[u8], mode: Mode, q: i32, w: i32| {
+            let mut p = params_with(mode, 0, Encoder::default());
+            p.quality = q;
+            p.lgwin = w;
+            let mut wr = brotli::CompressorWriter::with_params(Vec::new(), 4096, &p);
+            wr.flush().unwrap();
+            wr.write_all(data).unwrap();
+            wr.into_inner()
+        };
+        std::thread::spawn(move || {
+            brotli::enc::manchego::set_poison(true);
+            for _ in 0..2 {
+                for p in &corpus {
+                    for mode in MODES {
+                        for (q, w) in [(11, 16), (11, 22), (10, 16)] {
+                            assert!(stream_q(p, mode, 0, Encoder::default(), q, w) == stock(p, mode, q, w), "{mode:?} {q} {w}");
+                        }
+                    }
+                }
+            }
+        })
+        .join()
+        .unwrap();
     }
 
     /// The encoder settings: STOCK is stock's stream; the measured ones decode back to the
