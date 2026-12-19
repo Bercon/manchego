@@ -13,13 +13,8 @@ the change is to the walks' later steps. `tools/checkpoint_builds.sh` writes fre
 
 In order, the most promising per hour of work first:
 
-1. **A context map search for the written file.** Of the encoder settings measured on fixed pages
-   only the literal context map's local search (`brotli.context_map_search`) gained: 9 bytes on the
-   27 final pages, none bigger, but at three times a build's time as the search's cost. Today the
-   written file uses the search's encoder setting; trying the search on the written file's streams
-   only would keep the 9 bytes for a second or two a build.
-2. **Letter moves at 200k against equal time** (Names, below).
-3. **Re-measure old conclusions on today's search.** Measured before costing in bits, the
+1. **Letter moves at 200k against equal time** (Names, below).
+2. **Re-measure old conclusions on today's search.** Measured before costing in bits, the
    consistent start, relocations and the mid-walk polishes, and mostly on INCENDIUM: walks against
    their length (fewer, longer walks won before the walks had polishes), the queue length 2/4/8,
    the Zopfli passes and refining at 20k and 200k, and the 20k default itself (bytes per second of
@@ -27,7 +22,7 @@ In order, the most promising per hour of work first:
    December 2026 also allow re-reading the allocation and landscape analyses
    ([EXPERIMENTS.md](EXPERIMENTS.md#the-checkpoints-read-offline-december-2026)) on walks with
    polishes.
-4. **core_critical's long builds** (Build speed, below).
+3. **core_critical's long builds** (Build speed, below).
 
 ## Search
 

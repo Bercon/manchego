@@ -474,18 +474,34 @@ pub fn page_bytes(html: &str) -> Vec<u8> {
     html.replace("<html>", "<html>\n").into_bytes()
 }
 
+/// The rounds of the literal context map's local search the written file also tries: 9 bytes off
+/// the 27 final pages of 200k builds, none bigger, but three times a build's time as the search's
+/// cost (docs/EXPERIMENTS.md), so the written file's alone.
+pub const WRITTEN_CONTEXT_MAP_SEARCH: usize = 4;
+
 /// The smallest stream over both modes and the block sizes (the encoder's own choice, 0, and
-/// 16 to 24): the written file's, so a couple of dozen streams of one page.
+/// 16 to 24), each with the search's encoder setting and with the context map searched as well:
+/// the written file's, so a few dozen streams of one page.
 pub fn compress_page(html: &str) -> Result<Vec<u8>> {
     let data = page_bytes(html);
     if data.len() > 1 << 16 {
         return Err("meta bootstrap: the page is over the 64 KB Brotli window it uses".into());
     }
     let lgblocks: Vec<i32> = std::iter::once(0).chain(16..=24).collect();
-    // the streams at once, the first smallest in this order
-    let tries: Vec<(Mode, i32)> = MODES.iter().flat_map(|&m| lgblocks.iter().map(move |&lb| (m, lb))).collect();
+    let base = encoder();
+    let mut encoders = vec![base];
+    if base.context_map_search == 0 {
+        encoders.push(Encoder { context_map_search: WRITTEN_CONTEXT_MAP_SEARCH, ..base });
+    }
+    // the streams at once, the first smallest in this order (the search's setting first)
+    let mut tries: Vec<(Encoder, Mode, i32)> = Vec::new();
+    for &e in &encoders {
+        for &m in &MODES {
+            tries.extend(lgblocks.iter().map(|&lb| (e, m, lb)));
+        }
+    }
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let streams = crate::search::optimizer::par_map(&tries, threads, |&(mode, lb)| stream(&data, mode, lb));
+    let streams = crate::search::optimizer::par_map(&tries, threads, |&(e, mode, lb)| stream_with(&data, mode, lb, e));
     let mut best: Option<Vec<u8>> = None;
     for s in streams {
         if best.as_ref().is_none_or(|b| s.len() < b.len()) {

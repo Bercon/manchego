@@ -394,7 +394,7 @@ WebGL method aliases, TeapotTracer's `for(j in g)g[j[0]+j[6]]=g[j]`, written whe
 
 ## brotli
 
-The effort of Brotli's quality 11. The same setting serves the search's costs, the polish and the written file, so the search fits the page to the encoder that writes it. The encoder is rust-brotli 9.1.5 with three of its constants made parameters (`vendor/brotli/MANCHEGO.md`). The defaults search harder than the crate's own (2, 5 and 100, which give its streams byte for byte). The decoder is the browser's, so any setting stays valid.
+The effort of Brotli's quality 11. The same setting serves the search's costs, the polish and the written file, so the search fits the page to the encoder that writes it; the written file also tries its streams with 4 rounds of `context_map_search` and keeps the smallest. The encoder is rust-brotli 9.1.5 with three of its constants made parameters (`vendor/brotli/MANCHEGO.md`). The defaults search harder than the crate's own (2, 5 and 100, which give its streams byte for byte). The decoder is the browser's, so any setting stays valid.
 
 - **`zopfli_passes`**, default `3` (stock 2), at least 1. The optimal parse's passes, each with costs from the one before.
 - **`zopfli_candidates`**, default `5`, at least 1. The match candidates per position the optimal parse weighs.
@@ -407,7 +407,7 @@ The effort of Brotli's quality 11. The same setting serves the search's costs, t
 - **`keep_best_pass`**, default `false`. The smallest stream over 1 to `zopfli_passes` passes instead of the last pass's: a stream per pass count, so that many times the time.
 - **`zopfli_damping`**, default `0`. The passes after the first take (damping × the previous pass's costs + the new) / (damping + 1); `3` is Shrinkler's blend.
 - **`context_literal_costs`**, default `false`. The passes after the first cost each literal by the clustered histogram of its block type and context in the previous pass's metablock, as the stream codes it, instead of one order-0 histogram. A metablock built per pass.
-- **`context_map_search`**, default `0`. Rounds of an exact local search of the literal context map: single (block type, context) entries move to another cluster or a new one while the metablock as written gets smaller. Many metablock writes per stream.
+- **`context_map_search`**, default `0`. Rounds of an exact local search of the literal context map: single (block type, context) entries move to another cluster or a new one while the metablock as written gets smaller. Many metablock writes per stream, so about three times a build's time as the search's cost. The written file tries 4 rounds whatever this is.
 
 Higher values are slower per step and may compress better. The defaults beat stock on five of the nine examples. They made the `--no-search` builds 58 bytes smaller in total, and cost about 20–25% more time per step ([BROTLI.md](BROTLI.md)). `--brotli.zopfli_passes 2 --brotli.refine_iterations 100` gives stock rust-brotli. The build prints the setting when it is not the default.
 

@@ -228,9 +228,11 @@ Measured and left out:
   and keeping the best Zopfli pass change nothing on the final pages; Zopfli damping (1, 3) and
   context-aware literal costs make every final page 390–880 bytes bigger; the default splitter
   seed (7) is the smallest of 17 on every page. **A local search of the literal context map** is 9 bytes smaller on the 27 final pages (smaller on 9, bigger on none) and 17 on the
-  unsearched ones, but triples a build's time as the search's cost: worth having only for the
-  written file (not possible yet: the written file uses the search's settings). The six settings
-  stay in the code, off (`brotli:` in [SETTINGS.md](SETTINGS.md#brotli)).
+  unsearched ones, but triples a build's time as the search's cost. **Kept for the written file
+  alone:** it tries its streams with 4 rounds as well and keeps the smallest, at no measurable time
+  (on 2k-step searches of the nine examples the same pages, 3 bytes smaller in total; the nine
+  unsearched builds 21 bytes smaller, none bigger). The six settings stay in the code, off for the
+  search (`brotli:` in [SETTINGS.md](SETTINGS.md#brotli)).
 - **No redundant clearing in a call** (resetting only the H10 buckets a call used instead of
   filling the whole 512 KB table, and no pool zero-fill of buffers the encoder overwrites): the
   same streams, 3.8 to 1.6 MB written a call on incendium, but no measurable time (1.005 of the
@@ -245,8 +247,7 @@ Measured and left out:
   parse at 30–53k pages a second on an RTX 5090. Its streams are about 10% bigger than quality 11's
   and rank moves poorly against it (Spearman 0.19–0.68). A port of quality 11 itself to CUDA gives
   the CPU's streams byte for byte at about 2k pages a second; an encoder as good as quality 11 on
-  the GPU would run at about what 32 CPU threads do. More CPUs across machines are the cheaper
-  route, since walks are independent.
+  the GPU would run at about what 32 CPU threads do.
 
 ## Build speed
 

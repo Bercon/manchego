@@ -2,7 +2,8 @@
 
 The page is compressed by rust-brotli 9.1.5 (Dropbox's port of Google's encoder) at quality 11,
 with a 16-bit window, which the [bootstrap](BOOTSTRAP.md) needs. The search costs every candidate
-and the polish with the generic mode; the written file tries both modes.
+and the polish with the generic mode; the written file tries both modes and every block size, each
+also with the literal context map searched (below), and keeps the smallest stream.
 
 ## Past quality 11
 
@@ -30,7 +31,10 @@ byte (`compress::tests::encoder_settings` checks it).
 **The search, the polish and the written file use the same setting.** The search fits the page to
 the encoder's decisions. Run a stronger encoder on the final file alone and nearly every setting
 makes a searched page bigger: the best of 465 settings saved 2 bytes on 11 searched pages, against
-94 on unsearched ones.
+94 on unsearched ones. The one exception is the literal context map's local search, which changes
+only how the metablock's contexts are clustered: on the 27 final pages of 200k builds it is 9 bytes
+smaller and never bigger. The written file tries it (4 rounds) beside the search's setting, at about
+a second a build; the search doesn't, where it triples the time.
 
 ## What else was measured
 
