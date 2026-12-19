@@ -396,11 +396,14 @@ pub struct SearchConfig {
     pub threads: Option<usize>,
     /// the polish after the search (--polish: wide, --no-polish: quick)
     pub polish: Polish,
+    /// after the polish, its this many least-worsening single changes, each polished again, the
+    /// smallest kept when it beats the polish; 0 off
+    pub mildest_ascent: usize,
 }
 
 impl Default for SearchConfig {
     fn default() -> SearchConfig {
-        SearchConfig { steps: Steps::Count(20_000), seed: 0, walks: None, queue: 4, threads: None, polish: Polish::Auto }
+        SearchConfig { steps: Steps::Count(20_000), seed: 0, walks: None, queue: 4, threads: None, polish: Polish::Auto, mildest_ascent: 10 }
     }
 }
 

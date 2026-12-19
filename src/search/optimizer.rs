@@ -50,6 +50,9 @@ pub struct Options {
     pub wide_polish: bool,
     /// the wide polish chosen by search.polish auto (the build says so)
     pub auto_polish: bool,
+    /// after the polish, the mildest ascent of this many of its moves (search.mildest_ascent;
+    /// build::run_search); 0 off
+    pub mildest_ascent: usize,
     /// keep the walk's best every `checkpoint_every` steps (0: only at its end) in Run::
     /// checkpoints, for `--checkpoints` (search::checkpoint); not with restarts
     pub checkpoints: bool,
@@ -104,6 +107,7 @@ impl Default for Options {
             unit: 1,
             wide_polish: false,
             auto_polish: false,
+            mildest_ascent: 0,
             checkpoints: false,
             checkpoint_every: 0,
             progress: true,

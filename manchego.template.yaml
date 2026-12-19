@@ -190,6 +190,10 @@ search:
     # --polish: wide, --no-polish: quick.
     polish: auto
 
+    # After the polish, its this many least-worsening single changes, each followed by the quick
+    # polish again; the smallest kept when it beats the polish. 0: off.
+    mildest_ascent: 10
+
 # Search features off by default, promising but unproven (docs/EXPERIMENTS.md).
 experimental:
     # Restarts within a walk: an episode ends when its best hasn't improved for this many steps,
