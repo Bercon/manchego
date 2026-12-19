@@ -221,8 +221,9 @@ search:
     polish: auto
 
     # After the polish, its this many least-worsening single changes, each followed by the quick
-    # polish again; the smallest kept when it beats the polish. 0: off.
-    mildest_ascent: 10
+    # polish again; the smallest kept when it beats the polish. 0: off. Unset: 10, or 20 after the
+    # wide polish.
+    #mildest_ascent: 10
 
 # Search features off by default, promising but unproven (docs/EXPERIMENTS.md).
 experimental:

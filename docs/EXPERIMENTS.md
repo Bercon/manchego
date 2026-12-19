@@ -133,6 +133,7 @@ sign split of the builds with its p-value.
 | **Don't-look bits in the mid-walk polishes** (`experimental.dont_look`: the moves on parts changed since the walk's last polish first; fresh 20k builds, three seeds) | Not kept. +10 bytes (6/12/9) at 2% less time. |
 | **Speculative costing** (`experimental.speculative 8 --walks 4`: each walk keeps 8 candidates of its current state in flight, half the walks; fresh 20k builds, three seeds) | Not kept. +61 bytes (13/1/13) at 12% less time. |
 | **Mildest ascent out of the final optimum** (after the polish, its 10 least-worsening single changes, each made alone and polished again, the smallest kept when it beats the polish) | Kept, on by default (`search.mildest_ascent`). `--steps 0 --polish` from the 200k checkpoints (three seeds, the nine examples): 85,453 to 85,424 (−29; smaller on 9, the same on 18, bigger on none, p 0.004) at 21% more polish time (376 to 454 s over 27 builds); virgo_1302 −14, incendium −6. As the end of fresh 20k builds (three seeds): −5 (8/18/1, p 0.04) at 6% more time. A step uphill and down again reaches the neighbouring optima the polish's single changes can't. |
+| **20 moves in the mildest ascent instead of 10** (polish only from the 200k checkpoints of today's search and of the polish benchmark, three seeds each, the nine examples, letter moves on) | Kept after the wide polish. −19 bytes over 54 pages (10 smaller, 44 the same, none bigger, p 0.002) for about 5 s more a build: under 1% of a 200k build, about 20% of a 20k one, so the quick polish keeps 10. |
 | **Exhaustive name rotations in the wide polish** (`experimental.name_cycles 8`: both rotations of every three module names within 8 ranks and of three local name groups sharing a function; from the 200k checkpoints) | Not kept. The same 27 pages, at 10% more polish time. |
 
 ## Rejected without measuring
@@ -182,7 +183,7 @@ mode ran many searches and continued the best. Both were removed:
 | **WebGL aliases: 100 letter candidates** (`opt.webgl_aliases.candidates: 100`) instead of 6 | Up to 18 bytes smaller unsearched (knits_n_sips), nothing searched: switching the whole alias set is always rejected. |
 | **Three-letter aliases** (`opt.webgl_aliases.letters: 3` or `auto`) | Never won: core_critical 25 bytes worse, highway_4k 8. |
 | **Only aliases no other property has** (`opt.webgl_aliases.mode: unique`) | core_critical about 55 bytes worse than `chrome_firefox`. |
-| **Letters as part of the search state** (`opt.letter_moves 0.1`: the shader names' one-letter alphabet searched, a move trading two letters and the quick polish's letter swaps; fresh 20k builds, the nine examples, six seeds) | Promising, unresolved at equal time. Against 20k steps −215 bytes over 54 builds (41/2/11, p < 0.001) at 51% more time; against 30k steps (40% more time) −86 (33/1/20, p 0.10), still at 8% more time. The walks' mean is 27 worse than at 30k steps: the gain is in the polishes' letter swaps. From the 50k checkpoints for 20k steps −13 (12/1/8) at 39% more time. kornell_box and fluid_dynamics_101 gain most (11–17 bytes each over three seeds). |
+| **Letters as part of the search state** (`opt.letter_moves 0.1`: the shader names' one-letter alphabet searched, a move trading two letters and the quick polish's letter swaps; fresh 20k builds, the nine examples, six seeds; then 200k builds) | **Kept, on by default.** On 200k builds (resumed from the 100k checkpoints of today's search for 100k steps, the nine examples, three seeds) −73 bytes over 27 builds (20/1/6, p 0.009) at 9% more time, and −49 against the default given 110k steps (18/0/9, p 0.12; the mean walk −45, 22/1/4, p 0.001); the extra 10k steps alone gave −24. On fresh 20k builds: against 20k steps −215 bytes over 54 builds (41/2/11, p < 0.001) at 51% more time; against 30k steps (40% more time) −86 (33/1/20, p 0.10), still at 8% more time. The walks' mean is 27 worse than at 30k steps: the gain is in the polishes' letter swaps. From the 50k checkpoints for 20k steps −13 (12/1/8) at 39% more time. kornell_box and fluid_dynamics_101 gain most (11–17 bytes each over three seeds). |
 | **The names' alphabet by letter frequency** (`opt.name_alphabet frequency`: the letters the page uses most first) | Not kept. +7 bytes over 27 fresh 20k builds (15/0/12); `--steps 1` −10 on the ten examples. |
 
 ## Shader and script passes
@@ -381,6 +382,31 @@ difference of two arms of 27 builds 17 (25k) to 20 (200k); on the mean of the ei
 The walks are 95–99% of a 200k build. core_critical's walks ran 3.6× slower per step than
 highway_4k's with a page only about 1.5× slower to compress; the profile of today's search (above)
 puts its candidates at 1.46× and the rest of the difference outside the walks' steps.
+
+### Today's checkpoints read offline (December 2026)
+
+The same analyses on the fresh checkpoints of today's search (27 builds of 200k, every 12.5k,
+walks with mid-walk polishes and relocations, before letter moves):
+
+- **Fewer, longer walks win by more:** at equal walk-steps 1×200k beats 2×100k by 16 bytes over 27
+  builds, 2×200k beats 4×100k by 46 and 4×200k beats 8×100k by 61 (18, 30 and 43 before).
+- **Pruning and halving pay less:** a walk's early cost predicts its end worse (rank correlation
+  0.52 at 25k, 0.69 at 50k, 0.88 at 100k), so keeping the best 4 at 50k costs 27 bytes, and halving
+  8 walks at 50k and 4 at 100k ends 35 bytes above all eight run to 200k.
+- **The mean walk gains more late:** 6.0 bytes a build from 25k to 50k, 7.3 from 50k to 100k and
+  4.6 from 100k to 200k; the best of eight is 10.5 below the mean walk at 200k.
+- **The noise is larger:** the difference of two arms of 27 fresh 200k builds has a standard
+  deviation of 29 bytes (20 before), 19 at 25k.
+- **The landscape is the same:** two walks are about 160 items apart at every checkpoint, a walk's
+  own 25k state is the nearest to its 200k state in 206 of 216 walks, and the best walk is the most
+  central in 1 of 27 builds.
+
+**core_critical's speed.** Resumed from today's 100k checkpoints (4k steps, no polish), a candidate
+costs 1.54× highway_4k's (1.22× the Brotli calls, each 1.26× as long), and a walk makes 1.5–1.7×
+fewer steps a second at 8 to 32 threads; both lose about a quarter of a walk's speed from 8 to 32
+threads. In full 200k builds its walks are 2.5× slower per step throughout (88 s per 12.5k steps
+against 35), not in the polishes: the rest is unexplained (a resumed walk starts with an empty cost
+cache).
 
 **Acceptance on mature walks** (resumed from the 100k checkpoints, `--debug moves`, 4k steps):
 0.5–6% of the candidates per move kind are at or below the current cost, up to 14% for the

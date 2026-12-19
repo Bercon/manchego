@@ -515,7 +515,7 @@ pub fn search_options(project: &Project) -> SearchOptions {
     o.strain_share = x.strain_share;
     o.wide_polish = s.polish.wide(s.steps);
     o.auto_polish = s.polish == crate::project::Polish::Auto && o.wide_polish;
-    o.mildest_ascent = s.mildest_ascent;
+    o.mildest_ascent = s.mildest_ascent.unwrap_or(if o.wide_polish { crate::project::MILDEST_ASCENT_WIDE } else { crate::project::MILDEST_ASCENT });
     o
 }
 

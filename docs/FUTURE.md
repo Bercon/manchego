@@ -13,16 +13,13 @@ the change is to the walks' later steps. `tools/checkpoint_builds.sh` writes fre
 
 In order, the most promising per hour of work first:
 
-1. **Letter moves at 200k against equal time** (Names, below).
-2. **Re-measure old conclusions on today's search.** Measured before costing in bits, the
+1. **Re-measure old conclusions on today's search.** Measured before costing in bits, the
    consistent start, relocations and the mid-walk polishes, and mostly on INCENDIUM: walks against
-   their length (fewer, longer walks won before the walks had polishes), the queue length 2/4/8,
+   their length at equal wall time (offline, fewer and longer walks still win at equal walk-steps), the queue length 2/4/8,
    the Zopfli passes and refining at 20k and 200k, and the 20k default itself (bytes per second of
-   build at 10k, 20k and 40k now that each quarter ends in a polish). The fresh checkpoints of
-   December 2026 also allow re-reading the allocation and landscape analyses
-   ([EXPERIMENTS.md](EXPERIMENTS.md#the-checkpoints-read-offline-december-2026)) on walks with
-   polishes.
-3. **core_critical's long builds** (Build speed, below).
+   build at 10k, 20k and 40k now that each quarter ends in a polish, and letter moves cost 51% more
+   at 20k).
+2. **core_critical's long builds** (Build speed, below).
 
 ## Search
 
@@ -41,7 +38,7 @@ In order, the most promising per hour of work first:
   names, which still move at 200k
   ([review/lit_search.md](review/lit_search.md#the-landscape-measured-from-the-checkpoints)), so
   name groups first, in the wide polish. Exhaustive rotations of three names found nothing.
-- **More of the mildest ascent:** more than 10 moves, or ascents of two moves.
+- **More of the mildest ascent:** more than 20 moves after the wide polish, or ascents of two moves.
 - **A cheap screen with a small hash table.** Quality 9 ranks a move's cost well enough to screen
   (rank correlation 0.49–0.62), but at 32 threads it costs as much as quality 11: each call clears
   a hash table of megabytes, and the threads together are limited by memory bandwidth. A screen
@@ -54,10 +51,9 @@ In order, the most promising per hour of work first:
 
 ## Names
 
-- **The shader names' letters.** Letters in the state with letter-swap moves (`opt.letter_moves`)
-  were 215 bytes smaller over 54 fresh 20k builds at 51% more time, and 86 smaller than 30k steps
-  at 8% more (p 0.10). Next, a 200k check against equal time. Its polish (about 52 swaps per used
-  letter) is the cost, so cheaper letter swaps would help.
+- **Cheaper letter swaps.** Letter moves are on by default; their cost is the quick polish's
+  letter swaps (about 52 per letter in use), 51% more time at 20k steps and 9% at 200k. Trying only
+  the swaps with unused letters, or only in some of the mid-walk polishes, would cut it.
 - **Spec-equal builtin spellings** ([review/lit_rewriting.md](review/lit_rewriting.md)), offered as
   hidden choices only where they create a 6-token run that already occurs (babble's filter).
   Argument flips and halves offered everywhere gained nothing.
@@ -99,8 +95,10 @@ In order, the most promising per hour of work first:
 
 ## Build speed
 
-- **core_critical's long builds:** a candidate costs only 1.46× highway_4k's, but a fresh 200k
-  build takes 2.5× as long: profile its polishes.
+- **core_critical's long builds:** resumed, its walks are 1.5–1.7× slower per step than
+  highway_4k's, but in full 200k builds 2.5× throughout, outside the polishes
+  ([EXPERIMENTS.md](EXPERIMENTS.md#todays-checkpoints-read-offline-december-2026)). Count the cost
+  cache's hits over a full build of both.
 - **The polish rounds and the walks' tail** are what is left outside the walks' own steps: the
   polish's rounds (each costs every move, already about 22 threads busy) and the walks' tail (the
   slowest walk takes 1–5% longer than the average; giving its threads to the others would change

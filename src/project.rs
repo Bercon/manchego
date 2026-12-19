@@ -399,13 +399,20 @@ pub struct SearchConfig {
     /// the polish after the search (--polish: wide, --no-polish: quick)
     pub polish: Polish,
     /// after the polish, its this many least-worsening single changes, each polished again, the
-    /// smallest kept when it beats the polish; 0 off
-    pub mildest_ascent: usize,
+    /// smallest kept when it beats the polish; 0 off; None: MILDEST_ASCENT_WIDE with the wide
+    /// polish, MILDEST_ASCENT otherwise
+    pub mildest_ascent: Option<usize>,
 }
+
+/// The mildest ascent's moves by default (search.mildest_ascent unset): 10 after the quick polish,
+/// 20 after the wide one, where the ten more cost about 5 s a build and took 19 bytes off 54
+/// polished 200k pages (none bigger).
+pub const MILDEST_ASCENT: usize = 10;
+pub const MILDEST_ASCENT_WIDE: usize = 20;
 
 impl Default for SearchConfig {
     fn default() -> SearchConfig {
-        SearchConfig { steps: Steps::Count(20_000), seed: 0, walks: None, queue: 4, threads: None, polish: Polish::Auto, mildest_ascent: 10 }
+        SearchConfig { steps: Steps::Count(20_000), seed: 0, walks: None, queue: 4, threads: None, polish: Polish::Auto, mildest_ascent: None }
     }
 }
 
