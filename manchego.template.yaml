@@ -169,6 +169,30 @@ brotli:
     # The block splitter's minimum iterations refining its starting histograms.
     refine_iterations: 1000
 
+    # Encoder experiments, off by default (docs/EXPERIMENTS.md, vendor/brotli/MANCHEGO.md). Each
+    # changes the stream and the time per step.
+    # The block splitter's rounds (Google's C encoder does 10).
+    splitter_rounds: 3
+
+    # The seed of the block splitter's random samples.
+    splitter_seed: 7
+
+    # The smallest stream over 1 to zopfli_passes passes, not the last pass's (that many
+    # times the time).
+    keep_best_pass: false
+
+    # Passes after the first take (damping x the previous costs + the new) / (damping + 1).
+    # 0: the new alone; 3: Shrinkler's blend.
+    zopfli_damping: 0
+
+    # Passes after the first cost each literal by its context's clustered histogram in the
+    # previous pass's metablock, as the stream codes it, not by one order-0 histogram.
+    context_literal_costs: false
+
+    # Rounds of an exact local search of the literal context map: single contexts moved
+    # between clusters while the metablock gets smaller. 0: none.
+    context_map_search: 0
+
 # The size search: independent walks run at once, the smallest kept. Each key is also a
 # command-line option (--steps, --seed, --walks, --queue, --threads); manchego with no options
 # builds as these say.

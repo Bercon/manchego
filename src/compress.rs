@@ -42,23 +42,51 @@ pub struct Encoder {
     pub zopfli_candidates: usize,
     /// the block splitter's minimum iterations refining its starting histograms
     pub refine_iterations: usize,
+    /// the block splitter's rounds (stock 3, Google's C encoder 10)
+    pub splitter_rounds: usize,
+    /// the seed of the block splitter's random samples (stock 7)
+    pub splitter_seed: u32,
+    /// the smallest stream over the passes 1 to zopfli_passes, not the last
+    /// pass's (a stream per pass count: zopfli_passes times the time)
+    pub keep_best_pass: bool,
+    /// the passes after the first take (damping x the previous costs + the new)
+    /// / (damping + 1); 0 the new alone (stock), 3 Shrinkler's blend
+    pub zopfli_damping: usize,
+    /// the passes after the first cost each literal by its block type's and
+    /// context's clustered histogram in the previous pass's metablock (stock: order 0)
+    pub context_literal_costs: bool,
+    /// rounds of an exact local search of the literal context map; 0 none
+    pub context_map_search: usize,
 }
 
 /// The default: 3 passes and 1000 refining iterations, which won the settings race on most
-/// examples (docs/BROTLI.md); slower per step than stock.
+/// examples (docs/BROTLI.md); slower per step than stock. The experiments are off.
 impl Default for Encoder {
     fn default() -> Encoder {
-        Encoder { zopfli_passes: 3, zopfli_candidates: 5, refine_iterations: 1000 }
+        Encoder { zopfli_passes: 3, zopfli_candidates: 5, refine_iterations: 1000, ..Encoder::STOCK }
     }
 }
 
 impl Encoder {
     /// Stock rust-brotli's limits: its streams byte for byte.
-    pub const STOCK: Encoder = Encoder { zopfli_passes: 2, zopfli_candidates: 5, refine_iterations: 100 };
+    pub const STOCK: Encoder = Encoder {
+        zopfli_passes: 2,
+        zopfli_candidates: 5,
+        refine_iterations: 100,
+        splitter_rounds: 3,
+        splitter_seed: 7,
+        keep_best_pass: false,
+        zopfli_damping: 0,
+        context_literal_costs: false,
+        context_map_search: 0,
+    };
 
     pub fn check(&self) -> Result<()> {
         if self.zopfli_passes == 0 || self.zopfli_candidates == 0 {
             return Err("brotli: zopfli_passes and zopfli_candidates must be 1 or more".into());
+        }
+        if self.splitter_rounds == 0 {
+            return Err("brotli: splitter_rounds must be 1 or more".into());
         }
         Ok(())
     }
@@ -66,7 +94,27 @@ impl Encoder {
 
 impl std::fmt::Display for Encoder {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        write!(f, "zopfli_passes {}, zopfli_candidates {}, refine_iterations {}", self.zopfli_passes, self.zopfli_candidates, self.refine_iterations)
+        write!(f, "zopfli_passes {}, zopfli_candidates {}, refine_iterations {}", self.zopfli_passes, self.zopfli_candidates, self.refine_iterations)?;
+        let s = Encoder::STOCK;
+        if self.splitter_rounds != s.splitter_rounds {
+            write!(f, ", splitter_rounds {}", self.splitter_rounds)?;
+        }
+        if self.splitter_seed != s.splitter_seed {
+            write!(f, ", splitter_seed {}", self.splitter_seed)?;
+        }
+        if self.keep_best_pass {
+            write!(f, ", keep_best_pass")?;
+        }
+        if self.zopfli_damping != s.zopfli_damping {
+            write!(f, ", zopfli_damping {}", self.zopfli_damping)?;
+        }
+        if self.context_literal_costs {
+            write!(f, ", context_literal_costs")?;
+        }
+        if self.context_map_search != s.context_map_search {
+            write!(f, ", context_map_search {}", self.context_map_search)?;
+        }
+        Ok(())
     }
 }
 
@@ -97,6 +145,11 @@ fn params_with(mode: Mode, lgblock: i32, e: Encoder) -> BrotliEncoderParams {
     p.zopfli_passes = e.zopfli_passes;
     p.zopfli_candidates = e.zopfli_candidates;
     p.refine_iterations = e.refine_iterations;
+    p.splitter_rounds = e.splitter_rounds;
+    p.splitter_seed = e.splitter_seed;
+    p.zopfli_damping = e.zopfli_damping;
+    p.context_literal_costs = e.context_literal_costs;
+    p.context_map_search = e.context_map_search;
     p.mode = match mode {
         Mode::Font => BrotliEncoderMode::BROTLI_MODE_FONT,
         Mode::Generic => BrotliEncoderMode::BROTLI_MODE_GENERIC,
@@ -121,7 +174,7 @@ pub fn stream(data: &[u8], mode: Mode, lgblock: i32) -> Vec<u8> {
                    _: &mut [brotli::interface::StaticCommand],
                    _: brotli::InputPair,
                    _: &mut Pool| ();
-    drive(data, params(mode, lgblock), &mut nop)
+    drive_best(data, params(mode, lgblock), encoder(), &mut nop)
 }
 
 /// One stream, as `stream` makes it, with a given encoder setting instead of the process's.
@@ -130,7 +183,7 @@ pub fn stream_with(data: &[u8], mode: Mode, lgblock: i32, e: Encoder) -> Vec<u8>
                    _: &mut [brotli::interface::StaticCommand],
                    _: brotli::InputPair,
                    _: &mut Pool| ();
-    drive(data, params_with(mode, lgblock, e), &mut nop)
+    drive_best(data, params_with(mode, lgblock, e), e, &mut nop)
 }
 
 /// One stream through the pool with any quality and window (the probes' identity checks):
@@ -143,7 +196,7 @@ pub fn stream_q(data: &[u8], mode: Mode, lgblock: i32, e: Encoder, quality: i32,
                    _: &mut [brotli::interface::StaticCommand],
                    _: brotli::InputPair,
                    _: &mut Pool| ();
-    drive(data, p, &mut nop)
+    drive_best(data, p, e, &mut nop)
 }
 
 /// One metablock's parse as the encoder reported it (heat.rs): its commands in order and its
@@ -163,6 +216,8 @@ pub struct Metablock {
 /// each metablock, from the encoder's metablock callback.
 pub fn stream_logged(data: &[u8], mode: Mode, lgblock: i32) -> (Vec<u8>, Vec<Metablock>) {
     let mut p = params(mode, lgblock);
+    // keep_best_pass: the log of the pass count whose stream is kept
+    p.zopfli_passes = best_passes(data, &p, encoder());
     p.log_meta_block = true;
     let mut blocks: Vec<Metablock> = Vec::new();
     let mut at = 0;
@@ -184,6 +239,54 @@ pub fn stream_logged(data: &[u8], mode: Mode, lgblock: i32) -> (Vec<u8>, Vec<Met
     };
     let out = drive(data, p, &mut log);
     (out, blocks)
+}
+
+/// `drive`, but with `keep_best_pass` the smallest stream over the pass counts 1 to
+/// zopfli_passes (the last of equal ones). The passes of a count are the first passes of a
+/// higher count, so this is the smallest of the passes' streams.
+fn drive_best<Cb>(data: &[u8], params: BrotliEncoderParams, e: Encoder, callback: &mut Cb) -> Vec<u8>
+where
+    Cb: FnMut(
+        &mut brotli::interface::PredictionModeContextMap<brotli::InputReferenceMut>,
+        &mut [brotli::interface::StaticCommand],
+        brotli::InputPair,
+        &mut Pool,
+    ),
+{
+    if !e.keep_best_pass || params.zopfli_passes <= 1 || params.quality < 11 {
+        return drive(data, params, callback);
+    }
+    let mut best: Option<Vec<u8>> = None;
+    for passes in 1..=params.zopfli_passes {
+        let mut p = params.clone();
+        p.zopfli_passes = passes;
+        let s = drive(data, p, callback);
+        if best.as_ref().is_none_or(|b| s.len() <= b.len()) {
+            best = Some(s);
+        }
+    }
+    best.unwrap()
+}
+
+/// The pass count whose stream `drive_best` keeps.
+fn best_passes(data: &[u8], params: &BrotliEncoderParams, e: Encoder) -> usize {
+    if !e.keep_best_pass || params.zopfli_passes <= 1 || params.quality < 11 {
+        return params.zopfli_passes;
+    }
+    let mut nop = |_: &mut brotli::interface::PredictionModeContextMap<brotli::InputReferenceMut>,
+                   _: &mut [brotli::interface::StaticCommand],
+                   _: brotli::InputPair,
+                   _: &mut Pool| ();
+    let mut best = (usize::MAX, params.zopfli_passes);
+    for passes in 1..=params.zopfli_passes {
+        let mut p = params.clone();
+        p.zopfli_passes = passes;
+        let len = drive(data, p, &mut nop).len();
+        if len <= best.0 {
+            best = (len, passes);
+        }
+    }
+    best.1
 }
 
 /// The writer's calls on a fresh encoder: flush on no input, the data, then finish.
@@ -617,9 +720,9 @@ mod tests {
             }
         }
         for e in [
-            Encoder { zopfli_passes: 3, zopfli_candidates: 5, refine_iterations: 1000 },
-            Encoder { zopfli_passes: 3, zopfli_candidates: 8, refine_iterations: 1000 },
-            Encoder { zopfli_passes: 3, zopfli_candidates: 8, refine_iterations: 2000 },
+            Encoder { zopfli_passes: 3, zopfli_candidates: 5, refine_iterations: 1000, ..Encoder::STOCK },
+            Encoder { zopfli_passes: 3, zopfli_candidates: 8, refine_iterations: 1000, ..Encoder::STOCK },
+            Encoder { zopfli_passes: 3, zopfli_candidates: 8, refine_iterations: 2000, ..Encoder::STOCK },
         ] {
             let mut changed = 0;
             for p in &pages {
@@ -632,6 +735,38 @@ mod tests {
             assert!(changed > 0, "{e} changes no stream");
         }
         assert!(Encoder { zopfli_passes: 0, ..Encoder::default() }.check().is_err());
+    }
+
+    /// The encoder experiments: each decodes back to the page in both modes, and each
+    /// but the splitter's changes some page's stream (the splitter's changed none when added).
+    #[test]
+    fn experimental_encoders_decode() {
+        let pages = pages();
+        let d = Encoder::default();
+        for (e, must_change) in [
+            (Encoder { splitter_rounds: 10, ..d }, false),
+            (Encoder { splitter_seed: 12345, ..d }, false),
+            (Encoder { keep_best_pass: true, ..d }, true),
+            (Encoder { zopfli_damping: 3, ..d }, true),
+            (Encoder { context_literal_costs: true, ..d }, true),
+            (Encoder { context_map_search: 2, ..d }, true),
+        ] {
+            let mut changed = 0;
+            for p in &pages {
+                for mode in MODES {
+                    let s = stream_with(p, mode, 0, e);
+                    let mut out = Vec::new();
+                    brotli::BrotliDecompress(&mut &s[..], &mut out).unwrap();
+                    assert!(out == *p, "{e}");
+                    changed += (s != stream_with(p, mode, 0, d)) as usize;
+                    if e.keep_best_pass || e.context_map_search > 0 {
+                        assert!(s.len() <= stream_with(p, mode, 0, d).len(), "{e} is bigger");
+                    }
+                }
+            }
+            assert!(!must_change || changed > 0, "{e} changes no stream");
+        }
+        assert!(Encoder { splitter_rounds: 0, ..d }.check().is_err());
     }
 
     /// The plain .br: decodes to the page, at most the stream's size, mostly a byte smaller.
