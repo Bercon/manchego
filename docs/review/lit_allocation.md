@@ -1,15 +1,18 @@
 # Literature review: allocating runs, adaptive operators, linkage, and experiment statistics
 
-Review plan items A4 and A8 ([REVIEW_PLAN.md](../REVIEW_PLAN.md)). December 2026. Research only:
+How to share the build's effort across independent walks, whether adaptive operators or
+linkage-based recombination would help, and how many builds an experiment needs. December 2026.
+The experiments it proposes were run or closed in December 2026; [EXPERIMENTS.md](../EXPERIMENTS.md)
+has the results. Research only:
 no builds or benchmarks were run. The numbers in sections 1 and 3 come from a few seconds of
 Python over checkpoint files that already exist:
 
-- `S:/Projects/Git/manchego/build/polish_bench/checkpoints/{0,100,200}/<example>/step_*.json`:
+- the polish benchmark's checkpoints, `build/polish_bench/checkpoints/{0,100,200}/<example>/step_*.json`:
   every walk's cost (in bits; divided by 8 here) at 25k..200k steps in steps of 25k, 8 walks,
   27 builds. Written by commit `e230123` of the old repository, so **before relocations and the
   mid-walk polish**. Today's walks have different trajectories; the policies below should be
   re-simulated on a fresh set (section 4, item 1).
-- `S:/Projects/Git/manchego/build/prune_bench/checkpoints/{keep,prune}/...`: the 50k states continued
+- the prune benchmark's, `build/prune_bench/checkpoints/{keep,prune}/...`: the 50k states continued
   to 100k, 150k, 200k. In the `prune` arm walk i and walk i+4 are copies of the same 50k state on
   different seeds, which measures how much of a walk's future is fixed by its state.
 
@@ -209,14 +212,14 @@ problems. *Science* 275, 51–54.** doi:10.1126/science.275.5296.51 (abstract on
   on a different setting, e.g. a second encoder setting or different move weights) pays only if the
   other setting's distribution has more mass below our best. Every alternative setting measured so far
   is worse in mean and no more spread.
-- Status: tried ("Walks on different encoder settings" skipped in FUTURE plan item 8; portfolio mode
+- Status: tried ("Walks on different encoder settings" skipped in FUTURE.md; portfolio mode
   removed, EXPERIMENTS.md "Tuning settings per intro").
 
 **Echevarrieta, J., Arza, E., Pérez, A. & Ceberio, J. (2025). A review on single-problem multi-attempt
 heuristic optimization.** [arXiv:2509.26321](https://arxiv.org/abs/2509.26321) (abstract read).
 - A survey of exactly our setting: one instance, a budget large against one evaluation, many
   attempts differing in algorithm, parameters, start or stopping. Taxonomy: algorithm selection,
-  tuning, multi-start, resource allocation. Worth reading in full for B4 and anything missed here.
+  tuning, multi-start, resource allocation. Worth reading in full for anything missed here.
 - Status: new; reading list.
 
 ### 2.2 Adaptive operator selection and hyper-heuristics
@@ -246,7 +249,7 @@ doi:10.1016/j.ejor.2020.10.045, [working paper](https://ideas.repec.org/p/ant/wp
 - For Manchego: 0.14% of a 4 KB page is about 5 bytes per build, the order of our seed noise, and
   that is the gain against *random* operator choice; we already have tuned fixed weights. Strong
   independent evidence that AOS is not where bytes are.
-- Status: closes A8's AOS item.
+- Status: closes adaptive operator selection.
 
 **Cowling, P., Kendall, G. & Soubeiga, E. (2001). A hyperheuristic approach to scheduling a sales
 summit. *PATAT 2000*, LNCS 2079** (choice function); **Drake, J. H., Kheiri, A., Özcan, E. & Burke,
@@ -306,8 +309,8 @@ REFERENCES.md (from memory; not re-read).
 - Mechanism: destroy a related group of variables (related by distance, time, or similarity) and
   repair it optimally or greedily; ALNS chooses among destroy/repair pairs adaptively.
 - For Manchego: unlike crossover, LNS stays in its funnel: it changes a small linked group of *one*
-  state and accepts only if better. That is the shape of what pays (finding 3 of the review plan: going
-  further down where the walk already is), and finding 4 says single, pair and group moves are
+  state and accepts only if better. That is the shape of what pays (what the experiments found: going
+  further down where the walk already is), and the wide polish leaves single, pair and group moves
   exhausted after the wide polish, so a *larger exhaustively searched* group is the natural next
   neighbourhood. The copy graph (as above) gives the relatedness: groups of 2–4 parts with the most
   copies between them, every combination of their options costed (a few hundred compressions per group).
@@ -484,7 +487,7 @@ n = 27 is δ = 2.8·σd/√27 = 0.54·σd per build.
 | 2.75 (resumed, 150k more steps) | 432 | 59 | 15 | ≈ 40 bytes |
 | 4.8 (fresh builds) | 1,320 | 181 | 45 | ≈ 70 bytes |
 
-So a 10-byte total over 27 builds cannot be told from zero by any design we can afford; the plan's rule
+So a 10-byte total over 27 builds cannot be told from zero by any design we can afford; the old rule
 "a total under about 10 bytes is no effect" should read "a total under ~25 (resumed) or ~50 (fresh)
 bytes is unresolved". Most "no gain" entries of the second round of ten were within that band; they
 are unresolved rather than shown to be zero, but even if real they are under a byte a build.

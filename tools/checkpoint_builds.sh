@@ -1,6 +1,6 @@
 #!/bin/sh
 # Fresh builds with fine checkpoints (each walk's best and current state), for offline analyses of
-# the search (docs/review/own_findings.md: the noise, the allocation of walks, the landscape). Restartable: a build whose `done` file exists is skipped; one cut off is
+# the search (docs/EXPERIMENTS.md: the noise, the allocation of walks, the landscape). Restartable: a build whose `done` file exists is skipped; one cut off is
 # run again from the start.
 #
 #   sh tools/checkpoint_builds.sh EXE OUT STEPS EVERY [SEEDS] [EXAMPLES]

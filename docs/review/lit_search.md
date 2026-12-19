@@ -1,9 +1,10 @@
-# Literature review: the search (A3, and the funnels of A8)
+# Literature review: the search
 
 What the literature on iterated local search, VNS, memetic algorithms, the late-acceptance family,
 funnels and local optima networks, neutrality, tabu search and expensive black-box search says
-about the walks and their polishes. Part A3 of [REVIEW_PLAN.md](../REVIEW_PLAN.md). Research only:
-nothing here was measured. December 2026.
+about the walks and their polishes. December 2026. The experiments it proposes were run or closed in December 2026; [EXPERIMENTS.md](../EXPERIMENTS.md)
+has the results. Research
+only, except the landscape measurements at the end.
 
 Which sources were read in full and which only from the abstract is said with each one.
 
@@ -488,7 +489,7 @@ seconds.
   moves an LNS should group.
 - Falsifier: if walks still move far between 150k and 200k, they are not at a funnel bottom and
   "longer walks" beats any end-game change.
-- Done: see "E1 results" below.
+- Done: see "The landscape measured from the checkpoints" below.
 
 **E2. More, and shallower, mid-walk polishes.** Work: 1 hour (the constant `WALK_PARTS`, and a
 round limit on the polish). CPU: two to four fresh arms.
@@ -654,13 +655,10 @@ Under "Methods tried and dropped" (or a new "Not pursued"):
   search costs a neighbourhood per step.
 ```
 
-## E1 results
+## The landscape measured from the checkpoints
 
-Measured on the polish benchmark's checkpoints (`S:/Projects/Git/manchego/build/polish_bench/
-checkpoints`, read only): 3 seeds × 9 examples × 8 checkpoints (25k to 200k steps) × 8 walks, each
-a walk's *best* state as its difference from the start. No compression: distances only. Scripts
-and full output: `C:\Users\jerry\AppData\Local\Temp\claude\s\470840777153\scratchpad\e1\`
-(`e1.py`, `e1b.py`, `e1c.py`; `out*.txt`). Runs in 4 s.
+Measured on the polish benchmark's checkpoints (`build/polish_bench/checkpoints`): 3 seeds × 9 examples × 8 checkpoints (25k to 200k steps) × 8 walks, each
+a walk's *best* state as its difference from the start. No compression: distances only; a few seconds of Python over the checkpoint files.
 
 The checkpoints are dated 14 December, before the mid-walk polish (16 December): these are plain
 DLAS walks of 200k steps with the relocations and bits cost of that date, not today's walks.

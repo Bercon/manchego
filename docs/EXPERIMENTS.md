@@ -34,8 +34,52 @@ These shaped the current search: independent walks, a short queue, depth over br
 - **Depth beats breadth.** At queue 4, a walk's mean by steps: 10k 3985, 20k 3977, 40k 3971, 80k
   3966, still improving. At the same machine time, one 80k walk (mean 3966) beat the best of eight
   10k walks (3976–3979), and 8 walks of 40k (3971) beat 16 of 20k (3977).
+- **What pays is reaching the bottom of a walk's funnel.** The consistent start (−136 bytes), the
+  mid-walk polishes (−192), costing in bits (−35), the wide polish (−61 at 200k) and the mildest
+  ascent (−29) all take a walk further down where it already is; kicks, restarts, recombination
+  and two-move candidates, which leave the funnel, lost. The walks are iterated local search: DLAS
+  as the perturbation, the quick polish as the local search, accepting only better polished states.
+- **The funnels are deep, separate, set early and differ mostly in the names.** A walk's own 25k
+  state is the nearest to its 200k state in 210 of 216 walks; choices, orders and flips stop
+  changing between walks by 25k, while names keep moving to 200k; two walks share about as little
+  of their name assignments as random orderings would, and the best walk is no nearer the others
+  than chance (no big valley).
+- **At the end every neighbourhood tried is exhausted.** After the wide polish of a 200k walk no
+  single, pair, group or relocation move improves. New gains need new moves (new spellings,
+  searched letters, larger exhaustive groups) or a different encoder.
+- **The cost is exact or useless.** No stand-in for a quality-11 call has ranked candidates well
+  enough (quality 9 and 10, the heat credit, a fixed Zopfli model at 0.12–0.72), and after an edit
+  at most 17–19% of a call could be reused ([review/lit_compression.md](review/lit_compression.md)).
 - **The search fits the page to the encoder that costs it.** A stronger encoder run only on the
   final file gains 0–1 byte on a searched page ([BROTLI.md](BROTLI.md)).
+
+## Comparing builds
+
+The seed noise is larger than most of what is left to gain, so every comparison is paired: the
+arms build the same examples on the same seeds (or resume the same checkpoints), one after
+another, with `tools/arms_bench.py`. It reports per arm the final pages' total, the best walk's
+and the mean walk's (before the polish), and against a baseline the paired difference and the
+sign split of the builds with its p-value.
+
+- **The noise, measured.** The same code on other seeds (from the 50k checkpoints for 20k steps,
+  the seven 4K intros, three seeds) came out +2 bytes over 21 builds (10 smaller, 1 the same, 10
+  bigger), with a paired difference of 6.9 bytes a build (at most 21). Read offline from the
+  checkpoints, two arms of 27 fresh builds differ by 17–20 bytes (one standard deviation) on the
+  best walk and 11–12 on the mean of the eight walks.
+- **What counts.** A result needs about two standard deviations in total or a clear sign split
+  (19 of 27 untied builds is p ≈ 0.05): about 60 bytes over 21 resumed 20k builds, 70 over 27
+  fresh ones. Under that it is unresolved, not zero; add seeds (four times the builds halve the
+  effect that shows). Most "no effect" results before December 2026 used a 10-byte rule and are
+  unresolved rather than zero, though even if real they are under a byte a build.
+- **Blocks.** A seed is a block of the seven 4K intros; the two 1K intros only for start, name
+  and encoder changes, where they move.
+- **At equal time.** A change that costs time is compared with the default given that time in
+  steps (`--arm base25k="--steps 25k"`): at 20k steps, 25k steps alone are 133 bytes smaller over
+  54 fresh builds.
+- **Old conclusions.** Several were measured before costing in bits, the consistent start,
+  relocations and the mid-walk polish, and mostly on INCENDIUM: the queue length, walks against
+  their length, the DLAS history on short builds, restarts, the Zopfli settings and the 20k
+  default. They may not hold for today's search ([FUTURE.md](FUTURE.md)).
 
 ## Search algorithms
 
@@ -204,31 +248,8 @@ Measured and left out:
   Statement and local name moves on expensive bytes are 2–4× more often harmless (within 2 bytes),
   but not more often improving. Led to heat-targeted moves.
 
-- **The review's offline measurements** (December 2026, [review/](review/README.md)): the polish
-  benchmark's checkpoints of 14 December (plain DLAS walks before the mid-walk polish; 27 builds,
-  8 walks, every 25k to 200k) read without compressing:
-  - *Noise.* Two arms of 27 fresh builds differ by 17–20 bytes (one standard deviation) on the
-    best walk and 11–12 on the mean of the eight walks. A paired difference has about 1.9 bytes a
-    build resumed for 20k steps, 2.75 resumed for 150k and 4.8 fresh. Of the kept results, the
-    mid-walk polishes and the consistent start hold; relocations in the walks (27 smaller, 21
-    bigger over 60 builds) are not shown ([review/own_findings.md](review/own_findings.md)).
-  - *Allocation.* At equal walk-steps fewer, longer walks win (4×200k beats 8×100k by 43 bytes over
-    27 builds). Halving 8 walks at 50k and 4 at 100k ends at 85,542 against 85,538 for 8×200k, at
-    half the CPU; at equal wall time on 32 threads (16 walks halved to 8 at 25k) about 1 byte a
-    build, and a loss at 100k. Ranking walks by their learning curve picked no better than by their
-    cost ([review/lit_allocation.md](review/lit_allocation.md)).
-  - *Landscape.* Two walks of a build are about 160 items apart at every checkpoint; a walk's own
-    25k state is the nearest to its 200k state in 210 of 216 walks; choices, orders and flips are
-    settled by 25k and the names keep moving; two walks' name assignments are as unrelated as random
-    ones; the best walk is no nearer the others than chance (no big valley). Deep, separate funnels
-    that differ mostly in the names ([review/lit_search.md](review/lit_search.md#e1-results)).
-  - *Acceptance.* Resumed at 100k, 0.5–6% of a mature walk's candidates per move kind are at or
-    below the current cost (script names up to 14%).
-- **The review's benchmarks** (17–19 December 2026, `tools/queue_run.sh` and `tools/arms_bench.py`):
-  - *A/A calibration* (the same code on seeds SEED and SEED+1, from the 50k checkpoints for
-    20k steps, three seeds, the seven 4K intros): +2 bytes over 21 builds (10/1/10), the paired
-    difference 6.9 bytes a build (at most 21). Three times the offline estimate above: a resumed
-    20k arm needs about 60 bytes over 21 builds to show.
+- **The review's benchmarks** (17–19 December 2026, `tools/queue_run.sh` and `tools/arms_bench.py`;
+  the noise is under [Comparing builds](#comparing-builds)):
   - *Build settings* (2k steps from the 50k checkpoints, the median
     of 3): mimalloc 0.955 of the time (now the default), PGO 0.958, `target-cpu=native` 0.983, fat LTO 0.996; the
     same pages.
@@ -237,5 +258,88 @@ Measured and left out:
     2.5× as long (1490 s against 575): the difference is mostly outside the walks' steps, in the
     polishes.
   - *Fresh checkpoints of today's search* (`tools/checkpoint_builds.sh`): 27 builds of 200k
-    (every 12.5k) and 27 of 20k (every 2.5k), each walk's current state beside its best, in
-    `build/m1/` of the clone that ran them.
+    (every 12.5k) and 27 of 20k (every 2.5k), each walk's current state beside its best, for
+    re-reading the analyses below on walks with mid-walk polishes.
+
+### The checkpoints read offline (December 2026)
+
+The polish benchmark's checkpoints of 14 December (200k-step builds, three seeds, the nine
+examples, eight walks each, every walk's best cost every 25k steps) read without compressing. The
+walks predate relocations and the mid-walk polish: the method carries over, the figures may not.
+[review/lit_allocation.md](review/lit_allocation.md) simulates allocation policies on the same
+data and [review/lit_search.md](review/lit_search.md#the-landscape-measured-from-the-checkpoints) measures the landscape.
+
+**Allocating steps across walks.** The expected best of k walks at length L, summed over the 27
+builds (bytes; for k < 8 the mean over every subset of k of the eight walks):
+
+| k \ L | 25k | 50k | 75k | 100k | 125k | 150k | 175k | 200k |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 86,149 | 85,992 | 85,909 | 85,855 | 85,817 | 85,790 | 85,770 | 85,753 |
+| 2 | 86,073 | 85,909 | 85,826 | 85,771 | 85,732 | 85,706 | 85,686 | 85,669 |
+| 4 | 86,014 | 85,839 | 85,758 | 85,699 | 85,659 | 85,634 | 85,616 | 85,597 |
+| 8 | 85,965 | 85,778 | 85,700 | 85,640 | 85,597 | 85,574 | 85,559 | 85,538 |
+
+- At equal walk-steps fewer, longer walks win throughout: 1×200k beats 2×100k by 18 bytes,
+  2×200k beats 4×100k by 30 and 4×200k beats 8×100k by 43.
+- The mean walk gains 5.8 bytes a build from 25k to 50k, 5.1 from 50k to 100k and 3.8 from 100k to
+  200k; the best of eight is 8.0 below the mean walk at 200k. The rank correlation of a walk's cost
+  with its cost at 200k is 0.62 at 25k, 0.78 at 50k, 0.88 at 100k and 0.95 at 150k.
+- Pruning loses little once the walks are 75–100k old: the best 2 kept at 100k cost 4 bytes over
+  27 builds, the best 4 at 50k 4 bytes, the best 1 at 25k 48.
+- Successive halving (8 walks to 50k, the best 4 to 100k, the best 2 to 200k) ends at 85,542, the
+  same as 8×200k (85,538) at half the walk-steps. It pays on wall time only if the survivors can
+  use the freed threads: at equal wall time on 32 threads it is about 1 byte a build. Speculative
+  costing, the way to give a walk more threads, lost (above).
+
+**The noise per example.** The standard deviation of a build's result (best of eight walks),
+bootstrapped from the 24 walks of each example's three seeds:
+
+| example | 25k | 200k |
+|---|---:|---:|
+| kornell_box | 0.6 | 0.6 |
+| fluid_dynamics_101 | 1.3 | 1.4 |
+| highway_4k | 1.9 | 2.3 |
+| core_critical | 1.7 | 3.1 |
+| newton_protocol | 1.7 | 2.7 |
+| virgo_1302 | 1.6 | 4.0 |
+| knits_n_sips | 2.8 | 1.6 |
+| feenikslintu | 3.5 | 3.8 |
+| incendium | 4.0 | 2.6 |
+
+Summed over the nine examples a set of builds has 7–8 bytes, three seeds 12–14, and the
+difference of two arms of 27 builds 17 (25k) to 20 (200k); on the mean of the eight walks 11–12.
+
+**Earlier results by sign test** (the build counts the entries above report, ties left out):
+
+| experiment | smaller | bigger | p | total | verdict |
+|---|---:|---:|---:|---:|---|
+| mid-walk polish every quarter against none | 21 | 3 | 0.0003 | −192 | solid |
+| mid-walk polish once against none | 17 | 4 | 0.007 | −101 | solid |
+| every quarter against once at half | 14 | 9 | 0.41 | −91 | the total strong, the counts weak |
+| consistent start | 16 | 9 | 0.23 | −136 | the total strong, carried by a few examples (virgo_1302) |
+| relocations in the walks (60 builds) | 27 | 21 | 0.47 | −37 | not shown; harmless to keep |
+| DLAS history 10 | 2 | 12 | 0.013 | +20 | the rejection holds |
+| neutral ties at 0.5 / 0.1 | 6 / 5 | 13 / 11 | 0.17 / 0.21 | +10 / +17 | no effect either way |
+| move weights, near swaps, two moves | 8/7/8 | 6/6/9 | ≥ 0.79 | ±5 | no effect |
+
+**Where a 200k build's time goes** (before the mid-walk polishes, which add 28% at 20k):
+
+| example | build | the walks | steps/s a walk | quick polish | wide polish |
+|---|---:|---:|---:|---:|---:|
+| kornell_box | 109 s | 108 s | 1,848 | 0.2 s | 0.4 s |
+| fluid_dynamics_101 | 90 s | 63 s | 3,194 | 3.2 s | 3.4 s |
+| highway_4k | 564 s | 561 s | 356 | 2.4 s | 11.3 s |
+| core_critical | 2,097 s | 2,048 s | 98 | 2.8 s | 9.2 s |
+| newton_protocol | 552 s | 539 s | 371 | 2.4 s | 7.4 s |
+| virgo_1302 | 660 s | 646 s | 310 | 2.5 s | 16.0 s |
+| knits_n_sips | 603 s | 587 s | 340 | 3.1 s | 7.2 s |
+| feenikslintu | 798 s | 772 s | 259 | 2.5 s | 48.9 s |
+| incendium | 1,056 s | 964 s | 208 | 3.3 s | 30.9 s |
+
+The walks are 95–99% of a 200k build. core_critical's walks ran 3.6× slower per step than
+highway_4k's with a page only about 1.5× slower to compress; the profile of today's search (above)
+puts its candidates at 1.46× and the rest of the difference outside the walks' steps.
+
+**Acceptance on mature walks** (resumed from the 100k checkpoints, `--debug moves`, 4k steps):
+0.5–6% of the candidates per move kind are at or below the current cost, up to 14% for the
+script's names.

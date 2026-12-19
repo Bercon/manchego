@@ -92,9 +92,23 @@ in [EXPERIMENTS.md](EXPERIMENTS.md), what is left in [FUTURE.md](FUTURE.md).
 - Kang, S. (lifthrasiir). [WOFF2 bootstrap](https://gist.github.com/lifthrasiir/1c7f9c5a421ad39c1af19a9c4f060743).
   The command line hidden in a Brotli metadata block ([BOOTSTRAP.md](BOOTSTRAP.md)).
 
-## From the review of December 2026
+## Literature and packers reviewed in December 2026
 
-The [review](review/README.md) read these; each report has more, with links.
+A review read the literature and the other packers against what our experiments had found. Its
+reports, each with its sources (which were read in full and which only from the abstract or the
+code) and the experiments it proposed, whose results are in [EXPERIMENTS.md](EXPERIMENTS.md):
+
+| Report | What it covers |
+|---|---|
+| [packers_native.md](review/packers_native.md) | Crinkler, Shrinkler, upkr, oneKpaq, kkrunchy, ZX0/salvador, LZSA/apultra, Exomizer |
+| [packers_web.md](review/packers_web.md) | Pakettic, Shader Minifier, Roadroller, shrinko8, Terser/UglifyJS, Closure, RegPack, bootstraps |
+| [lit_search.md](review/lit_search.md) | Iterated local search, VNS, memetic algorithms, the late-acceptance family, funnels; our landscape measured from the checkpoints |
+| [lit_allocation.md](review/lit_allocation.md) | Effort across runs, adaptive operators, gray-box linkage, statistics for comparing optimisers |
+| [lit_compression.md](review/lit_compression.md) | Brotli, optimal parsing, block splitting, incremental costing, cheap estimates |
+| [lit_ordering.md](review/lit_ordering.md) | Reordering data for compression |
+| [lit_rewriting.md](review/lit_rewriting.md) | E-graphs, superoptimisation, size-aware rewriting, a catalogue of GLSL and WGSL rewrites |
+
+The sources most useful here:
 
 Packers:
 

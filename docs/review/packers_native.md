@@ -1,9 +1,11 @@
 # Review: size-coding packers outside the web
 
-Part A1 of [REVIEW_PLAN.md](../REVIEW_PLAN.md), for the native packers: Crinkler, Shrinkler, kkrunchy,
+What the native packers search and how they cost it, and what carries over to Manchego: Crinkler, Shrinkler, kkrunchy,
 Squishy, oneKpaq, upkr, Ferris's C64 packer, and the optimal-parse LZ packers for 8-bit machines
 (ZX0, salvador, LZSA, apultra/aPLib, Exomizer). Source read from GitHub clones (December 2026); the
-write-ups where they exist. Research only: nothing here was built or run.
+write-ups where they exist. The experiments it proposes were run or closed in December 2026; [EXPERIMENTS.md](../EXPERIMENTS.md)
+has the results. Research only: nothing here was built or
+run.
 
 ## 1. Summary
 
@@ -421,8 +423,7 @@ indices, cleared after the call) gives the same streams.
 check byte-identity on the 1188-stream test of `vendor/brotli/MANCHEGO.md`, and time a 20k build of
 two examples at 8 and 32 threads.
 
-**Cost.** 2–3 hours. **Expected.** 1–5% per call, more at 32 threads if memory-bound (REVIEW_PLAN
-B2 asks this). It also lowers the bar for reviving a small-table quality-9 screen (FUTURE.md).
+**Cost.** 2–3 hours. **Expected.** 1–5% per call, more at 32 threads if memory-bound. It also lowers the bar for reviving a small-table quality-9 screen (FUTURE.md).
 **Falsified if** the fill is under 1% of a call at 32 threads.
 
 ### 5. Metablock boundaries at region boundaries (oneKpaq's segment search, Crinkler's parts)
@@ -479,7 +480,7 @@ in the wide polish"). Most statement runs are pairs. Cheap enough to close.
 
 **Hypothesis.** Many shader constants (`.5773`, `1.618034`) tolerate fewer digits. An annotation
 giving a literal a tolerance would let the search choose among its shorter spellings, as choices.
-This is a new kind of spelling, which the review plan says is where the remaining gains are.
+This is a new kind of spelling, which is where the remaining gains are.
 
 **How to test.** A hand trial on one 4K example: shorten the constants by hand, then a `--no-search`
 build and fresh 20k builds.
@@ -494,7 +495,7 @@ Under "Earlier packers":
 - Stubbe, R. L. H. (Mentor) & Christensen, A. S. (Blueberry). [Crinkler](https://github.com/runestubbe/Crinkler).
   The Windows 1K/4K linker and context-mixing compressor. Its section reordering costs every try
   with the models held fixed and an ideal hash table, refits them afterwards, and picks the real
-  hash table last: the model for costing with a fixed encoder ([review](review/packers_native.md)).
+  hash table last: the model for costing with a fixed encoder.
 - Christensen, A. S. (Blueberry). [Shrinkler](https://github.com/askeksa/Shrinkler). Amiga LZ with
   adaptive range coding; its parse iterations keep the best and blend new counts 1:3 into the old,
   the guard Brotli's Zopfli passes lack.

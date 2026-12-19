@@ -34,7 +34,7 @@ builds then check that the result holds from the start.
   builds), 8 parts even; polishing the current state, a slack and a polish on stagnation gained
   nothing; the wide polish part way −24 over 21 builds at 26% more time (unresolved). Removed from
   the code.
-- ~~**Gray-box linkage.**~~ Closed by the review ([review/lit_allocation.md](review/lit_allocation.md)):
+- ~~**Gray-box linkage.**~~ Closed ([review/lit_allocation.md](review/lit_allocation.md)):
   partition crossover and GOMEA are exact only when the cost splits into independent parts, which
   Brotli's doesn't, and our merges and copy-linked moves lost. Reopen only if a count of the copy
   graph's components over the parts two walks differ in says it splits.
@@ -43,13 +43,14 @@ builds then check that the result holds from the start.
   more steps ([EXPERIMENTS.md](EXPERIMENTS.md)). Gray-box linkage and partition crossover would
   recombine the same funnels, so they wait for a reason to expect otherwise.
 - **Large neighbourhood search on linked groups:** all options of a small group (two loop counters'
-  names, a run of statements) tried exhaustively at once. The review's landscape study
-  ([review/lit_search.md](review/lit_search.md#e1-results)) says the walks' funnels differ mostly
+  names, a run of statements) tried exhaustively at once. The landscape measured from the
+  checkpoints ([review/lit_search.md](review/lit_search.md#the-landscape-measured-from-the-checkpoints)) says the walks' funnels differ mostly
   in the names, which still move at 200k, so name groups first, in the wide polish.
-- **A cheap cost to screen candidates.** The review found no estimator in the literature that
+- **A cheap cost to screen candidates.** The literature has no estimator in the literature that
   works at the bits a move changes, and an exact incremental cost reuses at most 17–19% of a call
   ([review/lit_compression.md](review/lit_compression.md)). What is left: a Zopfli cost model fixed
-  per walk segment with one pass per candidate (below, Build speed). Quality 9 ranks a move's cost well enough to screen
+  per walk segment ranked moves at only 0.12–0.72 against the real encoder, so it is closed too.
+  Quality 9 ranks a move's cost well enough to screen
   (rank correlation 0.49–0.62), but at 32 threads it costs as much as quality 11: each call clears
   a hash table of megabytes, and the threads together are limited by memory bandwidth. A screen
   could pay only with a small hash table (a vendor patch for quality 9's bucket and block sizes,
@@ -59,7 +60,7 @@ builds then check that the result holds from the start.
   source cost the most.
 - **Fewer neutral moves:** accept equal-size candidates only with a probability. The search costs
   bits now, so fewer candidates tie; whether the remaining ties should pass less often is untested.
-- ~~**Restarts at long budgets.**~~ ~~**Tuning by racing.**~~ Closed by the review: our walks'
+- ~~**Restarts at long budgets.**~~ ~~**Tuning by racing.**~~ Closed: our walks'
   results are light-tailed and a walk's region is fixed by 25k steps, where restarts, racing,
   go-with-the-winners and learning-curve ranking pay little ([review/lit_allocation.md](review/lit_allocation.md)).
 - ~~**A slack after the polish:**~~ Measured: an 8-bit slack ±0 bytes over 21 builds
@@ -118,7 +119,7 @@ builds then check that the result holds from the start.
   splits and context maps instead of the greedy splitter, try both literal context modes and the
   dictionary transforms by cost. Pays only if the search can use it too.
 - **Prefix match reuse in a fork:** matches before the first changed byte are the parent's. 5–9% per
-  call at best. The review's analysis puts all reusable state at 17–19% of a call (≤1.2×): closed
+  call at best. The analysis in [review/lit_compression.md](review/lit_compression.md) puts all reusable state at 17–19% of a call (≤1.2×): closed
   unless a census of identical encoder state finds more.
 - **A context map search for the written file.** Of the encoder settings measured on fixed pages
   ([EXPERIMENTS.md](EXPERIMENTS.md)) only the literal context map's local search gained: 9 bytes on
@@ -133,7 +134,7 @@ builds then check that the result holds from the start.
 
 ## Build speed
 
-- **The polish rounds and the walks' tail** are what is left outside the walks' own steps (plan item 10).
+- **The polish rounds and the walks' tail** are what is left outside the walks' own steps (item 10 of the plan below).
 - ~~**No redundant clearing in a Brotli call:**~~ Done: the same streams and less than half the
   memory written, but no measurable time.
 - ~~**A Zopfli cost model fixed per walk segment**~~ Closed: one pass from the fitted model ranks
@@ -161,16 +162,9 @@ builds then check that the result holds from the start.
 ## Short term Speed & Compression improvement plan
 
 The next experiments in order, the most promising per hour of work first. Each is decided on
-evidence that beats the noise: a result counts when it holds in total over the 27 builds (three
-seeds, the nine examples) and wins on clearly more builds than it loses. The review measured the
-noise ([review/own_findings.md](review/own_findings.md), [review/lit_allocation.md](review/lit_allocation.md)):
-a paired difference has a standard deviation of about 1.9 bytes a build when resumed for 20k steps,
-2.75 resumed for 150k and 4.8 for fresh builds, so 27 builds detect about 28, 40 and 70 bytes in
-total. A total under that is *unresolved*, not "no effect". Report the best walk's total, the mean
-walk's total (about half the noise) and the sign split; a win needs at least 19 of 27 untied
-builds (p ≈ 0.05) or about two standard deviations in total. Search changes are first tried on the
-polish benchmark's checkpoints (`build/polish_bench`, `--resume`), at equal time where speed is in
-question; only what survives gets a couple of full builds from the start.
+evidence that beats the noise, as [EXPERIMENTS.md](EXPERIMENTS.md#comparing-builds) describes:
+paired arms, at equal time where speed is in question, resumed from checkpoints where the change
+is to the walks' later steps.
 
 1. ~~Finish the merge benchmark.~~ Measured: merged children end 4–9 bytes per build above their
    better parent after 50k more steps, and lose on 19–26 of 27 builds ([EXPERIMENTS.md](EXPERIMENTS.md)).
@@ -237,8 +231,15 @@ question; only what survives gets a couple of full builds from the start.
       tried; what still pays is helping the walks themselves, and polishing them part way did.
       Two arms of 21 resumed builds differ by up to ~12 bytes from seed noise alone, so a single
       measurement of under ~20 bytes needs a second one.
-13. **The review** ([review/README.md](review/README.md)). Literature, other packers and our own
-    data read together. Its plan replaces the next items: first the A/A calibration and a fresh
-    fine-grained checkpoint set of today's search; untimed probes now (the name alphabet, the
-    encoder probes on fixed pages, the fixed-model probe, the bytes a Brotli call writes); then the
-    speed items under Build speed and the byte items under Names, Search and Brotli.
+13. ~~**The review.**~~ Done (December 2026): the literature, other packers and our own data read
+    together ([REFERENCES.md](REFERENCES.md#literature-and-packers-reviewed-in-december-2026)), and
+    its experiments run ([EXPERIMENTS.md](EXPERIMENTS.md)). Kept: the mildest ascent, mimalloc, letter
+    moves (off), the encoder settings (off) and no redundant clearing in a Brotli call.
+14. **Letter moves at 200k against equal time** (Names, above).
+15. **Re-measure old conclusions on today's search.** Measured before costing in bits, the
+    consistent start, relocations and the mid-walk polishes, and mostly on INCENDIUM: walks against
+    their length (fewer, longer walks won before the walks had polishes), the queue length 2/4/8,
+    the Zopfli passes and refining at 20k and 200k, and the 20k default itself (bytes per second of
+    build at 10k, 20k and 40k now that each quarter ends in a polish). The fresh checkpoints of
+    December 2026 also allow re-reading the allocation and landscape analyses on walks with
+    polishes.

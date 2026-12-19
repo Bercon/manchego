@@ -1,6 +1,8 @@
-# Literature review A7: more spellings (equality saturation, superoptimisation, size-aware rewriting)
+# Literature review: more spellings (equality saturation, superoptimisation, size-aware rewriting)
 
-Review plan item A7 ([REVIEW_PLAN.md](../REVIEW_PLAN.md)). Research only: no builds were run. The
+Whether the alternatives written by hand today could be generated, and how. December 2026.
+The experiments it proposes were run or closed in December 2026; [EXPERIMENTS.md](../EXPERIMENTS.md)
+has the results. Research only: no builds were run. The
 site counts below come from grepping the `--no-search` snapshot pages in `tests/snapshots/`.
 
 ## 1. Summary
@@ -228,7 +230,7 @@ page, a static **dictionary** word, or **alignment** with code elsewhere.
 | 2 | `x*.5` / `x/2.` (any power of two, float operands only) | GLSL, WGSL | exact | `*.5` 42, `.5*` 20, `/2` 24 | repeat: `/2.` or `*.5` whichever the page already has; INCENDIUM's script writes this alternative by hand | new as a shader rule |
 | 3 | `distance(a,b)` / `length(a-b)` | both | spec | 0 `distance`, `length` up to 27 a page | repeat of `length(`; `distance` is probably a dictionary word (check in the report's dictionary search) | new (Shader Minifier always rewrites to `length`) |
 | 4 | `clamp(x,a,b)` / `min(max(x,a),b)` | both | spec | 33 | repeat of `min(` / `max(` where those dominate; longer, so it pays only where it aligns | new |
-| 5 | `a-b` / `-b+a` | both | exact | many | repeat of `+a` or `-b` runs; usually 1 byte longer | new; the plan's own example |
+| 5 | `a-b` / `-b+a` | both | exact | many | repeat of `+a` or `-b` runs; usually 1 byte longer | new; an example from the question |
 | 6 | `x+=e` / `x=x+e` (and the other compound operators) | both | exact | many | alignment with `x=x*` forms or with a statement elsewhere; Shader Minifier says compound assignment is negligible after compression | today `simplify` always compounds (simplify.rs:783); a choice is untested |
 | 7 | `if(c)return a;return b;` / `return c?a:b;` (GLSL) | GLSL | exact | few per page | alignment with `if(` / `return` patterns | today always `?:` (simplify.rs:556); WGSL already has this as a choice (`select`, state.rs:2399) |
 | 8 | `i++` / `++i` / `i+=1` as statements and loop updates | both | exact | every loop | repeat of `++)` or `+=1` | new |

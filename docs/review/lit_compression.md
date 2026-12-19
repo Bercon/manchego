@@ -1,9 +1,9 @@
-# Literature review: the Brotli encoder, optimal parsing and cheap costs (A5, A6)
+# Literature review: the Brotli encoder, optimal parsing and cheap costs
 
 What the literature and other encoders say about the quality-11 call that costs every candidate:
 optimal LZ parsing with entropy costs, block splitting and context clustering, compression under
-small edits, and cheap estimates of compressed size. Parts A5 and A6 of
-[REVIEW_PLAN.md](../REVIEW_PLAN.md). Research only: nothing here was run. December 2026.
+small edits, and cheap estimates of compressed size. December 2026. The experiments it proposes were run or closed in December 2026; [EXPERIMENTS.md](../EXPERIMENTS.md)
+has the results. Research only: nothing here was run.
 
 Which sources were read in full and which only from the abstract or the code is said with each.
 
@@ -26,7 +26,7 @@ Which sources were read in full and which only from the abstract or the code is 
   edit reshuffles its samples. Part of what the search "fits" may be this jitter. Measurable.
 - rust-brotli runs 3 splitter iterations at quality 11 where Google's C encoder runs 10.
 - Cheap estimators in the literature (sampling, phrase counts, NCD) are built to tell compressible
-  data from incompressible within tens of percent; none aims at a few bits in 10 000. Drop A6's
+  data from incompressible within tens of percent; none aims at a few bits in 10 000. Drop the
   search for one, apart from one warm-started single pass, measured offline.
 
 ## 2. Sources
@@ -388,7 +388,7 @@ the benchmarks run; the timed ones need the machine.
 - Expected: ≥ 1 MB a call, most of it independent of the page size.
 - Falsifier: under 200 KB a call; then E9 is not worth doing.
 
-**E2. Census of identical encoder state after a move.** (4–6 h; decides A5's go/no-go)
+**E2. Census of identical encoder state after a move.** (4–6 h; decides whether an incremental cost is worth building)
 - Hypothesis: as in section 3: literal costs and pass 1 identical up to p − 495, match lists up to
   p − 128, passes 2–3 differ from the start, the split and clustering differ.
 - Test: a vendor feature that dumps the literal costs, match lists, nodes of each pass and the
@@ -456,7 +456,7 @@ the benchmarks run; the timed ones need the machine.
 - Expected: 0.6–0.8.
 - Falsifier: under 0.6; then drop the cheap-cost item from FUTURE.md. Above 0.75, go to T2.
 
-**E9 (A6 closure).** No more literature search for estimators: the ones found aim at percent, not
+**E9 (no more estimators).** No more literature search for estimators: the ones found aim at percent, not
 bits. Optionally, add the change in distinct 4-grams to E8's table for completeness (an hour); a
 rank correlation under 0.4 is expected, like the heat credit.
 
@@ -481,7 +481,7 @@ contend for memory like quality 9's did.
 on unsearched pages: fresh 20k builds, three seeds, the nine examples, against today's encoder at
 equal time. Expected: unknown; the search keeps part of an unsearched gain.
 
-Order: E1 → T1 (speed, same streams); E2 (closes A5); E3, E4, E6 (an hour or two each, decide
+Order: E1 → T1 (speed, same streams); E2 (closes the incremental cost); E3, E4, E6 (an hour or two each, decide
 the cheap encoder questions); E5 and E7 (a day each, the only routes to bytes from the encoder);
 E8 last.
 

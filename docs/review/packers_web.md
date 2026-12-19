@@ -1,8 +1,8 @@
 # Review: web, shader and fantasy-console packers
 
-Part A1 of [REVIEW_PLAN.md](../REVIEW_PLAN.md): packers and minifiers for JavaScript, shaders and
-fantasy consoles that aim at a compressed size, what each searches or rewrites, and what carries
-over to Manchego. December 2026. Research only: nothing was built or run.
+Packers and minifiers for JavaScript, shaders and fantasy consoles that aim at a compressed size, what each searches or rewrites, and what carries
+over to Manchego. December 2026. The experiments it proposes were run or closed in December 2026; [EXPERIMENTS.md](../EXPERIMENTS.md)
+has the results. Research only: nothing was built or run.
 
 Sources read in full: Pakettic's `optimize.py`, `main.py` and `printer.py` (vsariola/pakettic
 `480f033`, 1.4.2, 2026-09-12); Roadroller's `index.mjs` and `deflate.mjs` (`442caa4`); Shader
@@ -288,7 +288,7 @@ public one found is Manchego itself.
 | Letters already used by keywords | RegPack | no | — E1 covers it |
 | Comparison and commutative flips | Pakettic, Shader Minifier | yes (polish, JS sites) | in the walks: worse than in the polish |
 | Re-associating `+ -` / `* /` chains | Pakettic | only `#reorder` terms | `x-(y-z)`: no gain — E6 for exact types |
-| `a*a` ↔ `a^2` generated alternative | Pakettic | by hand | — A7's topic |
+| `a*a` ↔ `a^2` generated alternative | Pakettic | by hand | — see [lit_rewriting.md](lit_rewriting.md) |
 | Constant folding | all | always | folding `PI*2` into a new literal worse — fold-or-not choice untested |
 | Quote style, one global choice | Pakettic, RegPack, subzey's rules | per string | — E5 |
 | Hex ↔ decimal | Pakettic | exponent forms only | — |

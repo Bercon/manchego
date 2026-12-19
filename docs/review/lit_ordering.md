@@ -1,8 +1,9 @@
-# Ordering data to compress better: a literature review (REVIEW_PLAN A2)
+# Ordering data to compress better: a literature review
 
 What others have published on arranging data so that an LZ-family or entropy coder compresses it
 better, what each used as a stand-in for compressed size, and what carries over to the orders
-Manchego searches. December 2026. Research only: no builds were run for it.
+Manchego searches. December 2026. The experiments it proposes were run or closed in December 2026; [EXPERIMENTS.md](../EXPERIMENTS.md)
+has the results. Research only: no builds were run for it.
 
 ## 1. Summary
 
@@ -157,7 +158,7 @@ GWT [commit](https://gwt.googlesource.com/gwt/+/6b2986d76951a402ed8e8f555dbf2a93
 - Relevance: Manchego's module and local names take the first free name in a fixed `a–z, A–Z`
   order (`glsl::program::short_names`); the search permutes which symbol gets which name, but never
   which letters are used. The alphabet is outside the search space, so even a small gain would not
-  be found by the walks. (Topic A1 reviews Terser itself.)
+  be found by the walks. ([packers_web.md](packers_web.md) reviews Terser itself.)
 - Status: new (E1).
 
 ### 2.3 File and archive ordering, delta compression, dictionaries
@@ -324,7 +325,7 @@ so the hardness doesn't matter to us.
 
 ## 3. Proposed experiments
 
-Ranked by expected bytes per hour of work. All follow the plan's rules: a result counts when it
+Ranked by expected bytes per hour of work. All follow the rules of the time: a result counts when it
 holds over 27 fresh builds (nine examples, three seeds) and wins on clearly more builds than it
 loses; under ~10 bytes in total is no effect, under ~20 needs a second measurement.
 
@@ -394,7 +395,7 @@ k-mer proxy, the superstring model.)
   megabytes, not single moves on a page inside the window.
 - Cost: 2–3 hours.
 - Falsifier: rank correlation under 0.5. Then the literature's proxies are out for our orders, and
-  the A6 item "a cheap cost" loses its last order-specific candidate.
+  the "cheap cost" item loses its last order-specific candidate.
 
 **E5. Best-insertion or exhaustive starts for the page-level and script reorder groups.**
 (New; Buchsbaum et al.'s real-compressor weights, GWT's LZDIST greedy, Trendafilov et al.'s TSP;
