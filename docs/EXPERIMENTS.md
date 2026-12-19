@@ -267,6 +267,20 @@ Measured and left out:
   - *A stale page key fixed:* a move tried and undone left the state's page key at the undone
     page, so a walk starting there took its first unchanged moves for changes. On the nine
     examples at 10k steps only CORE CRITICAL changed (3858 to 3852 bytes, another walk won).
+- **The mid-walk polishes on all the search's threads** instead of the walk's own 4 (the walk's
+  threads are idle meanwhile, so the polishing walk takes more of the machine): 10% less time over
+  18 builds at 20k steps (the nine examples, two seeds), core_critical and highway_4k 17–18%, the
+  1K intros unchanged, every page byte-identical (the polish keeps the same moves on any number of
+  threads). The walks' polishes take from 5 to 100 s (each round costs all of about 1,300 moves
+  again, and a polish takes up to about 20 rounds), and a build waits for its slowest walk: on 4
+  threads a 25k build of core_critical kept 21 of 32 threads busy. Lending only the threads of the
+  walks already done saved little, since the slow polishes come before any walk is done; 2, 4 and
+  8 times the walk's threads saved 11%, 15% and 24% on core_critical at 25k steps.
+- **core_critical's slow walks were a defect of the benchmarks' build.** That build (with the
+  experiments off) slowed down along a walk on core_critical alone, from 12 s to 45 s per 5k steps
+  over the first 30k, so its 200k builds took 2.5× highway_4k's time. Today's build walks at a
+  steady 20 s per 5k steps (1.36× highway_4k, as its page's Brotli calls are), and its checkpoints
+  are as fast. Its pages were unaffected; only the timings of the checkpointed builds were.
 - **Build settings** (2k steps from the 50k checkpoints, the median of 3, the same pages):
   mimalloc 0.955 of the time, now the default allocator; PGO 0.958, `target-cpu=native` 0.983,
   fat LTO 0.996, each against the system allocator.
@@ -297,9 +311,10 @@ Measured and left out:
   the noise is under [Comparing builds](#comparing-builds)):
   - *Build settings:* under [Build speed](#build-speed).
   - *core_critical's time* (`--debug profile`, 4k steps from the 100k checkpoint): 1.46× the
-    time a candidate of highway_4k takes (Brotli 92% of both), while a fresh 200k build takes
-    2.5× as long (1490 s against 575): the difference is mostly outside the walks' steps, in the
-    polishes.
+    time a candidate of highway_4k takes (Brotli 92% of both), while a fresh 200k build took
+    2.5× as long (1490 s against 575). Explained under [Build speed](#build-speed): the
+    benchmarks' build slowed down along a walk, and the mid-walk polishes ran on a walk's own
+    threads.
   - *Fresh checkpoints of today's search* (`tools/checkpoint_builds.sh`): 27 builds of 200k
     (every 12.5k) and 27 of 20k (every 2.5k), each walk's current state beside its best, for
     re-reading the analyses below on walks with mid-walk polishes.
@@ -404,9 +419,8 @@ walks with mid-walk polishes and relocations, before letter moves):
 **core_critical's speed.** Resumed from today's 100k checkpoints (4k steps, no polish), a candidate
 costs 1.54× highway_4k's (1.22× the Brotli calls, each 1.26× as long), and a walk makes 1.5–1.7×
 fewer steps a second at 8 to 32 threads; both lose about a quarter of a walk's speed from 8 to 32
-threads. In full 200k builds its walks are 2.5× slower per step throughout (88 s per 12.5k steps
-against 35), not in the polishes: the rest is unexplained (a resumed walk starts with an empty cost
-cache).
+threads. In the benchmarks' full 200k builds its walks were 2.5× slower per step (88 s per 12.5k
+steps against 35): a defect of that experiment build, explained under [Build speed](#build-speed).
 
 **Acceptance on mature walks** (resumed from the 100k checkpoints, `--debug moves`, 4k steps):
 0.5–6% of the candidates per move kind are at or below the current cost, up to 14% for the

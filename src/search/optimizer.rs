@@ -468,7 +468,8 @@ const WALK_PARTS: usize = 4;
 /// Run. The polish takes the walk to the bottom of its funnel for the single changes, where the
 /// walk's moves rarely get on their own; from there it goes on further than it would have without
 /// (docs/EXPERIMENTS.md). Not with restarts or without a step count. The polish is the same on any
-/// number of threads, so a walk gives the same alone as among others.
+/// number of threads, so a walk gives the same alone as among others; it runs on all the search's
+/// threads, the walk's own idle meanwhile.
 pub fn run_walk(state: SearchState, pool: &Pool, o: &Options) -> Run {
     let parts = WALK_PARTS;
     let at = o.steps / parts;
@@ -488,7 +489,10 @@ pub fn run_walk(state: SearchState, pool: &Pool, o: &Options) -> Run {
             return r;
         }
         let mut s = r.best.clone();
-        crate::search::polish::polish(&mut s, pool.cost.as_ref(), pool.threads, false);
+        // on all the search's threads, not only the walk's: a walk's polishes take from 5 to 100 s,
+        // and the build waits for its slowest walk; the polish keeps the same moves on any number
+        // of threads, so this changes only the time
+        crate::search::polish::polish(&mut s, pool.cost.as_ref(), o.threads.max(pool.threads), false);
         let mut next = o.clone();
         next.steps = if k + 1 == parts { o.steps - r.steps } else { at };
         next.seed = o.seed.wrapping_add(0x9e37_79b9_7f4a_7c15u64.wrapping_mul(k as u64));

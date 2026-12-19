@@ -19,7 +19,9 @@ In order, the most promising per hour of work first:
    the Zopfli passes and refining at 20k and 200k, and the 20k default itself (bytes per second of
    build at 10k, 20k and 40k now that each quarter ends in a polish, and letter moves cost 51% more
    at 20k).
-2. **core_critical's long builds** (Build speed, below).
+2. **Fewer polish rounds.** A mid-walk polish costs all its moves again every round, about 1,300 on
+   core_critical, to keep a few of them, and takes up to about 20 rounds: the walks' polishes are
+   5–100 s, and a build waits for its slowest walk (Build speed, below).
 
 ## Search
 
@@ -95,14 +97,11 @@ In order, the most promising per hour of work first:
 
 ## Build speed
 
-- **core_critical's long builds:** resumed, its walks are 1.5–1.7× slower per step than
-  highway_4k's, but in full 200k builds 2.5× throughout, outside the polishes
-  ([EXPERIMENTS.md](EXPERIMENTS.md#todays-checkpoints-read-offline-december-2026)). Count the cost
-  cache's hits over a full build of both.
-- **The polish rounds and the walks' tail** are what is left outside the walks' own steps: the
-  polish's rounds (each costs every move, already about 22 threads busy) and the walks' tail (the
-  slowest walk takes 1–5% longer than the average; giving its threads to the others would change
-  what they do).
+- **The polish rounds and the walks' tail.** The mid-walk polishes run on all the search's threads,
+  but a round still costs every move again to keep a few: only the moves near the ones kept, or
+  the moves that improved or nearly did in the round before, until a round of them finds nothing
+  (then one full round to confirm), would keep the same end only if it ends in a full round with
+  nothing kept. The walking itself can't use more threads than its queue of 4.
 - **PGO and `target-cpu=native` with mimalloc:** 4.2% and 1.7% on top of the system allocator,
   untested on top of mimalloc.
 
