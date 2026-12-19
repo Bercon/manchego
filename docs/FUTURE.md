@@ -28,21 +28,28 @@ builds then check that the result holds from the start.
   and fast at first (several moves per candidate, more walks, below), then single moves. Annealing,
   a schedule on what is accepted, lost to DLAS; a schedule on what is tried hasn't been tested.
   Two moves per candidate on mature walks gained nothing ([EXPERIMENTS.md](EXPERIMENTS.md)).
-- **More mid-walk polishes.** A quick polish after each quarter of a walk's steps took 192 bytes
-  off 27 fresh 20k builds (one at half the steps 101) and 77 off 45 fresh 200k builds, where the
-  polishes cost no measurable time. More parts, a polish every 25k steps on long builds, polishing
-  the current state rather than the best, and the wide polish part way on long builds are untested.
-- **Gray-box linkage.** Brotli's metablock callback already gives every copy (`compress::stream_logged`,
-  `src/heat.rs`). Map the copied byte ranges back to the state's parts, weight each pair of parts by
-  the copies between them, and use that as the linkage for partition crossover or GOMEA, or for
-  moves that change linked parts together.
+- ~~**More mid-walk polishes.**~~ The quick polish after every quarter took 192 bytes off 27 fresh
+  20k builds and 77 off 45 fresh 200k builds at no measurable time. More of them measured: 16
+  parts instead of 4 were no better than the same time in steps (−16 bytes over 81 fresh 20k
+  builds), 8 parts even; polishing the current state, a slack and a polish on stagnation gained
+  nothing; the wide polish part way −24 over 21 builds at 26% more time (unresolved). Removed from
+  the code.
+- ~~**Gray-box linkage.**~~ Closed by the review ([review/lit_allocation.md](review/lit_allocation.md)):
+  partition crossover and GOMEA are exact only when the cost splits into independent parts, which
+  Brotli's doesn't, and our merges and copy-linked moves lost. Reopen only if a count of the copy
+  graph's components over the parts two walks differ in says it splits.
 - ~~**Recombining walks.**~~ Tried: a child that takes each part from the parent whose bytes for
   it are cheaper in its own heat map ends above its better parent on most builds, even after 50k
   more steps ([EXPERIMENTS.md](EXPERIMENTS.md)). Gray-box linkage and partition crossover would
   recombine the same funnels, so they wait for a reason to expect otherwise.
 - **Large neighbourhood search on linked groups:** all options of a small group (two loop counters'
-  names, a run of statements) tried exhaustively at once.
-- **A cheap cost to screen candidates.** Quality 9 ranks a move's cost well enough to screen
+  names, a run of statements) tried exhaustively at once. The review's landscape study
+  ([review/lit_search.md](review/lit_search.md#e1-results)) says the walks' funnels differ mostly
+  in the names, which still move at 200k, so name groups first, in the wide polish.
+- **A cheap cost to screen candidates.** The review found no estimator in the literature that
+  works at the bits a move changes, and an exact incremental cost reuses at most 17–19% of a call
+  ([review/lit_compression.md](review/lit_compression.md)). What is left: a Zopfli cost model fixed
+  per walk segment with one pass per candidate (below, Build speed). Quality 9 ranks a move's cost well enough to screen
   (rank correlation 0.49–0.62), but at 32 threads it costs as much as quality 11: each call clears
   a hash table of megabytes, and the threads together are limited by memory bandwidth. A screen
   could pay only with a small hash table (a vendor patch for quality 9's bucket and block sizes,
@@ -52,13 +59,27 @@ builds then check that the result holds from the start.
   source cost the most.
 - **Fewer neutral moves:** accept equal-size candidates only with a probability. The search costs
   bits now, so fewer candidates tie; whether the remaining ties should pass less often is untested.
-- **Restarts at long budgets:** restarts and strains were measured mostly at 10 s or with one long
-  search, not in walks of 100k+ steps; they would need much longer episodes (around 100k) or a
-  smaller strain share.
-- **Tuning by racing** (irace) whichever search wins, with many seeds.
+- ~~**Restarts at long budgets.**~~ ~~**Tuning by racing.**~~ Closed by the review: our walks'
+  results are light-tailed and a walk's region is fixed by 25k steps, where restarts, racing,
+  go-with-the-winners and learning-curve ranking pay little ([review/lit_allocation.md](review/lit_allocation.md)).
+- ~~**A slack after the polish:**~~ Measured: an 8-bit slack ±0 bytes over 21 builds
+  ([EXPERIMENTS.md](EXPERIMENTS.md)).
+- ~~**Mildest ascent out of the final optimum:**~~ Done, on by default (`search.mildest_ascent`):
+  29 bytes off 27 polished 200k pages and 5 off 27 fresh 20k builds. More than 10 moves, or
+  ascents of two moves, are untested.
 
 ## Names
 
+- **The shader names' letters.** The frequency alphabet gained nothing (+7 over 27 fresh builds).
+  Letters in the state with letter-swap moves (`opt.letter_moves`) were 215 bytes smaller over 54
+  fresh 20k builds at 51% more time, and 86 smaller than 30k steps at 8% more (p 0.10): the most
+  promising of the review's arms. Next, a 200k check against equal time; its polish (about 52 swaps
+  per used letter) is the cost, so cheaper letter swaps would help.
+- **Generated alternatives** ([review/lit_rewriting.md](review/lit_rewriting.md)): one rewrite step,
+  each match a hidden choice, no equality saturation. Argument flips and halves
+  (`opt.rewrites arg_flips,halves`) gained nothing (−59 bytes over 54 fresh 20k builds, 25/5/24).
+  Spec-equal builtin spellings offered only where they create a 6-token run that already occurs
+  (babble) are untested.
 - **Clone clusters as a move:** the search starts from a clone grouping but can't move a whole
   cluster at once.
 - **Clone links beyond locals:** links to globals, fields and the script's names are found but have
@@ -97,15 +118,33 @@ builds then check that the result holds from the start.
   splits and context maps instead of the greedy splitter, try both literal context modes and the
   dictionary transforms by cost. Pays only if the search can use it too.
 - **Prefix match reuse in a fork:** matches before the first changed byte are the parent's. 5–9% per
-  call at best.
-- **GPUs:** one page per GPU thread (the C encoder compiled with CUDA nearly unchanged, ~0.7 MB per
-  compression). Unknowns: throughput of branchy code, bit-exactness of the `double` cost estimates,
-  and a search that needs thousands of candidates at once. Brotli-G is no use: it is a decompression
-  format. More CPUs across machines are the cheaper route, since walks are independent.
+  call at best. The review's analysis puts all reusable state at 17–19% of a call (≤1.2×): closed
+  unless a census of identical encoder state finds more.
+- **A context map search for the written file.** Of the encoder settings measured on fixed pages
+  ([EXPERIMENTS.md](EXPERIMENTS.md)) only the literal context map's local search gained: 9 bytes on
+  the 27 final pages, none bigger, but at three times a build's time as the search's cost. An
+  encoder setting used only for the written file would keep the 9 bytes for free.
+- ~~**GPUs:**~~ Prototyped (its own crate, on a branch of its own): our subset of Brotli encoding
+  in WGSL compute, bit-exact with a CPU reference, at 30–53k pages a second for the optimal parse
+  on an RTX 5090. Its streams are about 10% bigger than quality 11's and rank moves poorly against
+  it (Spearman 0.19–0.68); an encoder as good as quality 11 would run at about 6–15k pages a
+  second, what 32 CPU threads do. More CPUs across machines are the cheaper route, since walks are
+  independent.
 
 ## Build speed
 
 - **The polish rounds and the walks' tail** are what is left outside the walks' own steps (plan item 10).
+- ~~**No redundant clearing in a Brotli call:**~~ Done: the same streams and less than half the
+  memory written, but no measurable time.
+- ~~**A Zopfli cost model fixed per walk segment**~~ Closed: one pass from the fitted model ranks
+  moves at Spearman 0.12–0.72 against three real passes on the 4K intros.
+- ~~**Speculative costing in a walk:**~~ Measured: 61 bytes worse over 27 fresh builds at 12% less
+  time.
+- **core_critical's long builds:** a candidate costs only 1.46× highway_4k's, but a fresh 200k
+  build takes 2.5× as long: profile its polishes.
+- **Build settings:** mimalloc is the default allocator now (4.5% faster). PGO measured 4.2% on
+  top of the system allocator and `target-cpu=native` 1.7%, untested with mimalloc; fat LTO
+  nothing.
 
 ## Features
 
@@ -123,8 +162,13 @@ builds then check that the result holds from the start.
 
 The next experiments in order, the most promising per hour of work first. Each is decided on
 evidence that beats the noise: a result counts when it holds in total over the 27 builds (three
-seeds, the nine examples) and wins on clearly more builds than it loses. Seed noise is a few bytes
-per build, so a total under about 10 bytes is "no effect". Search changes are first tried on the
+seeds, the nine examples) and wins on clearly more builds than it loses. The review measured the
+noise ([review/own_findings.md](review/own_findings.md), [review/lit_allocation.md](review/lit_allocation.md)):
+a paired difference has a standard deviation of about 1.9 bytes a build when resumed for 20k steps,
+2.75 resumed for 150k and 4.8 for fresh builds, so 27 builds detect about 28, 40 and 70 bytes in
+total. A total under that is *unresolved*, not "no effect". Report the best walk's total, the mean
+walk's total (about half the noise) and the sign split; a win needs at least 19 of 27 untied
+builds (p ≈ 0.05) or about two standard deviations in total. Search changes are first tried on the
 polish benchmark's checkpoints (`build/polish_bench`, `--resume`), at equal time where speed is in
 question; only what survives gets a couple of full builds from the start.
 
@@ -193,3 +237,8 @@ question; only what survives gets a couple of full builds from the start.
       tried; what still pays is helping the walks themselves, and polishing them part way did.
       Two arms of 21 resumed builds differ by up to ~12 bytes from seed noise alone, so a single
       measurement of under ~20 bytes needs a second one.
+13. **The review** ([review/README.md](review/README.md)). Literature, other packers and our own
+    data read together. Its plan replaces the next items: first the A/A calibration and a fresh
+    fine-grained checkpoint set of today's search; untimed probes now (the name alphabet, the
+    encoder probes on fixed pages, the fixed-model probe, the bytes a Brotli call writes); then the
+    speed items under Build speed and the byte items under Names, Search and Brotli.

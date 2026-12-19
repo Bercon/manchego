@@ -4,7 +4,10 @@ What was measured, what didn't pan out, and why the current design is what it is
 enough to try it again. Sizes are `.cmd` bytes. Most search experiments ran on INCENDIUM, whose search
 varies by about ±10 bytes with the seed, so a difference under that needs many seeds.
 
-Ideas not tried yet are in [FUTURE.md](FUTURE.md).
+Ideas not tried yet are in [FUTURE.md](FUTURE.md). The settings of the search experiments of
+December 2026 that were not kept (`experimental.walk_parts`, `polish_slack`, `speculative`,
+`dont_look`, `name_cycles`, `opt.name_alphabet`, `opt.rewrites`, `opt.start_rules` and others) were
+removed; each entry says what it did.
 
 ## What the measurements established
 
@@ -74,11 +77,19 @@ These shaped the current search: independent walks, a short queue, depth over br
 | **Near swaps in the walks** (half the swaps of the module names' ranking, the fields and a statement run take the second place 1–3 from the first instead of anywhere; without the relocations, from the 50k checkpoints for 20k steps, three seeds, the seven 4K examples) | Not kept. 79,982 to 79,977 bytes (−5; smaller on 7, the same on 8, bigger on 6), within the noise. |
 | **Walks resumed from polished states** (every walk of the 50k checkpoints quick-polished before its 20k more steps, against the same walks resumed as they were; three seeds, the seven 4K examples, the final page after the quick polish) | Led to the mid-walk polish (below). 79,935 to 79,883 bytes (−52; smaller on 12, the same on 5, bigger on 4), no example bigger in total, at 2.5% more time. The walks' best before the final polish was 67 bytes smaller. |
 | **A mid-walk polish, once** (each walk quick-polishes its best at half its steps and goes on from it on a new seed with a fresh acceptance history; fresh 20k builds, the nine examples, three seeds, on top of the relocations) | Replaced by a polish every quarter (below). 85,830 to 85,729 bytes (−101; smaller on 17, the same on 6, bigger on 4; virgo_1302 −27, newton_protocol −21, knits_n_sips −16, feenikslintu −14, incendium −13; every example the same or smaller), at 12% more time: a walk's quick polish runs on its own share of the threads. Unlike the kicks and restarts (above), it doesn't leave the walk's funnel: it takes the walk to the bottom of it for the single changes, which random moves rarely reach, and the walk goes on from there. |
-| **A mid-walk polish every quarter** (after each quarter of a walk's steps, the quick polish of its best and on from it; fresh 20k builds, the nine examples, three seeds) | Kept, always on. 85,729 to 85,638 bytes against one polish at half the steps (−91; smaller on 14, the same on 4, bigger on 9) at 14% more time; against no mid-walk polish 85,830 to 85,638 (−192; smaller on 21, the same on 3, bigger on 3; knits_n_sips −57, core_critical −31, newton_protocol −30, virgo_1302 −28) at 28% more time, far more than 28% more steps give at 20k. On fresh 200k builds (the nine examples, five seeds) against no mid-walk polish 142,214 to 142,137 bytes (−77; smaller on 24, the same on 11, bigger on 10; core_critical −27, highway_4k −23, knits_n_sips −23, newton_protocol −18, feenikslintu +17) at no measurable time cost (3% less in total, within the noise of single builds). More parts, polishing every 25k steps on long builds, or the wide polish part way are untested. |
+| **A mid-walk polish every quarter** (after each quarter of a walk's steps, the quick polish of its best and on from it; fresh 20k builds, the nine examples, three seeds) | Kept, always on. 85,729 to 85,638 bytes against one polish at half the steps (−91; smaller on 14, the same on 4, bigger on 9) at 14% more time; against no mid-walk polish 85,830 to 85,638 (−192; smaller on 21, the same on 3, bigger on 3; knits_n_sips −57, core_critical −31, newton_protocol −30, virgo_1302 −28) at 28% more time, far more than 28% more steps give at 20k. On fresh 200k builds (the nine examples, five seeds) against no mid-walk polish 142,214 to 142,137 bytes (−77; smaller on 24, the same on 11, bigger on 10; core_critical −27, highway_4k −23, knits_n_sips −23, newton_protocol −18, feenikslintu +17) at no measurable time cost (3% less in total, within the noise of single builds). More parts and the wide polish part way: below. |
 | **A longer DLAS history on mature walks** (10 instead of 5; from the 50k checkpoints for 20k steps, three seeds, the seven 4K examples; stopped after 18 builds) | Not kept. 68,389 to 68,409 bytes over 18 builds (+20; smaller on 2, bigger on 12). As on short builds, the history stays at 5. |
 | **Copy-linked moves** (`experimental.link_moves`): a second move where the first one's bytes are copied from or to | Roughly even at equal time (two seeds). Large K costs 3–5× per step. Removed from the code (see git history), as it gained nothing on mature walks either (above). |
 | **One search with a shorter queue** (`search.queue: 12` at 32 threads, one walk) | Intro-dependent (9 bytes better on newton_protocol, 8 worse on virgo_1302) at twice the time: it leaves cores idle. Walks replaced it. |
 | **Racing search configurations** (10 configurations, 8 examples, 300k steps, successive halving) | The plain search won and was the fastest. |
+| **More mid-walk polishes** (`experimental.walk_parts` 8 and 16 instead of 4; 8 with one polish round, `mid_polish_rounds 1`; fresh 20k builds, the nine examples) | Not kept: no gain at equal time. Against 4 parts at 20k (three seeds): 16 parts −94 bytes (19/2/6) at 23% more time, 8 parts −67 at 9% more, 8 parts with one round +5 at 14% less. But 4 parts at 25k steps, the same time as 16 parts, are as good: over 81 builds (nine seeds) 16 parts against 25k steps −16 (44/7/30, p 0.13), on the six seeds after the first three +64; 8 parts against 25k steps +1. At 20k the walks still gain from steps (25k against 20k −133 over 54 builds, 31/12/11), and 30k gains no more than 25k (−129). |
+| **A polish when the best stalls** (`experimental.stagnation_polish 1000`: also a quick polish when a walk's best hasn't improved for 1000 steps; fresh 20k builds, three seeds) | Not kept. −53 bytes (14/5/8, p 0.29) at 13% more time, less than the same time in steps. |
+| **A slack after the mid-walk polish, or polishing the current state** (`experimental.polish_slack 8`: the acceptance history refilled 8 bits above the polished cost; `polish_current`: the polish of the walk's current state instead of its best; from the 50k checkpoints for 20k steps, three seeds, the seven 4K intros) | Not kept. Slack ±0 (9/4/8), current +9 (10/0/11). |
+| **The wide polish part way** (`experimental.mid_polish_wide half`: the wide polish instead of the quick one at the first mid-walk polish past half the steps; from the 100k checkpoints for 100k steps, three seeds, the seven 4K intros) | Unresolved. 79,650 to 79,626 (−24; 8/8/5, p 0.58) at 26% more time; the mean walk −31 (16/1/4, p 0.012). feenikslintu −32, incendium +18. |
+| **Don't-look bits in the mid-walk polishes** (`experimental.dont_look`: the moves on parts changed since the walk's last polish first; fresh 20k builds, three seeds) | Not kept. +10 bytes (6/12/9) at 2% less time. |
+| **Speculative costing** (`experimental.speculative 8 --walks 4`: each walk keeps 8 candidates of its current state in flight, half the walks; fresh 20k builds, three seeds) | Not kept. +61 bytes (13/1/13) at 12% less time. |
+| **Mildest ascent out of the final optimum** (after the polish, its 10 least-worsening single changes, each made alone and polished again, the smallest kept when it beats the polish) | Kept, on by default (`search.mildest_ascent`). `--steps 0 --polish` from the 200k checkpoints (three seeds, the nine examples): 85,453 to 85,424 (−29; smaller on 9, the same on 18, bigger on none, p 0.004) at 21% more polish time (376 to 454 s over 27 builds); virgo_1302 −14, incendium −6. As the end of fresh 20k builds (three seeds): −5 (8/18/1, p 0.04) at 6% more time. A step uphill and down again reaches the neighbouring optima the polish's single changes can't. |
+| **Exhaustive name rotations in the wide polish** (`experimental.name_cycles 8`: both rotations of every three module names within 8 ranks and of three local name groups sharing a function; from the 200k checkpoints) | Not kept. The same 27 pages, at 10% more polish time. |
 
 ## Rejected without measuring
 
@@ -113,6 +124,8 @@ mode ran many searches and continued the best. Both were removed:
 | **WebGL aliases: 100 letter candidates** (`opt.webgl_aliases.candidates: 100`) instead of 6 | Up to 18 bytes smaller unsearched (knits_n_sips), nothing searched: switching the whole alias set is always rejected. |
 | **Three-letter aliases** (`opt.webgl_aliases.letters: 3` or `auto`) | Never won: core_critical 25 bytes worse, highway_4k 8. |
 | **Only aliases no other property has** (`opt.webgl_aliases.mode: unique`) | core_critical about 55 bytes worse than `chrome_firefox`. |
+| **Letters as part of the search state** (`opt.letter_moves 0.1`: the shader names' one-letter alphabet searched, a move trading two letters and the quick polish's letter swaps; fresh 20k builds, the nine examples, six seeds) | Promising, unresolved at equal time. Against 20k steps −215 bytes over 54 builds (41/2/11, p < 0.001) at 51% more time; against 30k steps (40% more time) −86 (33/1/20, p 0.10), still at 8% more time. The walks' mean is 27 worse than at 30k steps: the gain is in the polishes' letter swaps. From the 50k checkpoints for 20k steps −13 (12/1/8) at 39% more time. kornell_box and fluid_dynamics_101 gain most (11–17 bytes each over three seeds). |
+| **The names' alphabet by letter frequency** (`opt.name_alphabet frequency`: the letters the page uses most first) | Not kept. +7 bytes over 27 fresh 20k builds (15/0/12); `--steps 1` −10 on the ten examples. |
 
 ## Shader and script passes
 
@@ -131,6 +144,13 @@ Measured and left out:
 - Dropping the script's top-level `var`/`let`/`const` keywords (`opt.js.drop_top_level_vars`) cost highway_4k about 15 bytes (its
   minified script's declarations are cheap after Brotli), so highway_4k keeps them.
 - The context's name in front of every WebGL call against bare calls inside `with`: the prefix costs
+- Argument flips (`min`, `max`, `dot`, `distance` arguments in either order) and halves (`x*.5` /
+  `x/2.`) as choices (`opt.rewrites arg_flips,halves`): fresh 20k builds, six seeds, −59
+  bytes over 54 (25/5/24, p 1.0; −76 on the first three seeds, +17 on the next three) at 5% more
+  time; flips alone from the 50k checkpoints −17 (8/3/10). Not kept.
+- The consistent start's statements with the most repeated first (`opt.start_rules shared_first`):
+  −14 bytes over 27 fresh builds, on incendium only (2/24/1). `decl_order` never changes a
+  page.
   1–20 bytes, so six examples use `with`.
 
 ## Brotli encoder
@@ -145,6 +165,22 @@ Measured and left out:
 - **More Zopfli passes** (4, 8): no better than 3, at 1.5–3.6× the time.
 - **A fork reusing matches over the unchanged prefix:** not done. Match finding is at most 18% of a
   call, so it would save 5–9%.
+- **Encoder settings on fixed pages** (December 2026: the nine unsearched pages and the 27 final
+  pages of the 200k checkpoints): splitter rounds 10 instead of 3
+  and keeping the best Zopfli pass change nothing on the final pages; Zopfli damping (1, 3) and
+  context-aware literal costs make every final page 390–880 bytes bigger; the default splitter
+  seed (7) is the smallest of 17 on every page. **A local search of the literal context map** is 9 bytes smaller on the 27 final pages (smaller on 9, bigger on none) and 17 on the
+  unsearched ones, but triples a build's time as the search's cost: worth having only for the
+  written file (not possible yet: the written file uses the search's settings). The six settings
+  stay in the code, off (`brotli:` in [SETTINGS.md](SETTINGS.md#brotli)).
+- **No redundant clearing in a call** (resetting only the H10 buckets a call used instead of
+  filling the whole 512 KB table, and no pool zero-fill of buffers the encoder overwrites): the
+  same streams, 3.8 to 1.6 MB written a call on incendium, but no measurable time (1.005 of the
+  time, 2k steps from the 50k checkpoints). Kept, as it changes no stream
+  ([BROTLI.md](BROTLI.md), vendor/brotli/MANCHEGO.md).
+- **A fixed Zopfli cost model** (one pass from a model fitted to the walk's state instead of three,
+  fitted at each mid-walk polish): ranks 100 moves of 3 walks at Spearman 0.12–0.72 against the
+  real cost on the seven 4K intros (below 0.4 on five), at half the time. Not benchmarked in the walks.
 
 ## Packaging
 
@@ -167,3 +203,39 @@ Measured and left out:
 - **The heat study:** random moves scored by how expensive their changed bytes are in Brotli's parse.
   Statement and local name moves on expensive bytes are 2–4× more often harmless (within 2 bytes),
   but not more often improving. Led to heat-targeted moves.
+
+- **The review's offline measurements** (December 2026, [review/](review/README.md)): the polish
+  benchmark's checkpoints of 14 December (plain DLAS walks before the mid-walk polish; 27 builds,
+  8 walks, every 25k to 200k) read without compressing:
+  - *Noise.* Two arms of 27 fresh builds differ by 17–20 bytes (one standard deviation) on the
+    best walk and 11–12 on the mean of the eight walks. A paired difference has about 1.9 bytes a
+    build resumed for 20k steps, 2.75 resumed for 150k and 4.8 fresh. Of the kept results, the
+    mid-walk polishes and the consistent start hold; relocations in the walks (27 smaller, 21
+    bigger over 60 builds) are not shown ([review/own_findings.md](review/own_findings.md)).
+  - *Allocation.* At equal walk-steps fewer, longer walks win (4×200k beats 8×100k by 43 bytes over
+    27 builds). Halving 8 walks at 50k and 4 at 100k ends at 85,542 against 85,538 for 8×200k, at
+    half the CPU; at equal wall time on 32 threads (16 walks halved to 8 at 25k) about 1 byte a
+    build, and a loss at 100k. Ranking walks by their learning curve picked no better than by their
+    cost ([review/lit_allocation.md](review/lit_allocation.md)).
+  - *Landscape.* Two walks of a build are about 160 items apart at every checkpoint; a walk's own
+    25k state is the nearest to its 200k state in 210 of 216 walks; choices, orders and flips are
+    settled by 25k and the names keep moving; two walks' name assignments are as unrelated as random
+    ones; the best walk is no nearer the others than chance (no big valley). Deep, separate funnels
+    that differ mostly in the names ([review/lit_search.md](review/lit_search.md#e1-results)).
+  - *Acceptance.* Resumed at 100k, 0.5–6% of a mature walk's candidates per move kind are at or
+    below the current cost (script names up to 14%).
+- **The review's benchmarks** (17–19 December 2026, `tools/queue_run.sh` and `tools/arms_bench.py`):
+  - *A/A calibration* (the same code on seeds SEED and SEED+1, from the 50k checkpoints for
+    20k steps, three seeds, the seven 4K intros): +2 bytes over 21 builds (10/1/10), the paired
+    difference 6.9 bytes a build (at most 21). Three times the offline estimate above: a resumed
+    20k arm needs about 60 bytes over 21 builds to show.
+  - *Build settings* (2k steps from the 50k checkpoints, the median
+    of 3): mimalloc 0.955 of the time (now the default), PGO 0.958, `target-cpu=native` 0.983, fat LTO 0.996; the
+    same pages.
+  - *core_critical's time* (`--debug profile`, 4k steps from the 100k checkpoint): 1.46× the
+    time a candidate of highway_4k takes (Brotli 92% of both), while a fresh 200k build takes
+    2.5× as long (1490 s against 575): the difference is mostly outside the walks' steps, in the
+    polishes.
+  - *Fresh checkpoints of today's search* (`tools/checkpoint_builds.sh`): 27 builds of 200k
+    (every 12.5k) and 27 of 20k (every 2.5k), each walk's current state beside its best, in
+    `build/m1/` of the clone that ran them.
