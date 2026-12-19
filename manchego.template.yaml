@@ -134,9 +134,9 @@ opt:
 
     # The weight of the moves that trade two one-letter shader names' letters everywhere (a used
     # letter with an unused one renames every name that has it); above 0 the polish makes them
-    # too. 0: off. Promising, not yet proven on long builds; the other moves' weights are in
-    # docs/SETTINGS.md (opt.skip_moves), 0.1 is that of choices.
-    letter_moves: 0
+    # too. 0: off. The other moves' weights are in docs/SETTINGS.md (opt.skip_moves), 0.1 is
+    # that of choices.
+    letter_moves: 0.1
 
     # WebGL method aliases, for(j in g)g[j[0]+j[6]]=g[j]. Not for WebGPU, whose methods are spread
     # over many objects, each of which would need a loop of its own.

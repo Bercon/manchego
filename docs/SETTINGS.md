@@ -311,7 +311,7 @@ The kinds are the same in every language: `statements` moves a shader's statemen
 | `aliases` | 0.02 | the WebGL alias letter choice, among the most promising |
 | `page` | 0.15 | the page's and script's `/*@REORDER*/` and `/*@ALTERNATIVE*/` groups |
 | `keys` | 0.10 | the script's object literal key order (`{size:n,usage:136}` / `{usage:136,size:n}`) |
-| `letters` | `letter_moves` | two of the shaders' one-letter names trade letters everywhere ([opt.letter_moves](#optletter_moves)); off unless `letter_moves` is above 0 |
+| `letters` | `letter_moves` | two of the shaders' one-letter names trade letters everywhere ([opt.letter_moves](#optletter_moves)); off with `letter_moves` 0 |
 | `short_names` | `short_name_release` | releases a name `keep_short_names` keeps, or gives it back; drawn only with `short_name_release` above 0, as that share of all the moves |
 
 A move kind in the list is off for good: with `swizzles` off the swizzles print as written, and with `commas` off there are no comma bodies. Turn a move off when it costs bytes on average at the step counts you use: each move kind makes the space larger, and a larger space needs more steps. On INCENDIUM at 50 000 steps:
@@ -366,11 +366,11 @@ Default `true`. A float literal with an exponent may also print without it (`1e-
 
 ### `opt.letter_moves`
 
-Default `0` (off). Promising, not yet proven: the weight of the `letters` move kind (as in the [table](#optskip_moves); `choices` is 0.1). The search's names are ranks: the i-th symbol takes the i-th free short name, so the ranks alone never change which letters appear. With this above 0 the state also holds a permutation of the one-letter names, and a `letters` move picks a letter the shaders print and trades it with another: with an unused letter every name with the first letter gets the second (Pakettic's rename), with a used one the two trade in every scope at once. The quick polish (also the mid-walk ones) then tries every such trade: about 52 for each letter in use. Letters a fixed name keeps (`source.names`, `/*@NAME*/`, `keep_short_names`) stay out. The script's names keep their own letters.
+Default `0.1`; `0` turns it off. The weight of the `letters` move kind (as in the [table](#optskip_moves); `choices` is 0.1). The search's names are ranks: the i-th symbol takes the i-th free short name, so the ranks alone never change which letters appear. With this above 0 the state also holds a permutation of the one-letter names, and a `letters` move picks a letter the shaders print and trades it with another: with an unused letter every name with the first letter gets the second (Pakettic's rename), with a used one the two trade in every scope at once. The quick polish (also the mid-walk ones) then tries every such trade: about 52 for each letter in use. Letters a fixed name keeps (`source.names`, `/*@NAME*/`, `keep_short_names`) stay out. The script's names keep their own letters.
 
 Checkpoints save the permutation; one saved without it loads as no permutation.
 
-At `0.1`, on fresh 20k builds of the nine examples (six seeds), 215 bytes smaller over 54 builds (41 smaller, 11 bigger) at 51% more build time. Against the default at 30k steps, which takes about as long, 86 bytes smaller (33 smaller, 20 bigger, p 0.10) at 8% more time. Its walks are no better than those at 30k steps: the gain is in the polish's letter trades. Long builds are untested ([EXPERIMENTS.md](EXPERIMENTS.md#names)).
+At `0.1`, on fresh 20k builds of the nine examples (six seeds), 215 bytes smaller over 54 builds (41 smaller, 11 bigger) at 51% more build time. Against the default at 30k steps, which takes about as long, 86 bytes smaller (33 smaller, 20 bigger, p 0.10) at 8% more time. Its walks are no better than those at 30k steps: the gain is in the polish's letter trades. On 200k builds (resumed from 100k checkpoints, three seeds) 73 bytes smaller over 27 builds (20 smaller, 6 bigger) at 9% more time, and 49 smaller than the default given that time in steps (18 smaller, 9 bigger; the mean walk 45 smaller, 22 to 4, p 0.001) ([EXPERIMENTS.md](EXPERIMENTS.md#names)).
 
 ### `opt.webgl_aliases`
 
@@ -589,7 +589,7 @@ One token has one value. When the shaders and the script need different values, 
 | `opt.keep_short_names`, `opt.short_name_release` | `false`, `0` | [opt](#optkeep_short_names) |
 | `opt.group_local_names`, `opt.local_group_moves` | `false`, unset | [opt](#optgroup_local_names) |
 | `opt.clone_names`, `opt.literal_spellings` | `true` | [opt](#optclone_names) |
-| `opt.letter_moves` | `0` | [opt](#optletter_moves) |
+| `opt.letter_moves` | `0.1` | [opt](#optletter_moves) |
 | `opt.webgl_aliases.mode`, `.letters`, `.loop_var`, `.candidates` | `chrome_firefox`, `2`, `j`, `6` | [opt](#optwebgl_aliases) |
 | `brotli.zopfli_passes`, `.zopfli_candidates`, `.refine_iterations` | `3`, `5`, `1000` | [brotli](#brotli) |
 | `brotli.splitter_rounds`, `.splitter_seed`, `.keep_best_pass`, `.zopfli_damping`, `.context_literal_costs`, `.context_map_search` | `3`, `7`, `false`, `0`, `false`, `0` | [brotli](#brotli) |

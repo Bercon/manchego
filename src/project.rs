@@ -291,7 +291,7 @@ impl Default for OptConfig {
             local_group_moves: None,
             clone_names: true,
             literal_spellings: true,
-            letter_moves: 0.0,
+            letter_moves: 0.1,
             webgl_aliases: AliasesConfig::default(),
         }
     }
