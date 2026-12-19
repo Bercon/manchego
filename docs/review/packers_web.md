@@ -319,7 +319,7 @@ public one found is Manchego itself.
 
 Ranked by expected bytes per hour of work. Each start heuristic is first measured with
 `--no-search` builds (deterministic, no seed noise), then fresh 20k-step builds of the nine examples
-on three seeds (27 builds), as in FUTURE.md's short-term plan: a total under about 10 bytes is no
+on three seeds (27 builds), by the rule of the time: a total under about 10 bytes is no
 effect, and a result needs more builds won than lost.
 
 **E1. A frequency-ordered alphabet for the shader names.** *Hypothesis:* names drawn from letters

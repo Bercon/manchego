@@ -140,6 +140,20 @@ sign split of the builds with its p-value.
 - **A persistent archive between builds:** start a build from the last build's best state, so a long
   search continues across edits of the intro. Rejected to keep builds repeatable and predictable: a
   build depends only on its sources and settings, and its rebuild command gives the same file.
+- **Gray-box linkage, partition crossover, GOMEA:** exact only when the cost splits into
+  independent parts, which Brotli's doesn't, and our merges and copy-linked moves lost
+  ([review/lit_allocation.md](review/lit_allocation.md)). Worth reopening only if a count of the
+  copy graph's components over the parts two walks differ in says the cost splits.
+- **Restarts at long budgets, tuning by racing, go-with-the-winners, learning-curve ranking:** our
+  walks' results are light-tailed and a walk's region is fixed by 25k steps, where these pay
+  little ([review/lit_allocation.md](review/lit_allocation.md)). Simulated on the checkpoints, 16
+  early walks halved to 8 at 25k gain about a byte a build at equal wall time.
+- **Walks on different encoder settings:** fresh builds on other encoder settings found none
+  better than the default (Zopfli passes 3, refining 1000), so a mix of settings across the walks
+  has nothing better to mix in.
+- **An exact incremental cost:** after an edit at byte p, only match finding before p−128 and the
+  first Zopfli pass before p−495 are reusable, at most 17–19% of a call (≤1.2×)
+  ([review/lit_compression.md](review/lit_compression.md)).
 
 ## Tuning settings per intro
 
@@ -226,6 +240,35 @@ Measured and left out:
   fitted at each mid-walk polish): ranks 100 moves of 3 walks at Spearman 0.12–0.72 against the
   real cost on the seven 4K intros (below 0.4 on five), at half the time. Not benchmarked in the walks.
 
+- **A Brotli encoder on the GPU** (December 2026, a crate of its own on the `gpu-brotli` branch):
+  our subset of Brotli encoding in WGSL compute, bit-exact with a CPU reference, runs the optimal
+  parse at 30–53k pages a second on an RTX 5090. Its streams are about 10% bigger than quality 11's
+  and rank moves poorly against it (Spearman 0.19–0.68). A port of quality 11 itself to CUDA gives
+  the CPU's streams byte for byte at about 2k pages a second; an encoder as good as quality 11 on
+  the GPU would run at about what 32 CPU threads do. More CPUs across machines are the cheaper
+  route, since walks are independent.
+
+## Build speed
+
+- **Threads outside the search:** a `--steps 1` build of the nine examples takes 17.4 s in total
+  instead of 35.6 s, 1.5–2.7 s less on each 4K intro, with the same pages.
+  - *The shader passes:* most of their time was `wgsl_concrete`, which walked the whole module for
+    every expression it checked; gathered once per rewrite, INCENDIUM's passes take 0.4 s instead
+    of 2.1 s.
+  - *Compressed at once:* the script compressor's four variants, the WebGL alias candidates, the
+    local name starts and the written file's streams: 1.0–1.2 s less on the WebGL examples.
+  - *The consistent start and the polish:* `threads` improving moves are costed at once on the
+    current state and the first that improves is kept, a batch per kept move; the same moves are
+    kept as one at a time (byte-identical pages). Confirming them as a chain (each batch state with
+    the moves before it made) was slower: most improving moves are dropped once another is kept,
+    and 32 compressions at once take about 2.5 times as long each as one.
+  - *A stale page key fixed:* a move tried and undone left the state's page key at the undone
+    page, so a walk starting there took its first unchanged moves for changes. On the nine
+    examples at 10k steps only CORE CRITICAL changed (3858 to 3852 bytes, another walk won).
+- **Build settings** (2k steps from the 50k checkpoints, the median of 3, the same pages):
+  mimalloc 0.955 of the time, now the default allocator; PGO 0.958, `target-cpu=native` 0.983,
+  fat LTO 0.996, each against the system allocator.
+
 ## Packaging
 
 - **A separate script line before the stream**, with the payload offset and length baked in: 323
@@ -250,9 +293,7 @@ Measured and left out:
 
 - **The review's benchmarks** (17–19 December 2026, `tools/queue_run.sh` and `tools/arms_bench.py`;
   the noise is under [Comparing builds](#comparing-builds)):
-  - *Build settings* (2k steps from the 50k checkpoints, the median
-    of 3): mimalloc 0.955 of the time (now the default), PGO 0.958, `target-cpu=native` 0.983, fat LTO 0.996; the
-    same pages.
+  - *Build settings:* under [Build speed](#build-speed).
   - *core_critical's time* (`--debug profile`, 4k steps from the 100k checkpoint): 1.46× the
     time a candidate of highway_4k takes (Brotli 92% of both), while a fresh 200k build takes
     2.5× as long (1490 s against 575): the difference is mostly outside the walks' steps, in the

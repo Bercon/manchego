@@ -63,4 +63,4 @@ damped cost updates between passes (`zopfli_damping`), literal costs from the co
 with any of them, and `tools/encoder_probe.py` runs the experiments on the examples' unsearched pages and
 the final pages of checkpoints.
 
-Per-page encoder settings, our own encoder and GPU compression are in [FUTURE.md](FUTURE.md#brotli).
+Per-page encoder settings and our own encoder are in [FUTURE.md](FUTURE.md#brotli); the GPU prototype is in [EXPERIMENTS.md](EXPERIMENTS.md#brotli-encoder).
