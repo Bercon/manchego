@@ -214,10 +214,13 @@ for (i = 0, j = 44; i < mNumWords; i++) {
 }
 
 // The song as an audio element; it plays from the first click (browsers start audio only after a
-// user gesture), and its time drives the whole intro
+// user gesture). The intro's time is performance.now() from that click, not audio.currentTime:
+// currentTime moves in steps of the audio callback, so at high frame rates frames repeat a time,
+// and with it the path tracer's noise, which the temporal filter then can't average out
 audio = new Audio;
 audio.src = URL.createObjectURL(new Blob([wave], {type: `audio/wav`}));
-onclick = () => audio.play();
+start = 0;
+onclick = () => start = start || (audio.play(), performance.now());
 
 // F is the canvas from intro.html
 F.style.position = `fixed`;
@@ -305,14 +308,14 @@ with (gl) {
     outputs == 2 && /*@WEBGL*/.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2]);
   };
 
-  // A frame. frame counts the frames (from 5), last is the previous frame's music time
+  // A frame. frame counts the frames (from 5), last is the previous frame's time (0 until the click)
   frame = 4;
   last = 0;
   (render = () => {
     j = 0;
     // physics: from the other physics framebuffer into this one
     pass(programs[j++], (k = ++frame) % 2 + 7, [(frame + 1) % 2 * 3 + 21, (frame + 1) % 2 * 3 + 22],
-      [last, time = audio.currentTime], 1);
+      [last, time = start && (performance.now() - start) * .001], 1);
     // the scene into this frame's framebuffer, with the new sphere positions and velocities
     pass(programs[j++], frame % 6, [frame % 2 * 3 + 21, (frame - 1) % 2 * 3 + 21], [last, last = time], 2);
     // blur horizontally into framebuffer 6, then vertically back, multiplied with the albedo

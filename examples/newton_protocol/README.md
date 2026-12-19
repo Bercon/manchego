@@ -39,8 +39,12 @@ for Manchego:
   call, `ge("EXT_color_buffer_float")`, throws. Manchego checks the aliases against the recorded
   WebGL 2 orders. The project uses `opt.webgl_aliases.mode: chrome_firefox_safari`, which came out the
   same size as `chrome_firefox`.
-* **The music starts on the first click** (`onclick = () => audio.play()`). The release played it
-  at once, which browsers now block until the user interacts with the page.
+* **The music starts on the first click, and `performance.now()` from that click is the clock.**
+  The release played the music at once, which browsers now block until the user interacts with the
+  page. It also took the time from `audio.currentTime`, which moves in steps of the audio callback
+  (about 10 ms), so at high frame rates frames repeat a time and with it the path tracer's noise:
+  the six frames the post averages then hold the same blotches for a few frames before they jump.
+  The 2019 capture rendered to disk with exactly 1/60 s a frame and had none of that.
 * **The second blur runs again.** It draws this frame's lighting while sampling this frame's albedo.
   The release drew into the scene's framebuffer, which has the albedo attached, and today's WebGL 2
   calls that a feedback loop and skips the draw (INVALID_OPERATION every frame), even with that

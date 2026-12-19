@@ -1,4 +1,4 @@
-// The path tracer: 4 samples a pixel, 4 bounces, the spheres from the physics texture A (and
+// The path tracer: 6 samples a pixel, 4 bounces, the spheres from the physics texture A (and
 // their velocities from B). outLight: lighting and a reflection id, outMotion: screen space motion, outAlbedo: albedo
 layout(location = 0) out vec4 outLight; // Lighting
 layout(location = 1) out vec4 outMotion; // Velocity
@@ -192,10 +192,7 @@ void main() {
 
             // PREP NEXT RAY DIRECTION
 
-            // The first glossy hit's material goes into outAlbedo instead, which the second blur
-            // multiplies in, so the blur smooths the lighting and not the texture
-            if (floatVar <= 0. || foundDiffuse > 0)
-                tint *= material;
+            // tint *= material;
             rayD = reflect(rayD, hitNormal);
             if (floatVar > 0.) {
                 // Use first non 0.0 glossy hit to get albedo
@@ -206,6 +203,8 @@ void main() {
                     if (outLight.w < 1.) { // Pick first reflect ID we can create
                         outLight.w = float(reflectedObjectId) + .8 - floatVar * .8;
                     }
+                } else {
+                    tint *= material;
                 }
                 vec2 u = hash23(seed * (vec3(j+1, bounce+1, 1)));
                 vec3 x = normalize(vec3(hitNormal.y, -hitNormal.x, 0));
@@ -213,6 +212,8 @@ void main() {
                     + mat3(x, cross(hitNormal,x), hitNormal)
                         * vec3(sqrt(u.x) * vec2(cos(6.283184 * u.y), sin(6.283184 * u.y)), sqrt(1. - u.x))
                         , floatVar));
+            } else {
+                tint *= material;
             }
 
             // LIGHTS
