@@ -95,8 +95,6 @@ In order, the most promising per hour of work first:
   improved lost the walks' depth ([EXPERIMENTS.md](EXPERIMENTS.md#search-algorithms), focused
   polish rounds); a cheaper round would need to know which moves a kept one changes. The walking
   itself can't use more threads than its queue.
-- **PGO and `target-cpu=native` with mimalloc:** 4.2% and 1.7% on top of the system allocator,
-  untested on top of mimalloc.
 
 ## Features
 
