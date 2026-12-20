@@ -294,6 +294,17 @@ Measured and left out:
   shares under [BROTLI.md](BROTLI.md#what-else-was-measured)), so a margin of 16 would take about
   20% off the walks' Brotli time, 32 about 10–12%. Without lost acceptances a walk takes the same
   steps, so its pages stay the same; mature walks at 32 bits lost none.
+  - *Most losses came from stale pairs.* A state polished or resumed keeps the estimate and cost
+    of an earlier page, so its children were predicted from further away (1% of the mature
+    candidates, 16% of the fresh; the lower tail 26 and 124 bits instead of 12 and 36). With
+    the parent's own pair (its cost equal to the walk's current cost), a margin of 16 bits stops
+    35% of mature candidates losing 1 acceptance of 4151, 24 bits 27% losing none; on the fresh
+    walks' first 2k steps 16 bits stops 25% losing 28 of 8956 (2 improvements), 24 bits 19%
+    losing 9 (2), 32 bits 14% losing 2. The step counts restart after each mid-walk polish;
+    the losses are not in the first steps of a walk.
+  - *A margin growing with the estimate's change* (16 bits plus 0.2 of its size) halved the
+    fresh walks' losses at 16 bits (14) for 5% fewer stops, and changed nothing on mature walks:
+    bigger changes are predicted worse only early on.
 - **A fixed Zopfli cost model** (one pass from a model fitted to the walk's state instead of three,
   fitted at each mid-walk polish): ranks 100 moves of 3 walks at Spearman 0.12–0.72 against the
   real cost on the seven 4K intros (below 0.4 on five), at half the time. Not benchmarked in the walks.
