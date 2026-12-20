@@ -10,6 +10,35 @@ A size-optimizing packer for WebGL 1, WebGL 2 and WebGPU intros. It takes an int
    - Alternative ways to write an expression, swizzle letters and WebGL method aliases
 3. **Report.** Each build writes `<name>_report.html`, which shows where the bytes go: the packed page coloured by the bits Brotli spends on each byte, its copies and dictionary words, each piece linked back to your source files. It shows what compresses well and what is worth rewriting.
 
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"lineColor": "#8a8a8a", "dropShadow": "drop-shadow(0 2px 3px rgba(0,0,0,0.3))", "useGradient": false}, "flowchart": {"wrappingWidth": 400}}}%%
+flowchart TD
+    subgraph M["<b>Manchego</b>"]
+        HMIN("<b>Simple minification</b>")
+        JMIN("<b>Advanced minification</b>")
+        SMIN("<b>Advanced minification</b>")
+        OPT("<b>Unified optimization &amp;<br>Brotli compression</b>")
+        HMIN & JMIN & SMIN --> OPT
+    end
+    HTML("<b>HTML</b>") --> HMIN
+    JS("<b>JavaScript</b>") --> JMIN
+    SH("<b>Shaders</b>") --> SMIN
+    OPT --> OUT("<b>Compressed entry</b>")
+    OPT --> REP("<b>Report</b>")
+
+    classDef html fill:#e98044,fill-opacity:0.12,stroke:#d9662a,stroke-width:2px,rx:10px,ry:10px,color:#d9662a
+    classDef js fill:#79c0ff,fill-opacity:0.12,stroke:#3b8fd9,stroke-width:2px,rx:10px,ry:10px,color:#3b8fd9
+    classDef shader fill:#c3a6ff,fill-opacity:0.12,stroke:#9a7ae0,stroke-width:2px,rx:10px,ry:10px,color:#9a7ae0
+    classDef core fill:#a87802,fill-opacity:0.12,stroke:#d19a00,stroke-width:2px,rx:10px,ry:10px,color:#d19a00
+    classDef out fill:#9fcf8a,fill-opacity:0.12,stroke:#5fa84a,stroke-width:2px,rx:10px,ry:10px,color:#5fa84a
+    class HTML,HMIN html
+    class JS,JMIN js
+    class SH,SMIN shader
+    class OPT core
+    class OUT,REP out
+    style M fill:#a87802,fill-opacity:0.0,stroke:#d19a00,stroke-width:1px,color:#d19a00,rx:14px,ry:14px
+```
+
 
 ## Getting started
 
