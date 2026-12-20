@@ -277,6 +277,7 @@ fn run(args: Args) {
     }
     let encoder = project.brotli;
     ok(compress::set_encoder(encoder));
+    manchego::search::polish::set_focus(project.experimental.polish_focus);
     if encoder != compress::Encoder::default() {
         manchego::note!("Brotli: {encoder} (default: {})", compress::Encoder::default());
     }

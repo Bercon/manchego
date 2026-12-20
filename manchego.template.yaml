@@ -238,6 +238,10 @@ experimental:
     # The share randomized in a strain, above 0 and at most 1. 0: 1 / strains.
     strain_share: 0
 
+    # After a polish round that keeps moves, the next rounds try only the moves that came within
+    # this many bits of improving, until one keeps nothing; then every move again. 0: off.
+    polish_focus: 0
+
 # manchego --export DIR or --video FILE: record the built intro in Chrome, a frame at a time on a
 # virtual clock.
 export:
