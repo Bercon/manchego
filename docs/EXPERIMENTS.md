@@ -316,10 +316,11 @@ Measured and left out:
   fat LTO 0.996, each against the system allocator.
 - **PGO and `target-cpu=native` on top of mimalloc** (2k steps from today's 50k checkpoints, seed 0,
   the eight examples whose checkpoints fit, the median of 3, the same pages in every arm):
-  `target-cpu=native` 0.981 of the time, PGO 0.969, both 0.961, each faster on all eight. Not
-  the default: a native build runs only on CPUs like the one that built it, and PGO needs a
-  training run with an instrumented build, which was 20–50 times slower on 32 threads (1k steps
-  of core_critical took 26 minutes) for about 3% less time.
+  `target-cpu=native` 0.981 of the time, PGO 0.969, both 0.961, each faster on all eight.
+  **`target-cpu=native` is now the default** (.cargo/config.toml): Manchego is shipped as source
+  and built where it runs; binaries for other machines would need a generic target. PGO is not:
+  it needs a training run with an instrumented build, which was 20–50 times slower on 32
+  threads (1k steps of core_critical took 26 minutes), for about 3% less time.
 
 ## Packaging
 

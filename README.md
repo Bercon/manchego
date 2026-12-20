@@ -20,6 +20,8 @@ Build Manchego and then the minimal example:
 cargo run --release -- examples/minimal
 ```
 
+The build is for your own CPU (`target-cpu=native` in [.cargo/config.toml](.cargo/config.toml)), so the binary may not run on other machines. To build one that will, set `RUSTFLAGS="-C target-cpu=x86-64-v2"`.
+
 This produces four main outputs to `examples/minimal/build/` (see them online: [run it](https://bercon.github.io/manchego/minimal/minimal_uncompressed.html), [its report](https://bercon.github.io/manchego/minimal/minimal_report.html)):
 * `minimal.cmd` - The final entry, double-click it on Windows and the intro opens in the default browser.
 * `minimal_uncompressed.html` - The page without Brotli compression and bootstrap. Drag'n'drop to browser.

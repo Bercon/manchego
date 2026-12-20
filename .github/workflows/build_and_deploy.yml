@@ -27,6 +27,9 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # a generic CPU instead of .cargo/config.toml's target-cpu=native: rust-cache restores builds
+  # made on other runners, whose CPUs may have instructions this one lacks
+  RUSTFLAGS: -C target-cpu=x86-64-v2
   WALKS: 8
 
 jobs:
