@@ -1,6 +1,6 @@
 # <img src="assets/logo/manchego-128.webp" width="48" height="42" alt=""> Manchego
 
-A size-optimizing packer for WebGL 1, WebGL 2 and WebGPU intros. It takes an intro's HTML page, its JavaScript and its shaders (GLSL fragment shaders, or WGSL for WebGPU) and writes the smallest self-extracting file it can find: a Brotli-compressed page behind a one-line Windows `.cmd` bootstrap. Made for 1 and 4 KB intros, where every byte counts and a few minutes (or hours) of search are well spent. This works in three stages:
+A size-optimizing packer for WebGL 1, WebGL 2 and WebGPU intros. It takes an intro's HTML page, its JavaScript and its shaders and writes the smallest self-extracting file it can find: a Brotli-compressed page behind a one-line Windows `.cmd` bootstrap. Made for 1 and 4 KB intros, where every byte counts and a few minutes (or hours) of search are well spent. This works in three stages:
 
 1. **Minification.** Comments, whitespace and dead code are removed: unused functions and variables, branches that can never run, code after `return`. Constants are folded, functions called once are inlined, and the HTML, JavaScript and shaders are minified.
 2. **Search the whole page against Brotli.** Shorter source isn't always smaller once compressed: a repeated pattern can cost less than a unique shorter one. So the remaining choices are made together across the HTML, the script and every shader, each measured by compressing the entire page:
@@ -36,14 +36,14 @@ How the `.cmd` file works (details in [docs/BOOTSTRAP.md](docs/BOOTSTRAP.md)):
 
 Optionally you can skip the bootstrapping and just get the `.html.br` file that can be served via web server or bundled launcher.
 
-The `<name>_report.html` is an interactive view into how the compression works. You can see how many **bits** each character takes after Brotli compression, pretty print the minified sources, map everything back to original source code, search the Brotli dictionary, and more! This is your number one tool when trying to find out what is eating all the bytes.
+The `<name>_report.html` is an interactive view into how the compression works. You can see how many **bits** each character takes after Brotli compression, pretty print the minified output, map everything back to original source code, search the Brotli dictionary, and more! This is your number one tool when trying to find out what is eating all the bytes.
 
-In addition to your source files containing html, javascript and shader code, you need one more file, `manchego.yaml`, that tells Manchego how to build your intro. [manchego.template.yaml](manchego.template.yaml) has most options explained. The `minimal` example has a simpler one that's enough to get started: [examples/minimal/manchego.yaml](examples/minimal/manchego.yaml).
+To configure how Manchego builds your intro, you'll need `manchego.yaml` configuration file. [manchego.template.yaml](manchego.template.yaml) has most options explained. The `minimal` example has a simpler one that's enough to get started: [examples/minimal/manchego.yaml](examples/minimal/manchego.yaml).
 
-Values you want to change in one place, such as the resolution, go in `parameters.yaml`: Manchego replaces them in your sources at build time. See [parameters.template.yaml](parameters.template.yaml).
+Optionally, if you want basic templating of values that are used in multiple places, you can add `parameters.yaml`: Manchego replaces them in your sources at build time. See [parameters.template.yaml](parameters.template.yaml).
 
 The search takes as long as you want:
-* `--no-search`: seconds, while you work on the intro.
+* `--no-search`: seconds, while you work on the intro. Minimizes intro and compresses it, skips finding optimal parameter names etc.
 * `--steps 20k` (the default): a good build in a minute or two.
 * `--steps 200k` and up: the last bytes, for the release.
 
@@ -61,7 +61,7 @@ The page is compressed with Brotli, which browsers decode natively. Quality 11 i
 
 `--video intro.mp4` records the built intro in Chrome or Edge and encodes it with ffmpeg. `--export DIR` writes PNG frames and a WAV instead. Resolution, fps and duration are in the project's `export:` section ([docs/SETTINGS.md](docs/SETTINGS.md#export)).
 
-The export doesn't run in real time. Each frame is rendered on a virtual clock, so the same build gives the same video every time, even when the intro is too heavy for real time. The clock is rounded as Chrome rounds it, but real playback still differs: frame pacing, audio latency, and speech synthesis, which isn't recorded at all. Use the export for previews. For the release video, capture the intro running in real time using tools such as [OBS Studio](https://obsproject.com).
+The export doesn't run in real time. Each frame is rendered on a virtual clock, so the same build gives the same video every time, even when the intro is too heavy for real time. The Audio clock is rounded as Chrome rounds it, but real playback still differs: frame pacing, audio latency, and speech synthesis, which isn't recorded at all. Use the export for previews. For the release video, capture the intro running in real time using tools such as [OBS Studio](https://obsproject.com).
 
 
 ## Results

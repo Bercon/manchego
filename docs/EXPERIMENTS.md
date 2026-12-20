@@ -269,6 +269,12 @@ Measured and left out:
   same streams, 3.8 to 1.6 MB written a call on incendium, but no measurable time (1.005 of the
   time, 2k steps from the 50k checkpoints). Kept, as it changes no stream
   ([BROTLI.md](BROTLI.md), vendor/brotli/MANCHEGO.md).
+- **A smaller H10 bucket table** (2^14 or 2^12 buckets instead of 2^17, 512 KB, for pages of a
+  few KB): the same streams down to 2^10 (`brotli_probe streams`, 2574 streams; 2^8 changes
+  newton_protocol's, as the tree depth limit starts to bind), but no measurable time: 0.991 and
+  0.999 of the time (2k steps from the 50k checkpoints, eight examples, the median of 3; a
+  single example varies 1–2% between runs). The table's cache misses are not what a call waits
+  on. Not kept.
 - **A fixed Zopfli cost model** (one pass from a model fitted to the walk's state instead of three,
   fitted at each mid-walk polish): ranks 100 moves of 3 walks at Spearman 0.12–0.72 against the
   real cost on the seven 4K intros (below 0.4 on five), at half the time. Not benchmarked in the walks.
