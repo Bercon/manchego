@@ -347,7 +347,28 @@ Measured and left out:
   over the first 30k, so its 200k builds took 2.5× highway_4k's time. Today's build walks at a
   steady 20 s per 5k steps (1.36× highway_4k, as its page's Brotli calls are), and its checkpoints
   are as fast. Its pages were unaffected; only the timings of the checkpointed builds were.
-- **Build settings** (2k steps from the 50k checkpoints, the median of 3, the same pages):
+- **Early stop: a rejected candidate's Brotli call stops after Zopfli pass 1**
+  ([search.early_stop](SETTINGS.md#searchearly_stop), measured offline under
+  [Brotli encoder](#brotli-encoder)). Each state keeps its pass-1 estimate and cost; a candidate is
+  predicted as its parent's cost plus the difference of their estimates, and stopped when that is
+  above the walk's threshold (the larger of DLAS's max and the current cost; in the polish and the
+  mildest ascent, the best) by the margin. A stopped page is cached as stopped, and answers a
+  later lookup only when its estimate is above that lookup's bound too, so a page's cost doesn't
+  depend on the cache. Fresh 10k builds of seven examples, seeds 0 and 100, 14 builds an arm:
+
+  | Margin | Build time | Final page vs off (smaller / larger) | Mean walk vs off |
+  |---:|---:|---|---|
+  | off | 1262 s | 53 316 bytes | |
+  | 24 bits | 1074 s (0.85) | −8 (8 / 4) | −3.7 |
+  | 16 bits | 1007 s (0.80) | −29 (9 / 5) | −13.8 |
+  | 8 bits | 903 s (0.72) | −12 (7 / 6) | −14.8 |
+
+  At the same steps no margin made the pages bigger (none of the differences significant), so the
+  fastest wins at equal time: **8 bits is the default.** It loses about 1% of a fresh walk's
+  acceptances and under 0.1% of a mature one's (offline, above). On highway_4k resumed from 50k
+  for 2k steps, stopping in the walks alone saved 4% of the build (10% of calls stopped), in the
+  polish too 21% (53%), and caching stopped pages 28% (the cache hits back to 16%).
+ from the 50k checkpoints, the median of 3, the same pages):
   mimalloc 0.955 of the time, now the default allocator; PGO 0.958, `target-cpu=native` 0.983,
   fat LTO 0.996, each against the system allocator.
 - **PGO and `target-cpu=native` on top of mimalloc** (2k steps from today's 50k checkpoints, seed 0,

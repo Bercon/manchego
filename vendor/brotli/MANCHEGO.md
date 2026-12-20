@@ -43,3 +43,14 @@ quality-11 call on the example pages, 14-17% off a build.
 on: counts of the bytes the encoder fills itself (the H10 bucket table, the Zopfli nodes), which
 `compress::alloc_stats` adds to what the pool hands out (`brotli_probe alloc`); and the hints the
 encoder gives its allocator (`Want`), with a test mode that poisons what it asked unzeroed.
+
+## Stopping early
+
+`manchego::stop_begin(bound)` before a call and `stop_end()` after it turn on an early stop for
+that thread's next call. After the first Zopfli pass (`BrotliCreateHqZopfliBackwardReferences`,
+`hq.rs`) the shortest path's cost is added up; when the call's sum passes the bound, the
+remaining passes are skipped and `WriteMetaBlockInternal` (`encode.rs`) stores the metablock
+uncompressed. `stop_end` returns the pass-1 estimate and whether the call stopped: manchego
+counts a stopped page as rejected and never uses its stream. With no bound (the default, and
+every call of the written file) the streams are the crate's byte for byte, checked with
+`brotli_probe streams`. `ZopfliIterate` returns the path's cost besides its commands.

@@ -402,17 +402,23 @@ pub struct SearchConfig {
     /// smallest kept when it beats the polish; 0 off; None: MILDEST_ASCENT_WIDE with the wide
     /// polish, MILDEST_ASCENT otherwise
     pub mildest_ascent: Option<usize>,
+    /// the early stop's margin in bits (0: off): a candidate's Brotli call stops after the
+    /// optimal parse's first pass when its cost, predicted from its parent's, is this far above
+    /// what the walk would accept
+    pub early_stop: usize,
 }
 
 /// The mildest ascent's moves by default (search.mildest_ascent unset): 10 after the quick polish,
 /// 20 after the wide one, where the ten more cost about 5 s a build and took 19 bytes off 54
 /// polished 200k pages (none bigger).
 pub const MILDEST_ASCENT: usize = 10;
+/// The early stop's margin by default (search.early_stop), in bits.
+pub const EARLY_STOP: usize = 8;
 pub const MILDEST_ASCENT_WIDE: usize = 20;
 
 impl Default for SearchConfig {
     fn default() -> SearchConfig {
-        SearchConfig { steps: Steps::Count(20_000), seed: 0, walks: None, queue: 4, threads: None, polish: Polish::Auto, mildest_ascent: None }
+        SearchConfig { steps: Steps::Count(20_000), seed: 0, walks: None, queue: 4, threads: None, polish: Polish::Auto, mildest_ascent: None, early_stop: EARLY_STOP }
     }
 }
 

@@ -33,6 +33,10 @@ pub trait CostFn: Send + Sync {
         let _ = parent;
         Some(self.cost(state))
     }
+    /// The early stop's margin in bits (search.early_stop; 0: off, as for costs without it).
+    fn stop_margin(&self) -> usize {
+        0
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -72,6 +76,10 @@ pub struct Options {
     /// a move whose page is its parent's is drawn again (from the same seeded generator), up to
     /// this many times (3: about a fifth of the moves change nothing); 0: costed as it is
     pub remutate: usize,
+    /// the early stop's margin in bits (search.early_stop; 0: off): a candidate's Brotli call
+    /// stops after the optimal parse's first pass when its cost predicted from the parent's is
+    /// this far above what the walk accepts
+    pub early_stop: usize,
     /// restarts regroup the locals by clones (search::clones), each with a seed of its own:
     /// every other fresh restart, and the first strain of each round
     pub clone_names: bool,
@@ -113,6 +121,7 @@ impl Default for Options {
             progress: true,
             stats: false,
             remutate: 3,
+            early_stop: 0,
             restart: 0,
             strains: 0,
             strain_share: 0.0,
@@ -164,7 +173,9 @@ impl Rule {
 
 // ---------------------------------------------------------------- worker pool
 
-type Task = (u64, Arc<SearchState>, Option<u64>);
+/// (ticket, parent, seed: None to cost the parent itself, the early stop's bound: the cost above
+/// which the walk would reject the candidate anyway, plus the margin)
+type Task = (u64, Arc<SearchState>, Option<u64>, Option<usize>);
 /// (ticket, state, cost, the move made: None for a state costed as it was)
 type Done = (u64, Box<SearchState>, usize, Option<MoveKind>);
 
@@ -191,11 +202,14 @@ impl Pool {
                 let cost = cost.clone();
                 std::thread::spawn(move || loop {
                     let task = rx.lock().unwrap().recv();
-                    let Ok((ticket, parent, seed)) = task else { return };
+                    let Ok((ticket, parent, seed, bound)) = task else { return };
+                    // the early stop: predicted from the parent, the candidate's cost is the
+                    // parent's plus the difference of their first-pass estimates
+                    let stop = bound.map_or(f64::INFINITY, |b| crate::search::stop_bound(&parent, b, cost.stop_margin()));
                     let mut child = time(Step::Clone, || Box::new((*parent).clone()));
                     let mut kind = None;
                     let mut c = None;
-                    if let Some(seed) = seed {
+                    crate::search::with_stop_bound(stop, || if let Some(seed) = seed {
                         let mut rand = Rng::new(seed);
                         let draw = |rand: &mut Rng| -> (Box<SearchState>, MoveKind) {
                             let mut child = time(Step::Clone, || Box::new((*parent).clone()));
@@ -214,7 +228,7 @@ impl Pool {
                             (child, kind) = (ch, Some(k));
                             c = cost.cost_if_changed(&mut child, parent.page_key);
                         }
-                    }
+                    });
                     drop(parent);
                     let c = c.unwrap_or_else(|| cost.cost(&mut child));
                     if tx.send((ticket, child, c, kind)).is_err() {
@@ -250,9 +264,9 @@ struct Queue<'p> {
 }
 
 impl Queue<'_> {
-    fn put(&mut self, parent: &Arc<SearchState>, mutate: bool) {
+    fn put(&mut self, parent: &Arc<SearchState>, mutate: bool, bound: Option<usize>) {
         let seed = mutate.then(|| self.rand.next_u64());
-        self.pool.submit((self.next, parent.clone(), seed));
+        self.pool.submit((self.next, parent.clone(), seed, bound));
         self.order.push_back(self.next);
         self.next += 1;
     }
@@ -294,9 +308,9 @@ pub fn run(state: SearchState, pool: &Pool, o: &Options) -> Run {
     // per move kind: (tries, accepted at <= cost (equal = 1/2), improvements, equal cost)
     let mut stats = [(0usize, 0f64, 0usize, 0usize); MoveKind::COUNT];
     let init = Arc::new(state);
-    q.put(&init, false);
+    q.put(&init, false, None);
     for _ in 0..o.queue_length {
-        q.put(&init, true);
+        q.put(&init, true, None);
     }
     let (first, cost, _) = q.get();
     let first = Arc::new(*first);
@@ -337,7 +351,10 @@ pub fn run(state: SearchState, pool: &Pool, o: &Options) -> Run {
             best_cost = cand_cost;
             last_improved = g;
         }
-        q.put(&current, true);
+        // the early stop: a candidate costing more than both DLAS's max and the current cost is
+        // rejected, so its Brotli call may stop once it is predicted that far plus the margin
+        let bound = Some(rule.cost_max.max(rule.current) as usize);
+        q.put(&current, true, bound);
         let cur = rule.current as usize;
         if improved || g % 50 == 49 {
             history.push((g + 1, best_cost, cur));

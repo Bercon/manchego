@@ -2142,14 +2142,17 @@ where
         WriteEmptyLastBlocksInternal(params, storage_ix, storage);
         return true;
     }
-    if !should_compress(
-        data,
-        mask,
-        last_flush_pos,
-        bytes,
-        num_literals,
-        num_commands,
-    ) {
+    // Manchego: a call stopped early (manchego::stop_begin) stores the cheapest metablock
+    if crate::enc::manchego::stopped()
+        || !should_compress(
+            data,
+            mask,
+            last_flush_pos,
+            bytes,
+            num_literals,
+            num_commands,
+        )
+    {
         dist_cache[..4].clone_from_slice(&saved_dist_cache[..4]);
         if store_uncompressed_meta_block(
             alloc,

@@ -153,3 +153,61 @@ pub(crate) fn free_filled<A: crate::memory::Allocator<u32>>(m: &mut A, mem: A::A
     FREEING_FILLED.with(|f| f.set(None));
     let _ = value;
 }
+
+/// Manchego: an early stop. Between `stop_begin` and `stop_end` on this thread, the optimal
+/// parse sums its first pass's cost estimates (the shortest path's cost, in bits, of each piece);
+/// once the sum passes the bound, the parse skips its other passes and the metablock is stored
+/// uncompressed, so the call is cheap and its stream useless: the caller only learns it is over.
+/// Outside `stop_begin`/`stop_end` nothing is summed and nothing stops, so the streams are stock's.
+#[derive(Clone, Copy)]
+struct Stop {
+    bound: f64,
+    pass1: f64,
+    stopped: bool,
+}
+
+#[cfg(feature = "std")]
+std::thread_local! {
+    static STOP: core::cell::Cell<Option<Stop>> = const { core::cell::Cell::new(None) };
+}
+
+/// Starts summing the first passes' estimates on this thread; stops past `bound` (infinity:
+/// never).
+pub fn stop_begin(_bound: f64) {
+    #[cfg(feature = "std")]
+    STOP.with(|s| s.set(Some(Stop { bound: _bound, pass1: 0.0, stopped: false })));
+}
+
+/// Ends it: the first passes' summed estimate, and whether the call stopped.
+pub fn stop_end() -> (f64, bool) {
+    #[cfg(feature = "std")]
+    return STOP.with(|s| s.take()).map_or((0.0, false), |s| (s.pass1, s.stopped));
+    #[cfg(not(feature = "std"))]
+    (0.0, false)
+}
+
+/// A first pass ended at this estimate: whether to stop.
+#[inline]
+pub(crate) fn first_pass(_cost: f64) -> bool {
+    #[cfg(feature = "std")]
+    return STOP.with(|s| match s.get() {
+        Some(mut st) => {
+            st.pass1 += _cost;
+            st.stopped |= st.pass1 > st.bound;
+            s.set(Some(st));
+            st.stopped
+        }
+        None => false,
+    });
+    #[cfg(not(feature = "std"))]
+    false
+}
+
+/// Whether the call has stopped (its metablocks are stored uncompressed).
+#[inline]
+pub(crate) fn stopped() -> bool {
+    #[cfg(feature = "std")]
+    return STOP.with(|s| s.get().is_some_and(|st| st.stopped));
+    #[cfg(not(feature = "std"))]
+    false
+}

@@ -225,10 +225,13 @@ fn descend_last(state: &mut SearchState, cost: &dyn CostFn, threads: usize, wide
             ms.extend(pairs);
         }
         let base = &*state;
+        // the early stop: a move only matters at or below `best`, and the mildest ascent takes
+        // the least worsening, so moves predicted far above it needn't be finished (STOPPED)
+        let stop = crate::search::stop_bound(base, best, cost.stop_margin());
         let costs = par_map(&ms, threads, |mv| {
             let mut s = base.clone();
             match try_apply(&mut s, mv.clone()) {
-                Some(_) => cost.cost(&mut s),
+                Some(_) => crate::search::with_stop_bound(stop, || cost.cost(&mut s)),
                 None => usize::MAX,
             }
         });
@@ -255,9 +258,10 @@ fn keep_improving(state: &mut SearchState, cost: &dyn CostFn, threads: usize, ms
     while !rest.is_empty() {
         let n = rest.len().min(threads.max(1));
         let base = &*state;
+        let stop = crate::search::stop_bound(base, best, cost.stop_margin());
         let tried = par_map(&rest[..n], threads, |&k| {
             let mut s = base.clone();
-            try_apply(&mut s, ms[k].clone()).map(|_| (cost.cost(&mut s), s))
+            try_apply(&mut s, ms[k].clone()).map(|_| (crate::search::with_stop_bound(stop, || cost.cost(&mut s)), s))
         });
         let first = tried.into_iter().enumerate().find_map(|(i, t)| t.filter(|(c, _)| *c < best).map(|(c, s)| (i, c, s)));
         match first {

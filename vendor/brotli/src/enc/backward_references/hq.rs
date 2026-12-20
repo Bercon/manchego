@@ -1403,7 +1403,7 @@ fn ZopfliIterate<AllocF: Allocator<floatX>>(
     num_matches: &[u32],
     matches: &[u64],
     nodes: &mut [ZopfliNode],
-) -> usize {
+) -> (usize, floatX) {
     let max_zopfli_len: usize = MaxZopfliLen(params);
     let mut queue: StartPosQueue;
     let mut cur_match_pos: usize = 0usize;
@@ -1468,7 +1468,16 @@ fn ZopfliIterate<AllocF: Allocator<floatX>>(
         }
         i = i.wrapping_add(1);
     }
-    ComputeShortestPathFromNodes(num_bytes, nodes)
+    // Manchego: the shortest path's cost (bits, by this pass's model), for the early stop
+    let mut end = num_bytes;
+    while (nodes[end].dcode_insert_length & 0x07ff_ffff) == 0 && nodes[end].length == 1 {
+        end = end.wrapping_sub(1);
+    }
+    let cost = match nodes[end].u {
+        Union1::cost(c) => c,
+        _ => 0.0,
+    };
+    (ComputeShortestPathFromNodes(num_bytes, nodes), cost)
 }
 
 pub fn BrotliCreateHqZopfliBackwardReferences<
@@ -1765,7 +1774,7 @@ where
             {
                 *i = *j;
             }
-            *num_commands = num_commands.wrapping_add(ZopfliIterate(
+            let (iterated, path_cost) = ZopfliIterate(
                 num_bytes,
                 position,
                 ringbuffer,
@@ -1779,7 +1788,8 @@ where
                 num_matches.slice(),
                 matches.slice(),
                 nodes.slice_mut(),
-            ));
+            );
+            *num_commands = num_commands.wrapping_add(iterated);
             BrotliZopfliCreateCommands(
                 num_bytes,
                 position,
@@ -1791,6 +1801,10 @@ where
                 commands,
                 num_literals,
             );
+            // Manchego: past the caller's bound after the first pass, the other passes are skipped
+            if i == 0 && crate::enc::manchego::first_pass(path_cost as f64) {
+                break;
+            }
         }
         model.cleanup(alloc);
         <Alloc as Allocator<floatX>>::free_cell(alloc, old_literals);

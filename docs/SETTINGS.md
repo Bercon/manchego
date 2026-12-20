@@ -13,7 +13,7 @@ All of manchego's settings in one place: the keys of the project file (`manchego
 - [source](#source): `substituted_letters`, `names`, `webgl_context`, `js_pure_calls`
 - [opt](#opt): `js.*`, `html.minify`, `skip_passes`, `skip_moves`, `keep_short_names`, `short_name_release`, `group_local_names`, `local_group_moves`, `clone_names`, `literal_spellings`, `webgl_aliases`
 - [brotli](#brotli): `zopfli_passes`, `zopfli_candidates`, `refine_iterations`; the experiments `splitter_rounds`, `splitter_seed`, `keep_best_pass`, `zopfli_damping`, `context_literal_costs`, `context_map_search`
-- [search](#search): `steps`, `seed`, `walks`, `queue`, `threads`, `polish`, `mildest_ascent`
+- [search](#search): `steps`, `seed`, `walks`, `queue`, `threads`, `polish`, `mildest_ascent`, `early_stop`
 - [experimental](#experimental): `restart`, `strains`, `strain_share`
 - [export](#export): the `export` section, `--export`, `--video`, `--audio`, `--no-audio`, `--export-frames`, `--headed`, `--chrome`
 - [parameters.yaml](#parametersyaml): `constants`, `tokens`
@@ -457,6 +457,12 @@ On the nine examples at the default steps (seed 0), `wide` came to 111 bytes sma
 Default unset: 10 after the quick polish, 20 after the wide one; `0` turns it off. After the polish, a step uphill and down again. The polish ends where no single change helps. Of the single changes its last round tried, the 10 (or 20) that worsen the page least are each made alone, and each is followed by the quick polish: first with the changed part held, then everything. The smallest result is kept when it beats the polish; otherwise the polish's page stays. It is deterministic, so the rebuild command gives the same page.
 
 From the polished 200k-step builds of the nine examples (three seeds) it took 29 bytes off the 27 pages: smaller on 9, the same on 18, bigger on none, at about a fifth more polish time. On fresh 20k builds (three seeds) it took off 5 bytes (smaller on 8, bigger on 1) at 6% more build time. With the wide polish 20 moves are the default: on 54 polished 200k pages (two sets of checkpoints, three seeds each) they took 19 bytes more off than 10 (smaller on 10, bigger on none) for about 5 s more a build, under 1% of a 200k build ([EXPERIMENTS.md](EXPERIMENTS.md)). The build log lists the moves and their costs.
+
+### `search.early_stop`
+
+Default `8`; `0` turns it off. A candidate's Brotli call stops after the first of its three parse passes when the cost it predicts is this many bits above what the walk would accept (in the polish, above the best so far). The prediction is the parent's cost plus the difference of the two pages' pass-1 estimates. A stopped candidate is rejected, as it almost always would be anyway, and the walk goes on to the next.
+
+It changes the result, slightly: a few accepted moves are lost, about 1 in 100 early in a build and under 1 in 1000 later. On fresh 10k builds of seven examples (two seeds), 8 bits took 28% off the build time, 16 bits 20% and 24 bits 15%, and at the same steps every margin's pages were as small as without it (the differences within the noise). The polish and the mildest ascent stop candidates too ([EXPERIMENTS.md](EXPERIMENTS.md#build-speed)). Command line: `--search.early_stop N`.
 
 ## experimental
 

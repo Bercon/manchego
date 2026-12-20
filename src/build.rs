@@ -199,6 +199,7 @@ impl SearchSetup {
             modes,
             cache: cache.then(CostCache::default),
             bits: false,
+            early_stop: 0,
         }
     }
 }
@@ -281,6 +282,7 @@ pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o:
     // the search and the polish cost in bits, the stream's last byte without its padding: finer
     // than bytes, so fewer moves are neutral (docs/EXPERIMENTS.md)
     search_cost.bits = true;
+    search_cost.early_stop = o.search.early_stop;
     let unit = 8;
     let search_cost = Arc::new(search_cost);
     // the polish costs as the search does, generic mode only (it wins on every example; the
@@ -389,11 +391,13 @@ pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o:
     if c.lookups > 0 {
         let distinct = c.lookups - c.hits;
         crate::note!(
-            "Cost cache: {} of {} pages costed before ({:.0}%; {:.0}% the parent's own), {distinct} compressed, {:.0} distinct pages/s",
+            "Cost cache: {} of {} pages costed before ({:.0}%; {:.0}% the parent's own), {distinct} compressed ({} stopped early, {:.0}%), {:.0} distinct pages/s",
             c.hits,
             c.lookups,
             100.0 * c.hits as f64 / c.lookups as f64,
             100.0 * c.parent_hits as f64 / c.lookups as f64,
+            c.stopped,
+            100.0 * c.stopped as f64 / distinct.max(1) as f64,
             distinct as f64 / r.seconds.max(1e-9)
         );
     }
@@ -515,6 +519,7 @@ pub fn search_options(project: &Project) -> SearchOptions {
     o.strain_share = x.strain_share;
     o.wide_polish = s.polish.wide(s.steps);
     o.auto_polish = s.polish == crate::project::Polish::Auto && o.wide_polish;
+    o.early_stop = s.early_stop;
     o.mildest_ascent = s.mildest_ascent.unwrap_or(if o.wide_polish { crate::project::MILDEST_ASCENT_WIDE } else { crate::project::MILDEST_ASCENT });
     o
 }

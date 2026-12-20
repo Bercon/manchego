@@ -225,6 +225,11 @@ search:
     # wide polish.
     #mildest_ascent: 10
 
+    # A candidate's Brotli call stops after the first of its three parse passes when its cost,
+    # predicted from its parent's, is this many bits above what the walk accepts. Faster walks;
+    # a candidate it stops is rejected, as it would almost always be anyway. 0: off.
+    early_stop: 8
+
 # Search features off by default, promising but unproven (docs/EXPERIMENTS.md).
 experimental:
     # Restarts within a walk: an episode ends when its best hasn't improved for this many steps,

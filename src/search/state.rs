@@ -337,6 +337,9 @@ pub struct SearchState {
     pub group_moves: f64,
     /// the key of the page this state was last costed as (PageCost), None before
     pub page_key: Option<crate::search::PageKey>,
+    /// the early stop's first-pass estimate (bits) and the cost of the page this state was last
+    /// costed as (PageCost, search.early_stop); None when not known
+    pub stop_estimate: Option<(f64, usize)>,
     /// the shaders' one-letter names permuted (opt.letter_moves): the k-th one-letter short name
     /// prints as the letters[k]-th (single_names); empty: as listed
     pub letters: Vec<u8>,
@@ -605,6 +608,7 @@ impl SearchState {
             group_locals: false,
             group_moves: 0.0,
             page_key: None,
+            stop_estimate: None,
             letters: Vec::new(),
             letter_moves: 0.0,
         };

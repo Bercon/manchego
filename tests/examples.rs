@@ -95,6 +95,24 @@ fn minimal_walks() {
     }
 }
 
+/// The early stop (search.early_stop) keeps a search deterministic: whether a page stops
+/// depends only on the page and its bound, also when the cost cache answers, so the page is the
+/// same again and without the cache. A small margin, so that many pages stop.
+#[test]
+fn minimal_early_stop() {
+    let project = Project::load(&root().join("examples/minimal/manchego.yaml")).unwrap();
+    let mut o = no_search();
+    o.no_search = false;
+    o.search.steps = 200;
+    o.search.queue_length = 4;
+    o.search.progress = false;
+    o.search.early_stop = 2;
+    let page = build(&project, &o).unwrap().page;
+    assert!(build(&project, &o).unwrap().page == page, "the same page again");
+    o.cost_cache = false;
+    assert!(build(&project, &o).unwrap().page == page, "the same page without the cost cache");
+}
+
 fn walks_rebuild(project: &Project, o: &Options) {
     let all = build(project, o).unwrap();
     let alone: Vec<_> = (5..8)

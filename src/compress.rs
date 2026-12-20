@@ -604,6 +604,16 @@ pub fn bits_cost(data: &[u8], modes: &[Mode]) -> usize {
     bootstrapped_size(0, DEFAULT) * 8 + bits
 }
 
+/// bits_cost of one mode with an early stop (brotli::enc::manchego::stop_begin), and the first
+/// pass of the optimal parse's estimate (bits): the cost is None when the estimate is above
+/// `bound`. With an infinite bound the cost is bits_cost's.
+pub fn bits_cost_bounded(data: &[u8], mode: Mode, bound: f64) -> (Option<usize>, f64) {
+    brotli::enc::manchego::stop_begin(bound);
+    let s = stream(data, mode, 0);
+    let (pass1, stopped) = brotli::enc::manchego::stop_end();
+    ((!stopped).then(|| bootstrapped_size(0, DEFAULT) * 8 + stream_bits(&s)), pass1)
+}
+
 /// Both encoder modes.
 pub const MODES: [Mode; 2] = [Mode::Generic, Mode::Font];
 
