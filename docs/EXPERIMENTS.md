@@ -275,6 +275,25 @@ Measured and left out:
   0.999 of the time (2k steps from the 50k checkpoints, eight examples, the median of 3; a
   single example varies 1–2% between runs). The table's cache misses are not what a call waits
   on. Not kept.
+- **Stopping a rejected candidate after a Zopfli pass** (measured offline, not built): each
+  candidate's estimate after each pass (the shortest path's cost), predicted as its parent's cost
+  plus the difference of their estimates, against DLAS's threshold. 2k-step walks of 8 examples
+  resumed from the 50k checkpoints (75k candidates) and fresh 2k-step walks of 6 (83k). Pass 1
+  predicts as well as pass 2 or 3. The real cost is mostly above the prediction (median +50 to
+  +64 bits, a long upper tail) and rarely far below it (0.1% of candidates: 12 bits mature, 52
+  fresh), so scaling the difference doesn't help. Stopping after pass 1 when the prediction is
+  above the threshold by a margin:
+
+  | Margin | Mature: stopped, accepted lost | Fresh: stopped, accepted lost |
+  |---:|---|---|
+  | 8 bits | 50%, 33 of 4151 (3 of 114 improvements) | 40%, 197 of 8956 (15 of 544) |
+  | 16 | 36%, 4 (none) | 29%, 82 (5) |
+  | 32 | 21%, none | 16%, 19 (1) |
+
+  A stopped call skips passes 2 and 3 and everything after the parse, about 60% of a call (the
+  shares under [BROTLI.md](BROTLI.md#what-else-was-measured)), so a margin of 16 would take about
+  20% off the walks' Brotli time, 32 about 10–12%. Without lost acceptances a walk takes the same
+  steps, so its pages stay the same; mature walks at 32 bits lost none.
 - **A fixed Zopfli cost model** (one pass from a model fitted to the walk's state instead of three,
   fitted at each mid-walk polish): ranks 100 moves of 3 walks at Spearman 0.12–0.72 against the
   real cost on the seven 4K intros (below 0.4 on five), at half the time. Not benchmarked in the walks.

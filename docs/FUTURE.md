@@ -96,6 +96,14 @@ In order, the most promising per hour of work first:
   polish rounds); a cheaper round would need to know which moves a kept one changes. The walking
   itself can't use more threads than its queue.
 
+- **Stop rejected candidates after Zopfli pass 1** ([EXPERIMENTS.md](EXPERIMENTS.md#brotli-encoder)):
+  the encoder takes a bound and stops after pass 1 when the estimate is above it; the worker
+  gives the parent's cost and pass-1 estimate (kept on the state) and DLAS's threshold at submit
+  plus a margin, and a stopped candidate is rejected and not cached. About 10–20% off the walks'
+  time. At 32 bits on mature walks the pages should stay byte-identical, which a fixed-seed
+  build checks; a smaller margin, or fresh walks, changes the walks and needs paired builds at
+  equal time. The polish keeps only improvements, so a tighter bound may stop more there.
+
 ## Features
 
 - **Several top-level script parts,** like the shaders. One part plus `/*@INCLUDE*/` works today; a
