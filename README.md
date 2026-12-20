@@ -12,7 +12,7 @@ A size-optimizing packer for WebGL 1, WebGL 2 and WebGPU intros. It takes an int
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"lineColor": "#8a8a8a", "dropShadow": "drop-shadow(0 2px 3px rgba(0,0,0,0.3))", "useGradient": false}, "flowchart": {"wrappingWidth": 400}}}%%
-flowchart TD
+flowchart LR
     subgraph M["<b>Manchego</b>"]
         HMIN("<b>Simple minification</b>")
         JMIN("<b>Advanced minification</b>")
