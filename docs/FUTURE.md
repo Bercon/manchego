@@ -13,12 +13,9 @@ the change is to the walks' later steps. `tools/checkpoint_builds.sh` writes fre
 
 In order, the most promising per hour of work first:
 
-1. **Re-measure old conclusions on today's search.** Measured before costing in bits, the
-   consistent start, relocations and the mid-walk polishes, and mostly on INCENDIUM: walks against
-   their length at equal wall time (offline, fewer and longer walks still win at equal walk-steps), the queue length 2/4/8,
-   the Zopfli passes and refining at 20k and 200k, and the 20k default itself (bytes per second of
-   build at 10k, 20k and 40k now that each quarter ends in a polish, and letter moves cost 51% more
-   at 20k).
+1. **4 walks at queue 8 as the default.** At 40k steps they matched the default's bytes in 22% less
+   time ([EXPERIMENTS.md](EXPERIMENTS.md#re-measured-on-todays-search-december-2026)); at equal
+   time (about 50k steps) they should win. Also 2 walks at queue 16, and the queue at 200k.
 2. **Fewer polish rounds.** A mid-walk polish costs all its moves again every round, about 1,300 on
    core_critical, to keep a few of them, and takes up to about 20 rounds: the walks' polishes are
    5–100 s, and a build waits for its slowest walk (Build speed, below).

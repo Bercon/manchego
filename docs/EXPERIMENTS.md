@@ -30,7 +30,9 @@ These shaped the current search: independent walks, a short queue, depth over br
   autocorrelation is 0.65 after one move, falling below 1/e after 20–30 moves. So independent
   searches pay and recombining them shouldn't.
 - **Stale candidates cost about 22 bytes.** At 80k steps, a queue of 32 averaged 3988 on INCENDIUM,
-  a queue of 8 3974 and a queue of 4 3966. Queues of 1, 2 and 4 are even per step.
+  a queue of 8 3974 and a queue of 4 3966. Queues of 1, 2 and 4 are even per step. On today's
+  search a longer queue with fewer walks pays at the same machine: see [Re-measured on today's
+  search](#re-measured-on-todays-search-december-2026).
 - **Depth beats breadth.** At queue 4, a walk's mean by steps: 10k 3985, 20k 3977, 40k 3971, 80k
   3966, still improving. At the same machine time, one 80k walk (mean 3966) beat the best of eight
   10k walks (3976–3979), and 8 walks of 40k (3971) beat 16 of 20k (3977).
@@ -77,9 +79,32 @@ sign split of the builds with its p-value.
   steps (`--arm base25k="--steps 25k"`): at 20k steps, 25k steps alone are 133 bytes smaller over
   54 fresh builds.
 - **Old conclusions.** Several were measured before costing in bits, the consistent start,
-  relocations and the mid-walk polish, and mostly on INCENDIUM: the queue length, walks against
-  their length, the DLAS history on short builds, restarts, the Zopfli settings and the 20k
-  default. They may not hold for today's search ([FUTURE.md](FUTURE.md)).
+  relocations and the mid-walk polish, and mostly on INCENDIUM. The queue length, walks against
+  their length, the Zopfli settings and the 20k default were measured again on today's search
+  (below); the DLAS history on short builds and restarts were not.
+
+### Re-measured on today's search (December 2026)
+
+Fresh builds of the nine examples on seeds 0, 100 and 200 (27 per arm), against the default (8
+walks at queue 4, 20k steps: 85,528 bytes in 2,674 s):
+
+| Arm | Bytes | Smaller / same / bigger | p | Time |
+|---|---|---|---|---|
+| 10k steps | +165 | 4 / 3 / 20 | 0.002 | 0.75× |
+| 40k steps | −87 | 16 / 4 / 7 | 0.09 | 1.50× |
+| 16 walks at queue 2, 10k steps | +51 (mean walk +97, p 0.002) | 12 / 1 / 14 | 0.85 | 1.46× |
+| 4 walks at queue 8, 40k steps | +7 (mean walk −103, p 0.02) | 14 / 0 / 13 | 1.0 | 0.78× |
+| Stock Brotli settings (Zopfli passes 2, refining 100) | +225 | 7 / 1 / 19 | 0.03 | 0.77× |
+
+- **The 20k default holds.** Halving the steps costs 165 bytes for a quarter of the time;
+  doubling them saves 87 for half as much again.
+- **Fewer, longer walks at queue 8 match the default in 22% less time,** with better walks.
+  At about the same time, 10k steps were 165 bytes bigger. A queue of 8 keeps a walk's 8 threads
+  busy, at some staleness; 4 walks of 40k are deeper than 8 of 20k.
+- **A queue of 2 with 16 walks lost:** slower than its steps suggest (the walks' polishes and tail
+  multiply with the walks) and worse walks.
+- **The Zopfli defaults hold:** stock settings lose 225 bytes, more than fewer steps at the same
+  time.
 
 ## Search algorithms
 
