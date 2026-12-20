@@ -211,25 +211,10 @@ fn descend(state: &mut SearchState, cost: &dyn CostFn, threads: usize, wide: boo
     descend_last(state, cost, threads, wide, groups_only, None).0
 }
 
-/// The focused rounds of a descent (experimental.polish_focus): after a round of every move keeps
-/// some, the next rounds try only the moves that came within this many bits of improving when
-/// last costed, until one of them keeps nothing; then every move again. A descent still ends on a
-/// round of every move that keeps nothing. 0: every round tries every move.
-static FOCUS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-/// Sets experimental.polish_focus for the polishes that follow.
-pub fn set_focus(bits: usize) {
-    FOCUS.store(bits, std::sync::atomic::Ordering::Relaxed);
-}
-
 /// `descend`, and its last round's moves with their costs; the moves in `held` (by `{:?}`) left
 /// out.
 fn descend_last(state: &mut SearchState, cost: &dyn CostFn, threads: usize, wide: bool, groups_only: bool, held: Option<&std::collections::HashSet<String>>) -> (usize, Vec<(Move, usize)>) {
     let mut best = cost.cost(state);
-    let focus = FOCUS.load(std::sync::atomic::Ordering::Relaxed);
-    // with focus: per move (by `{:?}`) how far above the best it was when last costed
-    let mut above: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    let mut focused = false;
     loop {
         let mut ms = if groups_only { group_moves_of(state) } else { moves(state) };
         if let Some(h) = held {
@@ -238,10 +223,6 @@ fn descend_last(state: &mut SearchState, cost: &dyn CostFn, threads: usize, wide
         if wide {
             let pairs: Vec<Move> = state.pair_moves().into_iter().map(|(k, i, j)| Move::Pair(k, i, j)).collect();
             ms.extend(pairs);
-        }
-        if focused {
-            // a move not costed before (the state's moves changed) is tried too
-            ms.retain(|mv| above.get(&format!("{mv:?}")).is_none_or(|&a| a <= focus));
         }
         let base = &*state;
         let costs = par_map(&ms, threads, |mv| {
@@ -254,20 +235,10 @@ fn descend_last(state: &mut SearchState, cost: &dyn CostFn, threads: usize, wide
         let mut improving: Vec<(usize, usize)> = costs.iter().enumerate().filter(|(_, c)| **c < best).map(|(k, &c)| (c, k)).collect();
         improving.sort();
         let order: Vec<usize> = improving.into_iter().map(|(_, k)| k).collect();
-        if focus > 0 {
-            for (mv, &c) in ms.iter().zip(&costs) {
-                above.insert(format!("{mv:?}"), c.saturating_sub(best));
-            }
-        }
         let before = best;
         best = keep_improving(state, cost, threads, &ms, &order, best);
         if best == before {
-            if !focused {
-                return (best, ms.into_iter().zip(costs).collect());
-            }
-            focused = false;
-        } else {
-            focused = focus > 0;
+            return (best, ms.into_iter().zip(costs).collect());
         }
     }
 }

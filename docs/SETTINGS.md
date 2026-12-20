@@ -14,7 +14,7 @@ All of manchego's settings in one place: the keys of the project file (`manchego
 - [opt](#opt): `js.*`, `html.minify`, `skip_passes`, `skip_moves`, `keep_short_names`, `short_name_release`, `group_local_names`, `local_group_moves`, `clone_names`, `literal_spellings`, `webgl_aliases`
 - [brotli](#brotli): `zopfli_passes`, `zopfli_candidates`, `refine_iterations`; the experiments `splitter_rounds`, `splitter_seed`, `keep_best_pass`, `zopfli_damping`, `context_literal_costs`, `context_map_search`
 - [search](#search): `steps`, `seed`, `walks`, `queue`, `threads`, `polish`, `mildest_ascent`
-- [experimental](#experimental): `restart`, `strains`, `strain_share`, `polish_focus`
+- [experimental](#experimental): `restart`, `strains`, `strain_share`
 - [export](#export): the `export` section, `--export`, `--video`, `--audio`, `--no-audio`, `--export-frames`, `--headed`, `--chrome`
 - [parameters.yaml](#parametersyaml): `constants`, `tokens`
 - [Index](#index)
@@ -470,10 +470,6 @@ With `strains: S`, each round after the first searches S strains of the best sta
 
 `restart: 4000, strains: 3` helped INCENDIUM at 30 s builds. `seed: 1, restart: 8000, strains: 3` at 300 000 steps gave its best result in the days of one long search.
 
-### `experimental.polish_focus`
-
-Off by default (`0`). Bits. After a polish round that keeps moves, the next rounds try only the moves that came within this many bits of improving when last costed (and moves not costed before), until such a round keeps nothing; then every move again. A polish still ends on a round of every move that keeps nothing, but it takes another path there, so it changes the result. Every polish uses it: the walks' mid-walk polishes, the polish after the walks, the mildest ascent and the consistent start.
-
 ## export
 
 `--export DIR`, `--video FILE` and `--audio FILE.wav` record the built intro after the build, in Chrome or Edge, a frame at a time on a virtual clock. The recording is deterministic. The project's `export` section holds its settings, each overridable by path (`--export.duration 30`). Without one of the three outputs there is no export, and any other export option or override is an error. [How the recording works](#how-the-recording-works) explains the clock and its limits.
@@ -604,7 +600,7 @@ One token has one value. When the shaders and the script need different values, 
 | `search.threads` (`--threads`) | all | [search](#searchthreads) |
 | `search.polish` (`--polish`, `--no-polish`) | `auto` | [search](#searchpolish) |
 | `search.mildest_ascent` | `10`, `20` with the wide polish | [search](#searchmildest_ascent) |
-| `experimental.restart`, `.strains`, `.strain_share`, `.polish_focus` | off | [experimental](#experimentalrestart-experimentalstrains-experimentalstrain_share) |
+| `experimental.restart`, `.strains`, `.strain_share` | off | [experimental](#experimentalrestart-experimentalstrains-experimentalstrain_share) |
 | `export.type`, `.fps`, `.duration`, `.width`, `.height`, `.start`, `.clock` | `intro`, `60`, audio length, `1920`, `1080`, `audio`, `chrome` | [export](#the-export-section) |
 | `--export`, `--video`, `--audio`, `--no-audio` | off | [export](#--export-dir) |
 | `--export-frames`, `--headed`, `--chrome` | off | [export](#--export-frames-list) |

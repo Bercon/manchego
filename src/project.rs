@@ -453,14 +453,11 @@ pub struct ExperimentalConfig {
     pub restart: usize,
     pub strains: usize,
     pub strain_share: f64,
-    /// the polish's rounds after one that keeps moves try only the moves within this many bits
-    /// of improving (search::polish::set_focus); 0 off
-    pub polish_focus: usize,
 }
 
 impl Default for ExperimentalConfig {
     fn default() -> ExperimentalConfig {
-        ExperimentalConfig { restart: 0, strains: 0, strain_share: 0.0, polish_focus: 0 }
+        ExperimentalConfig { restart: 0, strains: 0, strain_share: 0.0 }
     }
 }
 

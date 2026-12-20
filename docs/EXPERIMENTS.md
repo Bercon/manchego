@@ -94,12 +94,15 @@ walks at queue 4, 20k steps: 85,528 bytes in 2,674 s):
 | 40k steps | −87 | 16 / 4 / 7 | 0.09 | 1.50× |
 | 16 walks at queue 2, 10k steps | +51 (mean walk +97, p 0.002) | 12 / 1 / 14 | 0.85 | 1.46× |
 | 4 walks at queue 8, 40k steps | +7 (mean walk −103, p 0.02) | 14 / 0 / 13 | 1.0 | 0.78× |
+| 4 walks at queue 8, 50k steps | −35 (mean walk −169, 24 / 0 / 3, p < 0.001) | 13 / 5 / 9 | 0.52 | 0.91× |
 | Stock Brotli settings (Zopfli passes 2, refining 100) | +225 | 7 / 1 / 19 | 0.03 | 0.77× |
 
 - **The 20k default holds.** Halving the steps costs 165 bytes for a quarter of the time;
   doubling them saves 87 for half as much again.
 - **Fewer, longer walks at queue 8 match the default in 22% less time,** with better walks.
-  At about the same time, 10k steps were 165 bytes bigger. A queue of 8 keeps a walk's 8 threads
+  At about the same time, 10k steps were 165 bytes bigger. At 50k steps (a later run of the same
+  27 builds against the same default) they were 35 bytes smaller in 9% less time, with the walks'
+  mean before the polish 169 bytes smaller on 24 of the 27. Unmeasured at 200k. A queue of 8 keeps a walk's 8 threads
   busy, at some staleness; 4 walks of 40k are deeper than 8 of 20k.
 - **A queue of 2 with 16 walks lost:** slower than its steps suggest (the walks' polishes and tail
   multiply with the walks) and worse walks.
@@ -154,6 +157,7 @@ walks at queue 4, 20k steps: 85,528 bytes in 2,674 s):
 | **More mid-walk polishes** (`experimental.walk_parts` 8 and 16 instead of 4; 8 with one polish round, `mid_polish_rounds 1`; fresh 20k builds, the nine examples) | Not kept: no gain at equal time. Against 4 parts at 20k (three seeds): 16 parts −94 bytes (19/2/6) at 23% more time, 8 parts −67 at 9% more, 8 parts with one round +5 at 14% less. But 4 parts at 25k steps, the same time as 16 parts, are as good: over 81 builds (nine seeds) 16 parts against 25k steps −16 (44/7/30, p 0.13), on the six seeds after the first three +64; 8 parts against 25k steps +1. At 20k the walks still gain from steps (25k against 20k −133 over 54 builds, 31/12/11), and 30k gains no more than 25k (−129). |
 | **A polish when the best stalls** (`experimental.stagnation_polish 1000`: also a quick polish when a walk's best hasn't improved for 1000 steps; fresh 20k builds, three seeds) | Not kept. −53 bytes (14/5/8, p 0.29) at 13% more time, less than the same time in steps. |
 | **A slack after the mid-walk polish, or polishing the current state** (`experimental.polish_slack 8`: the acceptance history refilled 8 bits above the polished cost; `polish_current`: the polish of the walk's current state instead of its best; from the 50k checkpoints for 20k steps, three seeds, the seven 4K intros) | Not kept. Slack ±0 (9/4/8), current +9 (10/0/11). |
+| **Focused polish rounds** (after a round of the quick polish that keeps moves, cost only the moves that came within 32 or 64 bits of improving when last costed, until such a round keeps nothing, then a full round again; fresh 20k builds, the nine examples, three seeds) | Not kept: no better than fewer steps. Within 32 bits: −2 bytes (9/11/7, p 0.80) at 9% less time; within 64 bits +20 (7/10/10) at 8% less; with 4 walks at queue 8 and 50k steps, 64 bits +52 against the same without, at 5% less time. The walks' mean before the final polish was 23–27 bytes worse (p 0.05–0.09): the moves that only improve after others are kept are skipped until the next full round. On core_critical moves within 32 bits were 14% of the moves and 52% of the improvements, within 64 bits 30% and 64%. |
 | **The wide polish part way** (`experimental.mid_polish_wide half`: the wide polish instead of the quick one at the first mid-walk polish past half the steps; from the 100k checkpoints for 100k steps, three seeds, the seven 4K intros) | Unresolved. 79,650 to 79,626 (−24; 8/8/5, p 0.58) at 26% more time; the mean walk −31 (16/1/4, p 0.012). feenikslintu −32, incendium +18. |
 | **Don't-look bits in the mid-walk polishes** (`experimental.dont_look`: the moves on parts changed since the walk's last polish first; fresh 20k builds, three seeds) | Not kept. +10 bytes (6/12/9) at 2% less time. |
 | **Speculative costing** (`experimental.speculative 8 --walks 4`: each walk keeps 8 candidates of its current state in flight, half the walks; fresh 20k builds, three seeds) | Not kept. +61 bytes (13/1/13) at 12% less time. |

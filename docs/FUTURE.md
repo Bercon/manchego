@@ -13,12 +13,10 @@ the change is to the walks' later steps. `tools/checkpoint_builds.sh` writes fre
 
 In order, the most promising per hour of work first:
 
-1. **4 walks at queue 8 as the default.** At 40k steps they matched the default's bytes in 22% less
-   time ([EXPERIMENTS.md](EXPERIMENTS.md#re-measured-on-todays-search-december-2026)); at equal
-   time (about 50k steps) they should win. Also 2 walks at queue 16, and the queue at 200k.
-2. **Fewer polish rounds.** A mid-walk polish costs all its moves again every round, about 1,300 on
-   core_critical, to keep a few of them, and takes up to about 20 rounds: the walks' polishes are
-   5–100 s, and a build waits for its slowest walk (Build speed, below).
+1. **4 walks at queue 8 as the default.** Fresh 20k-equivalent builds: at 40k steps they matched
+   the default's bytes in 22% less time, at 50k they were 35 bytes smaller in 9% less time, with
+   much better walks ([EXPERIMENTS.md](EXPERIMENTS.md#re-measured-on-todays-search-december-2026)).
+   Unmeasured at 200k, where `--steps` would mean longer builds. Also 2 walks at queue 16.
 
 ## Search
 
@@ -95,10 +93,10 @@ In order, the most promising per hour of work first:
 ## Build speed
 
 - **The polish rounds and the walks' tail.** The mid-walk polishes run on all the search's threads,
-  but a round still costs every move again to keep a few: only the moves near the ones kept, or
-  the moves that improved or nearly did in the round before, until a round of them finds nothing
-  (then one full round to confirm), would keep the same end only if it ends in a full round with
-  nothing kept. The walking itself can't use more threads than its queue of 4.
+  but a round still costs every move again to keep a few. Costing only the moves that nearly
+  improved lost the walks' depth ([EXPERIMENTS.md](EXPERIMENTS.md#search-algorithms), focused
+  polish rounds); a cheaper round would need to know which moves a kept one changes. The walking
+  itself can't use more threads than its queue.
 - **PGO and `target-cpu=native` with mimalloc:** 4.2% and 1.7% on top of the system allocator,
   untested on top of mimalloc.
 
