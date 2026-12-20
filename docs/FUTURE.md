@@ -78,8 +78,6 @@ In order, the most promising per hour of work first:
   - **Terms:** a `#reorder` sum or product's terms sorted by the same rule as statements.
   - **Page order:** shaders that share the most code next to each other, so their repeats fall
     within the short copy distances.
-- **`clone_names` without search:** knits_n_sips's `--no-search` build grows 16 bytes with it, since
-  there is no cost to check the start against.
 
 ## Brotli
 
