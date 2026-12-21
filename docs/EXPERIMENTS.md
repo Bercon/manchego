@@ -110,6 +110,15 @@ walks at queue 4, 20k steps: 85,528 bytes in 2,674 s):
   p 0.13), though the walks' mean before the polish was 44 smaller (15 / 12, p 0.70). The four
   walks' best are no better than the eight's: the wide polish picks its three from fewer walks,
   and at 200k a walk's depth no longer makes up for that. Queue 8 wins only on short builds.
+- **Where depth stops beating breadth, read from the checkpoints:** about 50–60k steps. From
+  the 8 walks of each of 27 fresh builds (20k and 200k, three seeds, the nine examples), the best
+  of the 8 walks at L steps against the best of 4 of them (every subset of 4, averaged) at 2L,
+  the same machine time: 4 at 2L are smaller by 125–285 bytes up to L = 50k, then by only 61–90
+  from 62.5k to 100k, as the walks flatten. The mean of the best 3, which the wide polish takes,
+  narrows the same way (−88 to −135 up to 50k, −24 to −39 from 62.5k). These are walks at queue
+  4; real queue-8 builds came out about 70–90 bytes worse than this stand-in at both lengths
+  measured (−48 on the best walk at 20k, +48 at 200k, where it predicts about −130 and −20), so
+  the two cross where it shows about −75: between 50k and 62.5k steps of the default.
 - **A queue of 2 with 16 walks lost:** slower than its steps suggest (the walks' polishes and tail
   multiply with the walks) and worse walks.
 - **The Zopfli defaults hold:** stock settings lose 225 bytes, more than fewer steps at the same

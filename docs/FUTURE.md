@@ -17,7 +17,8 @@ In order, the most promising per hour of work first:
    (35 bytes smaller in 9% less time at 50k steps) but lost 74 bytes at 200k
    ([EXPERIMENTS.md](EXPERIMENTS.md#re-measured-on-todays-search-december-2026)). A default that
    picks the queue by the build's length would need `--steps` to mean the same time either way,
-   and a measurement of where the two cross (around 100k steps?).
+   and a confirming measurement where they cross: the checkpoints put it at about 50–60k steps
+   ([EXPERIMENTS.md](EXPERIMENTS.md#re-measured-on-todays-search-december-2026)).
 
 ## Search
 
