@@ -1,7 +1,9 @@
 //! The page as a Brotli stream (rust-brotli, quality 11, window 16 bits, both encoder modes, the
-//! smaller wins) behind a cmd / PowerShell bootstrap hidden in the stream's leading metadata block:
-//! the empty block (byte 0x0C) becomes ',' + c + 2 * c + 1 bytes of command line. The layout, the
-//! scripts' history and the cuts in them: docs/BOOTSTRAP.md.
+//! smaller wins) behind a cmd / PowerShell bootstrap. The default (Bootstrap::Tcp): the file is an
+//! HTTP response, its first line both cmd's command and the status line, served raw over TCP. The
+//! older one (Bootstrap::Http): the command hidden in the stream's leading metadata block, the
+//! empty block (byte 0x0C) becomes ',' + c + 2 * c + 1 bytes of command line, served by
+//! HttpListener. The layouts, the scripts' history and the cuts in them: docs/BOOTSTRAP.md.
 
 use crate::glsl::parse::Result;
 use brotli::enc::backward_references::BrotliEncoderMode;
@@ -18,10 +20,92 @@ pub const META_EXPLORER: &str = ",cd.&powershell($h=[Net.HttpListener]@{}).Prefi
 $h.Start();saps $u;($r=$h.GetContext().Response).Headers.Add('Content-Encoding:br');\
 $r.Close((gc '%~f0' -En 3),1)&exit";
 
-/// The default `.cmd` header: `cd.&` instead of `f 2>nul&` and `exit` instead of `exit/b`, 6 bytes
-/// smaller. Double-clicked it works the same; started from a console it closes that console.
-/// `output.bootstrap: cmd_safe` (`cmd_safe_if`) also writes `<name>_safe.cmd` with META (or META_IF).
-pub const DEFAULT: &str = META_EXPLORER;
+/// The TCP bootstrap's header for Chromium (Chrome, Edge): the first line is cmd's command and the
+/// HTTP status line at once. cmd expands the undefined `%http%` to nothing; Chromium takes a line
+/// starting with `http` after up to 4 other bytes as an HTTP/1.0 status line. PowerShell listens on
+/// [::1]:8 with a raw socket (no admin, no URL reservation), opens the browser and sends this very
+/// file, then a FIN (`Shutdown(1)`) so the browser sees the end of the response. `&exit` stops cmd
+/// before line 2. Line 2 is the header, and the empty line 3 ends the headers.
+pub const TCP: &str = "%http%powershell($l=[Net.Sockets.TcpListener]::new('::1',8)).Start();saps http:[::1]:8;\
+($s=$l.AcceptSocket()).Send((gc '%~f0' -En 3));$s.Shutdown(1)&exit\nContent-Encoding:br\n\n";
+/// TCP for Firefox too: Firefox wants `HTTP/1.<digit>`, a space, a status code and another space
+/// (else it falls back to HTTP/0.9 and shows the file as text, or waits forever). `%HTTP/1.0 2 %` is
+/// still an undefined variable to cmd. 7 bytes more than TCP.
+pub const TCP_FIREFOX: &str = "%HTTP/1.0 2 %powershell($l=[Net.Sockets.TcpListener]::new('::1',8)).Start();saps http:[::1]:8;\
+($s=$l.AcceptSocket()).Send((gc '%~f0' -En 3));$s.Shutdown(1)&exit\nContent-Encoding:br\n\n";
+
+/// How the `.cmd` serves itself (`output.server`). `output.bootstrap: cmd_safe` (`cmd_safe_if`)
+/// also writes `<name>_safe.cmd` with META (or META_IF), the HttpListener bootstrap, whatever this is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Bootstrap {
+    /// TCP: the 175-byte header, Chromium only
+    #[default]
+    Tcp,
+    /// TCP: the 182-byte header, Chromium and Firefox
+    TcpFirefox,
+    /// HttpListener: META_EXPLORER in the metadata block, 201 bytes, any browser
+    Http,
+}
+
+impl Bootstrap {
+    pub fn parse(s: &str) -> Option<Bootstrap> {
+        match s {
+            "tcp" => Some(Bootstrap::Tcp),
+            "tcp_firefox" => Some(Bootstrap::TcpFirefox),
+            "http" => Some(Bootstrap::Http),
+            _ => None,
+        }
+    }
+
+    /// The script: a TCP header, or the metadata block's command line.
+    pub fn script(self) -> &'static str {
+        match self {
+            Bootstrap::Tcp => TCP,
+            Bootstrap::TcpFirefox => TCP_FIREFOX,
+            Bootstrap::Http => META_EXPLORER,
+        }
+    }
+
+    /// The bytes in front of the compressed page (for Http, its first byte is the one of the
+    /// stream it replaces).
+    pub fn header_len(self) -> usize {
+        match self {
+            Bootstrap::Http => 2 + meta_len(META_EXPLORER),
+            tcp => tcp.script().len(),
+        }
+    }
+
+    /// The `.cmd`: Http the script in the metadata block; TCP the header, then the stream without
+    /// its empty metadata block (plain_stream: the browser reads the body as a bare Brotli stream).
+    pub fn write(self, stream: &[u8]) -> Result<Vec<u8>> {
+        match self {
+            Bootstrap::Http => bootstrap(stream, META_EXPLORER),
+            tcp => Ok([tcp.script().as_bytes(), &plain_stream(stream)].concat()),
+        }
+    }
+
+    /// The `.cmd`'s bits for a stream of `stream_bits` (stream_bits): Http drops the stream's
+    /// first byte for its header, TCP drops its empty metadata block's 7 bits (plain_stream; for
+    /// the few streams that shift doesn't fit, the written file is a byte bigger than this).
+    pub fn bits(self, stream_bits: usize) -> usize {
+        match self {
+            Bootstrap::Http => (self.header_len() - 1) * 8 + stream_bits,
+            tcp => tcp.header_len() * 8 + stream_bits - 7,
+        }
+    }
+}
+
+static BOOTSTRAP: std::sync::RwLock<Bootstrap> = std::sync::RwLock::new(Bootstrap::Tcp);
+
+/// The process's bootstrap (main sets it from the project file): the search's sizes are its `.cmd`'s.
+pub fn set_bootstrap(b: Bootstrap) {
+    *BOOTSTRAP.write().unwrap() = b;
+}
+
+/// The bootstrap in use: Tcp unless set_bootstrap set another.
+pub fn bootstrap_in_use() -> Bootstrap {
+    *BOOTSTRAP.read().unwrap()
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -520,7 +604,7 @@ pub fn bootstrap(stream: &[u8], script: &str) -> Result<Vec<u8>> {
     if line[0] != 0x2C || line[1] >= 0x80 {
         return Err("meta bootstrap: the script must start with ',' and an ASCII character".into());
     }
-    let meta_len = ((line[1] as usize) << 1) + 1;
+    let meta_len = meta_len(script);
     let body = &line[2..];
     if body.len() + 1 > meta_len {
         return Err(format!("meta bootstrap: the script is {} bytes too long", body.len() + 1 - meta_len));
@@ -584,10 +668,9 @@ rem Serves {br_name} on http://[::1]:9999/ with Content-Encoding: br and opens t
 ")
 }
 
-/// The bootstrapped size of a stream (the search's cost).
-pub fn bootstrapped_size(stream_len: usize, script: &str) -> usize {
-    let meta_len = ((script.as_bytes()[1] as usize) << 1) + 1;
-    2 + meta_len + stream_len - 1
+/// The metadata block's length for a script starting ',' + c: 2 * c + 1.
+fn meta_len(script: &str) -> usize {
+    ((script.as_bytes()[1] as usize) << 1) + 1
 }
 
 /// The bits of a stream, about: its bytes but the zero bits at the top of the last one, which
@@ -597,11 +680,12 @@ pub fn stream_bits(stream: &[u8]) -> usize {
     stream.len() * 8 - stream.last().map_or(0, |b| (b.leading_zeros() as usize).min(7))
 }
 
-/// The cost of page bytes in bits (bytes_cost, finer): the default .cmd's bits, its last byte's
-/// padding left out, the smallest over the modes. bytes_cost is its bits rounded up to bytes.
+/// The cost of page bytes in bits (bytes_cost, finer): the .cmd's bits (the bootstrap in use),
+/// its last byte's padding left out, the smallest over the modes. bytes_cost is its bits rounded
+/// up to bytes.
 pub fn bits_cost(data: &[u8], modes: &[Mode]) -> usize {
     let bits = modes.iter().map(|&m| stream_bits(&stream(data, m, 0))).min().unwrap();
-    bootstrapped_size(0, DEFAULT) * 8 + bits
+    bootstrap_in_use().bits(bits)
 }
 
 /// bits_cost of one mode with an early stop (brotli::enc::manchego::stop_begin), and the first
@@ -611,20 +695,22 @@ pub fn bits_cost_bounded(data: &[u8], mode: Mode, bound: f64) -> (Option<usize>,
     brotli::enc::manchego::stop_begin(bound);
     let s = stream(data, mode, 0);
     let (pass1, stopped) = brotli::enc::manchego::stop_end();
-    ((!stopped).then(|| bootstrapped_size(0, DEFAULT) * 8 + stream_bits(&s)), pass1)
+    ((!stopped).then(|| bootstrap_in_use().bits(stream_bits(&s))), pass1)
 }
 
 /// Both encoder modes.
 pub const MODES: [Mode; 2] = [Mode::Generic, Mode::Font];
 
-/// The cost of a page: the size of the default .cmd, the smallest over the modes.
+/// The cost of a page: the size of the .cmd (the bootstrap in use), the smallest over the modes.
 pub fn cost(html: &str, modes: &[Mode]) -> usize {
     bytes_cost(&page_bytes(html), modes)
 }
 
-/// The cost of page bytes (page_bytes): the size of the default .cmd, the smallest over the modes.
+/// The cost of page bytes (page_bytes): the size of the .cmd (the bootstrap in use), the smallest
+/// over the modes.
 pub fn bytes_cost(data: &[u8], modes: &[Mode]) -> usize {
-    bootstrapped_size(modes.iter().map(|&m| stream(data, m, 0).len()).min().unwrap(), DEFAULT)
+    let b = bootstrap_in_use();
+    modes.iter().map(|&m| b.bits(stream_bits(&stream(data, m, 0))).div_ceil(8)).min().unwrap()
 }
 
 #[cfg(test)]
@@ -793,6 +879,30 @@ mod tests {
             assert!(!must_change || changed > 0, "{e} changes no stream");
         }
         assert!(Encoder { splitter_rounds: 0, ..d }.check().is_err());
+    }
+
+    /// The headers' sizes, and each bootstrap's .cmd is the size its cost says (TCP: a byte more
+    /// for a stream plain_stream keeps whole): the stream behind its header, decoding to the page.
+    #[test]
+    fn bootstraps_are_their_costs() {
+        assert_eq!(Bootstrap::Tcp.header_len(), 175);
+        assert_eq!(Bootstrap::TcpFirefox.header_len(), 182);
+        assert_eq!(Bootstrap::Http.header_len(), 201);
+        for b in [Bootstrap::Tcp, Bootstrap::TcpFirefox, Bootstrap::Http] {
+            assert!(b.script().lines().next().unwrap().ends_with("&exit"), "{b:?}");
+            for p in pages() {
+                let s = stream(&p, Mode::Generic, 0);
+                let cmd = b.write(&s).unwrap();
+                // TCP's plain stream: a byte over the cost where the shift doesn't fit (plain_stream)
+                let over = (b != Bootstrap::Http && plain_stream(&s) == s) as usize;
+                assert_eq!(cmd.len(), b.bits(stream_bits(&s)).div_ceil(8) + over, "{b:?}");
+                // Http: the metadata block's body is the script, so the whole file is the stream
+                let body = if b == Bootstrap::Http { &cmd[..] } else { &cmd[b.header_len()..] };
+                let mut out = Vec::new();
+                brotli::BrotliDecompress(&mut &body[..], &mut out).unwrap();
+                assert!(out == p, "{b:?}");
+            }
+        }
     }
 
     /// The plain .br: decodes to the page, at most the stream's size, mostly a byte smaller.

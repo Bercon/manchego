@@ -44,11 +44,18 @@ output:
     title: ""
 
     # The entry: cmd, the self-extracting <name>.cmd (the Brotli page behind a one-line Windows
-    # bootstrap); cmd_safe and cmd_safe_if, also <name>_safe.cmd, whose header returns to the
-    # console it was started from (6 bytes bigger; two variants of the header); none, the Brotli
-    # stream alone as <name>.html.br, for a compo that takes the compressed page as the entry and
-    # serves it with Content-Encoding: br.
+    # bootstrap); cmd_safe and cmd_safe_if, also <name>_safe.cmd, whose HttpListener header
+    # returns to the console it was started from (207 or 213 bytes; two variants of the header);
+    # none, the Brotli stream alone as <name>.html.br, for a compo that takes the compressed page
+    # as the entry and serves it with Content-Encoding: br.
     bootstrap: "cmd"
+
+    # How the .cmd serves itself: tcp, a raw TCP socket on [::1]:8 that sends the file as an HTTP
+    # response (175 bytes; Chrome and Edge); tcp_firefox, the same with a status line Firefox
+    # takes too (182 bytes); http, HttpListener on [::1]:9999 with the command hidden in a Brotli
+    # metadata block (201 bytes; any browser, the most standard HTTP). The search's sizes are
+    # this .cmd's. docs/BOOTSTRAP.md compares them.
+    server: "tcp"
 
 # What the build may assume about the intro's code: getting one wrong breaks the intro.
 source:

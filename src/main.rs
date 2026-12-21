@@ -277,6 +277,7 @@ fn run(args: Args) {
     }
     let encoder = project.brotli;
     ok(compress::set_encoder(encoder));
+    compress::set_bootstrap(project.server);
     if encoder != compress::Encoder::default() {
         manchego::note!("Brotli: {encoder} (default: {})", compress::Encoder::default());
     }

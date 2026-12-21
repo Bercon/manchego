@@ -9,7 +9,7 @@ All of manchego's settings in one place: the keys of the project file (`manchego
 - [How settings work](#how-settings-work)
 - [Command line](#command-line): `PROJECT`, `--<setting>`, `--steps`, `--no-search`, `--polish`, `--no-polish`, `--seed`, `--walks`, `--queue`, `--threads`, `--clean`, `--quiet`, `--verbose`, `--debug`, `--checkpoints`, `--resume`
 - [Project and sources](#project-and-sources): `api`, `budget`, `parameters`, `html`, `js`, `shaders`
-- [output](#output): `dir`, `name`, `title`, `bootstrap`
+- [output](#output): `dir`, `name`, `title`, `bootstrap`, `server`
 - [source](#source): `substituted_letters`, `names`, `webgl_context`, `js_pure_calls`
 - [opt](#opt): `js.*`, `html.minify`, `skip_passes`, `skip_moves`, `keep_short_names`, `short_name_release`, `group_local_names`, `local_group_moves`, `clone_names`, `literal_spellings`, `webgl_aliases`
 - [brotli](#brotli): `zopfli_passes`, `zopfli_candidates`, `refine_iterations`; the experiments `splitter_rounds`, `splitter_seed`, `keep_best_pass`, `zopfli_damping`, `context_literal_costs`, `context_map_search`
@@ -168,11 +168,21 @@ Default empty: the same as `output.name`. The intro's name as people read it, wi
 
 ### `output.bootstrap`
 
-Default `cmd`. The entry. The `.cmd` is the Brotli stream with a one-line command hidden in its first metadata block. The default header is 201 bytes and ends in `exit`: double-clicked it is all that's needed, but started from a cmd prompt it closes that window too. The search's sizes are always the default `.cmd`'s.
+Default `cmd`. The entry. The `.cmd` is the Brotli page behind a one-line command, which [`output.server`](#outputserver) picks. Its command ends in `exit`: double-clicked that is all that's needed, but started from a cmd prompt it closes that window too. The search's sizes are always the `.cmd`'s.
 
 - **`cmd`**: the self-extracting `<name>.cmd`.
-- **`cmd_safe`**, **`cmd_safe_if`**: also `<name>_safe.cmd`, the same stream behind a header that ends in `exit/b` and returns to the console it was started from. `cmd_safe` is 207 bytes (`,f 2>nul&powershell(...`). `cmd_safe_if` is 213 bytes (`,if 1==1 powershell ...`); it never runs a program named `f`, and it uses `localhost` instead of the IPv6 loopback. Use one when the party's compo machine starts entries from a console. A build without it deletes an old `_safe.cmd`, which would no longer match.
-- **`none`**: the entry is `<name>.html.br`, the Brotli stream with no command line. Its empty leading metadata block is left out and the rest moved 7 bits down, which saves the last byte 7 times in 8 (the build decodes it to check). Use it when the compo's rules allow the compressed page itself as the entry, served with `Content-Encoding: br`: it is about 200 bytes smaller than the `.cmd`. The budget is checked against it, and a build deletes the other kind of entry left from an earlier one. Beside it the build writes `<name>_launch.cmd`, which serves the `.br` the way the `.cmd` serves itself, with `Content-Type: text/html` added, so it runs without a web server; it is not part of the entry or the budget. The search's sizes stay the `.cmd`'s, which differ from the `.br`'s by a constant (give or take that last byte).
+- **`cmd_safe`**, **`cmd_safe_if`**: also `<name>_safe.cmd`, the same stream behind an HttpListener header (whatever `output.server` is) that ends in `exit/b` and returns to the console it was started from. `cmd_safe` is 207 bytes (`,f 2>nul&powershell(...`). `cmd_safe_if` is 213 bytes (`,if 1==1 powershell ...`); it never runs a program named `f`, and it uses `localhost` instead of the IPv6 loopback. Use one when the party's compo machine starts entries from a console. A build without it deletes an old `_safe.cmd`, which would no longer match.
+- **`none`**: the entry is `<name>.html.br`, the Brotli stream with no command line. Its empty leading metadata block is left out and the rest moved 7 bits down, which saves the last byte 7 times in 8 (the build decodes it to check). Use it when the compo's rules allow the compressed page itself as the entry, served with `Content-Encoding: br`: it is about 175 bytes smaller than the `.cmd`. The budget is checked against it, and a build deletes the other kind of entry left from an earlier one. Beside it the build writes `<name>_launch.cmd`, which serves the `.br` the way the `.cmd` serves itself, with `Content-Type: text/html` added, so it runs without a web server; it is not part of the entry or the budget. The search's sizes stay the `.cmd`'s, which differ from the `.br`'s by a constant (give or take that last byte).
+
+### `output.server`
+
+Default `tcp`. How the `.cmd` serves itself to the browser. [BOOTSTRAP.md](BOOTSTRAP.md#comparing-the-methods) explains each method and compares how robust they are.
+
+- **`tcp`**: 175 bytes, Chrome and Edge. The file is an HTTP response: its first line is both cmd's command and the status line, and PowerShell sends the file over a raw TCP socket on `[::1]:8`. The Brotli stream goes without its empty metadata block, about a byte less. Firefox shows the file as text.
+- **`tcp_firefox`**: 182 bytes, Chrome, Edge and Firefox. The same, with a status line (`%HTTP/1.0 2 %`) that Firefox accepts too.
+- **`http`**: 201 bytes, any browser. HttpListener on `http://[::1]:9999/` serves the file, with the command hidden in the Brotli stream's leading metadata block. The HTTP is standard, the server reads the request, and it answers only a complete one. About 26 bytes more than `tcp`.
+
+Compos usually run intros in Chrome or Edge, which are faster and support WebGPU better. Pick `tcp_firefox` when the intro must also run in Firefox, and `http` when the compo machine's browser is unknown or the bytes don't matter.
 
 ## source
 
@@ -583,7 +593,7 @@ One token has one value. When the shaders and the script need different values, 
 | `budget` | `4096` | [Project and sources](#budget) |
 | `parameters` | none | [Project and sources](#parameters) |
 | `html`, `js`, `shaders` | required | [Project and sources](#html) |
-| `output.dir`, `.name`, `.title`, `.bootstrap` | `build`, `intro`, empty, `cmd` | [output](#output) |
+| `output.dir`, `.name`, `.title`, `.bootstrap`, `.server` | `build`, `intro`, empty, `cmd`, `tcp` | [output](#output) |
 | `source.substituted_letters` | `""` | [source](#sourcesubstituted_letters) |
 | `source.names` | none | [source](#sourcenames) |
 | `source.webgl_context` | `g` | [source](#sourcewebgl_context) |

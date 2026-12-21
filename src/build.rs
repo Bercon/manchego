@@ -718,7 +718,8 @@ pub fn finish_build(project: &Project, o: &Options, p: Prepared, searched: Optio
     // the entry: the .cmd files, or the plain .html.br
     let bootstrapped = project.bootstrap;
     let stream = compress::compress_page(&page)?;
-    let cmd = compress::bootstrap(&stream, compress::DEFAULT)?;
+    let server = project.server;
+    let cmd = server.write(&stream)?;
     let safe_cmd = project.safe.map(|script| compress::bootstrap(&stream, script)).transpose()?;
     let (entry, entry_ext) = if bootstrapped { (cmd.clone(), ".cmd") } else { (compress::plain_stream(&stream), ".html.br") };
 
@@ -769,16 +770,15 @@ pub fn finish_build(project: &Project, o: &Options, p: Prepared, searched: Optio
     let budget = StatItem::new(format!("{} B", left.abs()), if left >= 0 { "under budget" } else { "over budget" }).tone(if left >= 0 { "good" } else { "bad" });
     let entry_name = format!("{}{entry_ext}", project.name);
     if bootstrapped {
-        // the bootstrap's bytes: cmd's first line (the stream's first byte is the one it replaces)
-        let header = cmd.len() - (stream.len() - 1);
+        // the bootstrap's bytes: in front of the compressed page (Http's replaces the stream's first byte)
+        let header = server.header_len();
         rep.stat_box(
             vec![StatItem::new(format!("{} B", cmd.len()), ".cmd"), budget],
             &format!("{entry_name}, the intro: the Brotli stream behind the bootstrap; budget {} B", project.budget),
         );
         let line = String::from_utf8_lossy(&cmd[..header]).trim_end().to_string();
-        let info = StatInfo {
-            title: format!("The bootstrap: {header} B"),
-            text: format!(
+        let text = match server {
+            compress::Bootstrap::Http => format!(
                 "The .cmd's first line, run by cmd when the file is opened.\n\
                  - A Brotli stream may start with a metadata block that decoders skip: this line is one.\n\
                  - Its first character is `,`, which cmd ignores; the second, `{}`, is the block's length: {} bytes, the rest of the line padded with spaces.\n\
@@ -787,12 +787,25 @@ pub fn finish_build(project: &Project, o: &Options, p: Prepared, searched: Optio
                 char::from(cmd[1]),
                 header - 2,
             ),
+            tcp => format!(
+                "The .cmd's first three lines: the file is an HTTP response as well as a batch file.\n\
+                 - cmd runs the first line. `{}` is an undefined variable to cmd, which expands it to nothing; the browser reads the line as the HTTP status line.\n\
+                 - PowerShell listens on [::1]:8 with a raw TCP socket, opens the browser there and sends this very file, then ends the connection.\n\
+                 - `&exit` ends cmd before the second line, `Content-Encoding:br`, the response's one header. The empty line ends the headers.\n\
+                 - The browser's Brotli decoder inflates the rest: the stream without its leading empty metadata block.{}",
+                &line[..line.find("powershell").unwrap_or(0)],
+                if tcp == compress::Bootstrap::Tcp { "\n- Chrome and Edge only: Firefox needs `HTTP/1.0 2 ` there, 7 bytes more." } else { "" },
+            ),
+        };
+        let info = StatInfo {
+            title: format!("The bootstrap: {header} B"),
+            text,
             code: line,
             // a few lines of what follows: the compressed page, to the end of the file
             tail: crate::report::binary_text(&cmd[header..(header + 180).min(cmd.len())]),
         };
         rep.stat_box(
-            vec![StatItem::new(format!("{} B", stream.len() - 1), "Brotli"), StatItem::new(format!("{header} B"), "bootstrap").info(info)],
+            vec![StatItem::new(format!("{} B", cmd.len() - header), "Brotli"), StatItem::new(format!("{header} B"), "bootstrap").info(info)],
             "the .cmd's two parts: the compressed page and the command line that serves it to the browser",
         );
     } else {
@@ -826,7 +839,7 @@ pub fn finish_build(project: &Project, o: &Options, p: Prepared, searched: Optio
             "Size search (queue {}, seed {}): {} -> {} bytes in {} steps, {:.0} s",
             o.search.queue_length, s.walk.unwrap_or(o.search.seed), first.1, last.1, last.0, s.seconds
         );
-        // the search's sizes are the default .cmd's, with or without a bootstrap
+        // the search's sizes are the .cmd's (output.server's), with or without a bootstrap
         let label = if bootstrapped { format!("{}.cmd", project.name) } else { format!("{}.cmd (as costed)", project.name) };
         search_plot(&s.history, s.polished, cmd.len(), &label, &title)
     });

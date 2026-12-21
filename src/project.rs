@@ -604,11 +604,14 @@ pub struct OutputConfig {
     /// returns to the console it was started from; none: the Brotli stream as <name>.html.br, for
     /// a compo that takes the compressed page as the entry
     pub bootstrap: String,
+    /// how the .cmd serves itself (compress::Bootstrap): tcp (Chromium), tcp_firefox (Chromium and
+    /// Firefox) or http (HttpListener, the Brotli metadata block bootstrap)
+    pub server: String,
 }
 
 impl Default for OutputConfig {
     fn default() -> OutputConfig {
-        OutputConfig { dir: "build".into(), name: "intro".into(), title: String::new(), bootstrap: "cmd".into() }
+        OutputConfig { dir: "build".into(), name: "intro".into(), title: String::new(), bootstrap: "cmd".into(), server: "tcp".into() }
     }
 }
 
@@ -794,6 +797,8 @@ pub struct Project {
     pub bootstrap: bool,
     /// also <name>_safe.cmd, with this header (compress::META or META_IF)
     pub safe: Option<&'static str>,
+    /// how the .cmd serves itself; the search's sizes are its .cmd's
+    pub server: crate::compress::Bootstrap,
     pub search: SearchConfig,
     pub experimental: ExperimentalConfig,
     pub budget: usize,
@@ -1024,6 +1029,8 @@ impl Project {
             "none" => (false, None),
             x => return Err(format!("output.bootstrap '{x}': cmd, cmd_safe, cmd_safe_if or none")),
         };
+        let server = crate::compress::Bootstrap::parse(&cfg.output.server)
+            .ok_or_else(|| format!("output.server '{}': tcp, tcp_firefox or http", cfg.output.server))?;
         if cfg.budget == 0 {
             return Err("budget: more than 0 bytes".into());
         }
@@ -1077,6 +1084,7 @@ impl Project {
             title: if cfg.output.title.is_empty() { cfg.output.name.clone() } else { cfg.output.title },
             name: cfg.output.name,
             bootstrap,
+            server,
             safe,
             search: cfg.search,
             experimental: cfg.experimental,
@@ -1493,6 +1501,7 @@ mod tests {
             ("output: {name: a/b}", "output.name 'a/b'"),
             ("output: {folder: x}", "unknown field `folder`"),
             ("output: {bootstrap: zip}", "output.bootstrap 'zip'"),
+            ("output: {server: ftp}", "output.server 'ftp'"),
             ("search: {steps: 10x}", "'10x': a step count"),
             ("search: {steps: 1.5}", "'1.5': a whole number of steps"),
             ("search: {queue: 0}", "search: queue, walks and threads are at least 1"),
