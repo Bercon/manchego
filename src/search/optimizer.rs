@@ -54,6 +54,8 @@ pub struct Options {
     pub wide_polish: bool,
     /// the wide polish chosen by search.polish auto (the build says so)
     pub auto_polish: bool,
+    /// the queue, walks and steps chosen by search.queue auto for a short build (the build says so)
+    pub auto_queue: bool,
     /// after the polish, the mildest ascent of this many of its moves (search.mildest_ascent;
     /// build::run_search); 0 off
     pub mildest_ascent: usize,
@@ -115,6 +117,7 @@ impl Default for Options {
             unit: 1,
             wide_polish: false,
             auto_polish: false,
+            auto_queue: false,
             mildest_ascent: 0,
             checkpoints: false,
             checkpoint_every: 0,

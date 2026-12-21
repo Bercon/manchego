@@ -293,6 +293,22 @@ pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o:
         crate::search::profile::enable();
     }
     let pool_of = |threads: usize| Pool::new(threads, search_cost.clone(), o.search.remutate);
+    if o.search.auto_queue {
+        let line = format!(
+            "Search: {} at queue {}, {} steps each: builds of {} steps or fewer do better so in about the same time (--queue {}: {} walks of {} steps)",
+            if o.search.walks == 1 { "1 walk".to_string() } else { format!("{} walks", o.search.walks) },
+            o.search.queue_length,
+            crate::project::Steps::Count(o.search.steps),
+            crate::project::Steps::Count(crate::project::AUTO_QUEUE_STEPS),
+            crate::project::AUTO_QUEUE_LONG,
+            (o.search.threads / crate::project::AUTO_QUEUE_LONG).max(1),
+            crate::project::Steps::Count(o.search.steps * 10 / crate::project::AUTO_QUEUE_SCALE_TENTHS)
+        );
+        if o.search.progress {
+            println!("{line}");
+        }
+        crate::note!("{line}");
+    }
     let mut so = o.search.clone();
     so.clone_names = clone_names;
     so.unit = unit;
@@ -504,15 +520,17 @@ fn git_commit(dir: &std::path::Path) -> Option<String> {
 
 /// The search's options from the project's search: and experimental: sections (the command
 /// line's overrides in them).
-pub fn search_options(project: &Project) -> SearchOptions {
+pub fn search_options(project: &Project, resumed: bool) -> SearchOptions {
     let (s, x) = (&project.search, &project.experimental);
     let mut o = SearchOptions::default();
     if let Some(t) = s.threads {
         o.threads = t;
     }
-    o.queue_length = s.queue;
-    o.walks = s.walks.unwrap_or((o.threads / s.queue).max(1));
-    o.steps = s.steps.per_walk();
+    let (queue, steps, auto_queue) = s.queue.resolve(s.steps, !resumed);
+    o.queue_length = queue;
+    o.auto_queue = auto_queue;
+    o.walks = s.walks.unwrap_or((o.threads / queue).max(1));
+    o.steps = steps.per_walk();
     o.seed = s.seed;
     o.restart = x.restart;
     o.strains = x.strains;

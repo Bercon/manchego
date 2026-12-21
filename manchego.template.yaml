@@ -214,8 +214,10 @@ search:
     #walks: 8
 
     # A walk's candidates in flight. Longer queues keep more threads busy but mutate staler
-    # states and do worse per step.
-    queue: 4
+    # states and do worse per step. auto: 8 for builds of 50k steps or fewer, whose walks then
+    # make 2.5 times the steps (fewer, deeper walks in about the same time), else 4; the build
+    # says when it chose 8. Resumed builds: 4.
+    queue: auto
 
     # Worker threads, shared out among the walks. Unset: all the hardware threads. Changes the
     # speed; through the walks' default, the result too.

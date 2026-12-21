@@ -393,7 +393,7 @@ pub struct SearchConfig {
     pub seed: u64,
     /// None: threads / queue
     pub walks: Option<usize>,
-    pub queue: usize,
+    pub queue: Queue,
     /// None: all the hardware threads
     pub threads: Option<usize>,
     /// the polish after the search (--polish: wide, --no-polish: quick)
@@ -418,7 +418,61 @@ pub const MILDEST_ASCENT_WIDE: usize = 20;
 
 impl Default for SearchConfig {
     fn default() -> SearchConfig {
-        SearchConfig { steps: Steps::Count(20_000), seed: 0, walks: None, queue: 4, threads: None, polish: Polish::Auto, mildest_ascent: None, early_stop: EARLY_STOP }
+        SearchConfig { steps: Steps::Count(20_000), seed: 0, walks: None, queue: Queue::Auto, threads: None, polish: Polish::Auto, mildest_ascent: None, early_stop: EARLY_STOP }
+    }
+}
+
+/// `search.queue`: a walk's candidates in flight, or auto: AUTO_QUEUE_SHORT for a fresh build of
+/// AUTO_QUEUE_STEPS or fewer, its walks making AUTO_QUEUE_SCALE times the steps (about the same
+/// time), else AUTO_QUEUE_LONG. Fewer, deeper walks win short builds; at 200k steps the eight
+/// walks' breadth wins (docs/EXPERIMENTS.md).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Queue {
+    Auto,
+    Count(usize),
+}
+
+/// search.queue auto: the short builds' queue up to this many steps a walk.
+pub const AUTO_QUEUE_STEPS: usize = 50_000;
+/// search.queue auto: the queue of a short build, and of a longer, resumed or endless one.
+pub const AUTO_QUEUE_SHORT: usize = 8;
+pub const AUTO_QUEUE_LONG: usize = 4;
+/// search.queue auto: a short build's walks make this many times the steps asked (as tenths),
+/// which takes about the time of AUTO_QUEUE_LONG's walks of the steps asked.
+pub const AUTO_QUEUE_SCALE_TENTHS: usize = 25;
+
+impl Queue {
+    /// The queue and a walk's steps for `steps` asked; `fresh`: not resumed from a checkpoint
+    /// (whose walks keep their queue). Whether auto chose the short builds' queue.
+    pub fn resolve(self, steps: Steps, fresh: bool) -> (usize, Steps, bool) {
+        match (self, steps) {
+            (Queue::Count(q), _) => (q, steps, false),
+            (Queue::Auto, Steps::Count(n)) if fresh && n > 0 && n <= AUTO_QUEUE_STEPS => {
+                (AUTO_QUEUE_SHORT, Steps::Count(n * AUTO_QUEUE_SCALE_TENTHS / 10), true)
+            }
+            (Queue::Auto, _) => (AUTO_QUEUE_LONG, steps, false),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Queue {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Queue, D::Error> {
+        let v = Yaml::deserialize(d)?;
+        match &v {
+            Yaml::String(s) if s.trim().eq_ignore_ascii_case("auto") => Ok(Queue::Auto),
+            Yaml::Number(n) => n.as_u64().map(|q| Queue::Count(q as usize)).ok_or_else(|| serde::de::Error::custom("search.queue: auto or a whole number")),
+            Yaml::String(s) => s.trim().parse().map(Queue::Count).map_err(|_| serde::de::Error::custom("search.queue: auto or a whole number")),
+            _ => Err(serde::de::Error::custom("search.queue: auto or a whole number")),
+        }
+    }
+}
+
+impl Serialize for Queue {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        match *self {
+            Queue::Auto => s.serialize_str("auto"),
+            Queue::Count(q) => s.serialize_u64(q as u64),
+        }
     }
 }
 
@@ -1035,7 +1089,7 @@ impl Project {
             return Err("budget: more than 0 bytes".into());
         }
         let search = &cfg.search;
-        if search.queue == 0 || search.walks == Some(0) || search.threads == Some(0) {
+        if search.queue == Queue::Count(0) || search.walks == Some(0) || search.threads == Some(0) {
             return Err("search: queue, walks and threads are at least 1".into());
         }
         let x = &cfg.experimental;
@@ -1697,6 +1751,28 @@ mod tests {
         assert_eq!(Steps::Count(200_000).to_string(), "200k");
         assert_eq!(Steps::Count(2_000_000).to_string(), "2m");
         assert_eq!(Steps::Count(1500).to_string(), "1500");
+    }
+
+    #[test]
+    fn queue_auto() {
+        let n = Steps::Count;
+        // short fresh builds: queue 8, 2.5 times the steps; longer, endless or resumed: queue 4
+        assert_eq!(Queue::Auto.resolve(n(20_000), true), (8, n(50_000), true));
+        assert_eq!(Queue::Auto.resolve(n(50_000), true), (8, n(125_000), true));
+        assert_eq!(Queue::Auto.resolve(n(50_001), true), (4, n(50_001), false));
+        assert_eq!(Queue::Auto.resolve(Steps::Inf, true), (4, Steps::Inf, false));
+        assert_eq!(Queue::Auto.resolve(n(20_000), false), (4, n(20_000), false));
+        assert_eq!(Queue::Auto.resolve(n(0), true), (4, n(0), false));
+        // set: as given
+        assert_eq!(Queue::Count(8).resolve(n(20_000), true), (8, n(20_000), false));
+        assert_eq!(Queue::Count(4).resolve(n(20_000), true), (4, n(20_000), false));
+        for (text, want) in [("auto", Queue::Auto), ("Auto", Queue::Auto), ("8", Queue::Count(8)), ("'4'", Queue::Count(4))] {
+            assert_eq!(serde_yaml_ng::from_str::<Queue>(text).unwrap(), want, "{text}");
+        }
+        for bad in ["-1", "1.5", "fast"] {
+            assert!(serde_yaml_ng::from_str::<Queue>(bad).is_err(), "{bad}");
+        }
+        assert_eq!(serde_yaml_ng::to_string(&Queue::Auto).unwrap().trim(), "auto");
     }
 
     /// parameters.template.yaml: it loads (all commented out: no values), and uncommented, with

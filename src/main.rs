@@ -30,7 +30,8 @@ const USAGE: &str = "usage: manchego [PROJECT] [options]
   --seed N           the base seed: walk i searches on N + i (default 0; search.seed)
   --walks N          searches run at once; the smallest wins (default: threads / queue;
                      search.walks). The report's rebuild command is the winning walk alone
-  --queue N          a walk's candidates in flight (default 4; search.queue)
+  --queue N          a walk's candidates in flight, or auto (default: 8 for builds of 50k steps
+                     or fewer, whose walks then make 2.5x the steps, else 4; search.queue)
   --threads N        worker threads (default: all; search.threads)
   --polish           the wide polish (search.polish wide): also every pair swap and relocation,
                      on the best three walks; smaller, but it adds up to a 20k search's
@@ -237,7 +238,7 @@ fn run(args: Args) {
         }
     }
     let every = o.search.checkpoint_every;
-    o.search = build::search_options(&project);
+    o.search = build::search_options(&project, o.resume.is_some());
     o.search.checkpoint_every = every;
     o.search.stats = debug.iter().any(|d| d == "moves");
     o.profile_cost = debug.iter().any(|d| d == "profile");

@@ -431,7 +431,7 @@ Ctrl+C during the search stops every walk; the build then polishes and writes th
 
 Default `20k`. A walk's steps (a step is one candidate taken): `20000`, `20k`, `1.5m`, or `inf`, until Ctrl+C. `0` is no search (`--no-search`). The walks run at once, so the time is about that of one walk: from about 2 000 steps/s per walk for a 4K intro to tens of thousands for the minimal example.
 
-Use a few thousand for a quick look while working on the intro, the default for a good build, and millions for the release. Depth pays: on INCENDIUM one walk of 80 000 steps averaged 3966 bytes, while the best of eight walks of 10 000 came to 3976–3979 ([EXPERIMENTS.md](EXPERIMENTS.md)). Command line: `--steps`.
+Use a few thousand for a quick look while working on the intro, the default for a good build, and millions for the release. Up to 50k, the default `queue: auto` gives half as many walks of 2.5 times the steps, in about the same time ([search.queue](#searchqueue)). Depth pays: on INCENDIUM one walk of 80 000 steps averaged 3966 bytes, while the best of eight walks of 10 000 came to 3976–3979 ([EXPERIMENTS.md](EXPERIMENTS.md)). Command line: `--steps`.
 
 ### `search.seed`
 
@@ -439,7 +439,7 @@ Default `0`. The base seed: walk i searches on seed + i. The same seed, inputs a
 
 ### `search.walks`
 
-Default unset: threads / queue (8 on 32 threads), at least 1. The searches run at once:
+Default unset: threads / queue (8 on 32 threads, 4 with the short builds' queue 8), at least 1. The searches run at once:
 - walk i runs on seed + i;
 - each walk has its own `queue` candidates in flight, and threads / walks threads;
 - the smallest result wins, and the build prints every walk's size.
@@ -448,7 +448,9 @@ A walk gives the same page alone as among others. So the report's rebuild comman
 
 ### `search.queue`
 
-Default `4`. A walk's candidates in flight. Each candidate is a mutation of the walk's state when it was queued, and candidates are taken in queue order. A longer queue keeps more threads busy but mutates staler states. Per step, queue 4 beats 8 and 32, and 1 is about the same as 4 ([EXPERIMENTS.md](EXPERIMENTS.md)). Changes the result. Command line: `--queue`.
+Default `auto`. A walk's candidates in flight. Each candidate is a mutation of the walk's state when it was queued, and candidates are taken in queue order. A longer queue keeps more threads busy but mutates staler states. Per step, queue 4 beats 8 and 32, and 1 is about the same as 4 ([EXPERIMENTS.md](EXPERIMENTS.md)). Changes the result. Command line: `--queue`.
+
+`auto` is `8` for a build of 50k steps or fewer, and its walks make 2.5 times the steps asked: with the default walks (threads / queue) that is half as many walks, each deeper, in about the time of the queue-4 build. The build prints when it chose this; `--queue 4` gives the queue-4 build. On fresh builds of the nine examples (three seeds), 4 walks at queue 8 of 50k steps were 35 bytes smaller than 8 walks at queue 4 of 20k in 9% less time, with walks 169 bytes better before the polish; at 200k steps the same trade lost 74 bytes, and the checkpoints put the crossing at about 50–60k steps ([EXPERIMENTS.md](EXPERIMENTS.md#re-measured-on-todays-search-december-2026)). The other settings that follow the steps (the wide polish, the mildest ascent's moves) go by the steps asked, not the walks' 2.5 times. A resumed build (`--resume`) keeps queue 4, as its checkpoint's walks were made with.
 
 ### `search.threads`
 
@@ -612,7 +614,7 @@ One token has one value. When the shaders and the script need different values, 
 | `search.steps` (`--steps`, `--no-search`) | `20k` | [search](#searchsteps) |
 | `search.seed` (`--seed`) | `0` | [search](#searchseed) |
 | `search.walks` (`--walks`) | threads / queue | [search](#searchwalks) |
-| `search.queue` (`--queue`) | `4` | [search](#searchqueue) |
+| `search.queue` (`--queue`) | `auto` | [search](#searchqueue) |
 | `search.threads` (`--threads`) | all | [search](#searchthreads) |
 | `search.polish` (`--polish`, `--no-polish`) | `auto` | [search](#searchpolish) |
 | `search.mildest_ascent` | `10`, `20` with the wide polish | [search](#searchmildest_ascent) |
