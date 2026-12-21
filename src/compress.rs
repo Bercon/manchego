@@ -24,24 +24,25 @@ $r.Close((gc '%~f0' -En 3),1)&exit";
 /// HTTP status line at once. cmd expands the undefined `%http%` to nothing; Chromium takes a line
 /// starting with `http` after up to 4 other bytes as an HTTP/1.0 status line. PowerShell listens on
 /// [::1]:8 with a raw socket (no admin, no URL reservation), opens the browser and sends this very
-/// file, then a FIN (`Shutdown(1)`) so the browser sees the end of the response. `&exit` stops cmd
+/// file with `SendFile`, whose `Disconnect` flag (1) then sends a FIN so the browser sees the end of
+/// the response (`$a`, undefined, is null for the buffers before and after). `&exit` stops cmd
 /// before line 2. Line 2 is the header, and the empty line 3 ends the headers.
 pub const TCP: &str = "%http%powershell($l=[Net.Sockets.TcpListener]::new('::1',8)).Start();saps http:[::1]:8;\
-($s=$l.AcceptSocket()).Send((gc '%~f0' -En 3));$s.Shutdown(1)&exit\nContent-Encoding:br\n\n";
+$l.AcceptSocket().SendFile('%~f0',$a,$a,1)&exit\nContent-Encoding:br\n\n";
 /// TCP for Firefox too: Firefox wants `HTTP/1.<digit>`, a space, a status code and another space
 /// (else it falls back to HTTP/0.9 and shows the file as text, or waits forever). `%HTTP/1.0 2 %` is
 /// still an undefined variable to cmd. 7 bytes more than TCP.
 pub const TCP_FIREFOX: &str = "%HTTP/1.0 2 %powershell($l=[Net.Sockets.TcpListener]::new('::1',8)).Start();saps http:[::1]:8;\
-($s=$l.AcceptSocket()).Send((gc '%~f0' -En 3));$s.Shutdown(1)&exit\nContent-Encoding:br\n\n";
+$l.AcceptSocket().SendFile('%~f0',$a,$a,1)&exit\nContent-Encoding:br\n\n";
 
 /// How the `.cmd` serves itself (`output.server`). `output.bootstrap: cmd_safe` (`cmd_safe_if`)
 /// also writes `<name>_safe.cmd` with META (or META_IF), the HttpListener bootstrap, whatever this is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Bootstrap {
-    /// TCP: the 175-byte header, Chromium only
+    /// TCP: the 156-byte header, Chromium only
     #[default]
     Tcp,
-    /// TCP: the 182-byte header, Chromium and Firefox
+    /// TCP: the 163-byte header, Chromium and Firefox
     TcpFirefox,
     /// HttpListener: META_EXPLORER in the metadata block, 201 bytes, any browser
     Http,
@@ -885,8 +886,8 @@ mod tests {
     /// for a stream plain_stream keeps whole): the stream behind its header, decoding to the page.
     #[test]
     fn bootstraps_are_their_costs() {
-        assert_eq!(Bootstrap::Tcp.header_len(), 175);
-        assert_eq!(Bootstrap::TcpFirefox.header_len(), 182);
+        assert_eq!(Bootstrap::Tcp.header_len(), 156);
+        assert_eq!(Bootstrap::TcpFirefox.header_len(), 163);
         assert_eq!(Bootstrap::Http.header_len(), 201);
         for b in [Bootstrap::Tcp, Bootstrap::TcpFirefox, Bootstrap::Http] {
             assert!(b.script().lines().next().unwrap().ends_with("&exit"), "{b:?}");
