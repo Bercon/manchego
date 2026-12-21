@@ -13,10 +13,11 @@ the change is to the walks' later steps. `tools/checkpoint_builds.sh` writes fre
 
 In order, the most promising per hour of work first:
 
-1. **4 walks at queue 8 as the default.** Fresh 20k-equivalent builds: at 40k steps they matched
-   the default's bytes in 22% less time, at 50k they were 35 bytes smaller in 9% less time, with
-   much better walks ([EXPERIMENTS.md](EXPERIMENTS.md#re-measured-on-todays-search-december-2026)).
-   Unmeasured at 200k, where `--steps` would mean longer builds. Also 2 walks at queue 16.
+1. **Queue 8 for short builds only.** 4 walks at queue 8 beat the default on 20k-length builds
+   (35 bytes smaller in 9% less time at 50k steps) but lost 74 bytes at 200k
+   ([EXPERIMENTS.md](EXPERIMENTS.md#re-measured-on-todays-search-december-2026)). A default that
+   picks the queue by the build's length would need `--steps` to mean the same time either way,
+   and a measurement of where the two cross (around 100k steps?).
 
 ## Search
 

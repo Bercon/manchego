@@ -102,8 +102,14 @@ walks at queue 4, 20k steps: 85,528 bytes in 2,674 s):
 - **Fewer, longer walks at queue 8 match the default in 22% less time,** with better walks.
   At about the same time, 10k steps were 165 bytes bigger. At 50k steps (a later run of the same
   27 builds against the same default) they were 35 bytes smaller in 9% less time, with the walks'
-  mean before the polish 169 bytes smaller on 24 of the 27. Unmeasured at 200k. A queue of 8 keeps a walk's 8 threads
+  mean before the polish 169 bytes smaller on 24 of the 27. A queue of 8 keeps a walk's 8 threads
   busy, at some staleness; 4 walks of 40k are deeper than 8 of 20k.
+- **At 200k the default holds, so it stays.** 4 walks at queue 8 for 400k steps against the
+  default's 200k (the same 27 builds, with the early stop; 11,495 s against 11,398, the time
+  matched on two examples beforehand) were 74 bytes bigger (7 smaller, 5 the same, 15 bigger,
+  p 0.13), though the walks' mean before the polish was 44 smaller (15 / 12, p 0.70). The four
+  walks' best are no better than the eight's: the wide polish picks its three from fewer walks,
+  and at 200k a walk's depth no longer makes up for that. Queue 8 wins only on short builds.
 - **A queue of 2 with 16 walks lost:** slower than its steps suggest (the walks' polishes and tail
   multiply with the walks) and worse walks.
 - **The Zopfli defaults hold:** stock settings lose 225 bytes, more than fewer steps at the same
