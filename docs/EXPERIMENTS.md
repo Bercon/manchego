@@ -119,6 +119,20 @@ walks at queue 4, 20k steps: 85,528 bytes in 2,674 s):
   4; real queue-8 builds came out about 70–90 bytes worse than this stand-in at both lengths
   measured (−48 on the best walk at 20k, +48 at 200k, where it predicts about −130 and −20), so
   the two cross where it shows about −75: between 50k and 62.5k steps of the default.
+- **So `search.queue` is `auto` by default:** queue 8 with half the walks, each making 2.5 times
+  the steps asked, for builds of 50k steps or fewer; queue 4 above that. Checked on fresh builds
+  (the same 27, binary at the change), against `--queue 4` at the same `--steps`:
+
+  | Steps | Bytes | Smaller / same / bigger | p | Mean walk | Time |
+  |---|---|---|---|---|---|
+  | 20k | −77 (85,500 against 85,577) | 13 / 2 / 12 | 1.0 | −129 (22 / 5, p 0.002) | 0.96× |
+  | 50k | −57 (85,405 against 85,462) | 12 / 4 / 11 | 1.0 | −99 (20 / 7, p 0.02) | 1.13× |
+
+  Smaller in total at both, with the walks better on most builds, though the final pages split
+  evenly. At 20k the time matched (the small examples slower, up to 1.26×, the big ones faster);
+  at 50k the deeper walks took 1.13× on the whole, more than the 0.91× measured before the early
+  stop. Queue 4's own gain from 20k to 50k (115 bytes for 2.5 times the steps) puts 13% more time
+  at about 15–20 bytes, so auto still comes out ahead at equal time there.
 - **A queue of 2 with 16 walks lost:** slower than its steps suggest (the walks' polishes and tail
   multiply with the walks) and worse walks.
 - **The Zopfli defaults hold:** stock settings lose 225 bytes, more than fewer steps at the same

@@ -13,12 +13,11 @@ the change is to the walks' later steps. `tools/checkpoint_builds.sh` writes fre
 
 In order, the most promising per hour of work first:
 
-1. **Queue 8 for short builds only.** 4 walks at queue 8 beat the default on 20k-length builds
-   (35 bytes smaller in 9% less time at 50k steps) but lost 74 bytes at 200k
-   ([EXPERIMENTS.md](EXPERIMENTS.md#re-measured-on-todays-search-december-2026)). A default that
-   picks the queue by the build's length would need `--steps` to mean the same time either way,
-   and a confirming measurement where they cross: the checkpoints put it at about 50–60k steps
-   ([EXPERIMENTS.md](EXPERIMENTS.md#re-measured-on-todays-search-december-2026)).
+1. **A steps scale for `queue: auto` that keeps the time at 50k.** Its walks make 2.5 times the
+   steps asked, which matched queue 4's time at 20k (0.96×) but took 1.13× at 50k, where it was
+   still 57 bytes smaller ([EXPERIMENTS.md](EXPERIMENTS.md#re-measured-on-todays-search-december-2026)).
+   A scale that falls with the length (about 2.2 at 50k) would keep `--steps` meaning the same
+   time; whether it keeps the bytes needs the 50k check again.
 
 ## Search
 
