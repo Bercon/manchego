@@ -5,7 +5,7 @@
 
 use crate::glsl::ast::{is_stmt_choice, module_eq, Id, Module, Node, Section};
 use crate::glsl::parse::Result;
-use crate::glsl::print::{format_literal, join};
+use crate::glsl::print::{format_literal, Tokens};
 use crate::wgsl::parse::parse;
 
 const PRIMARY: u8 = 100;
@@ -71,31 +71,36 @@ pub fn attrs_len(kind: &str) -> usize {
     i
 }
 
-pub struct Printer {
-    pub out: Vec<String>,
+pub struct Printer<'a> {
+    pub out: Tokens<'a>,
     pretty: bool,
     indent: usize,
 }
 
-impl Printer {
-    pub fn new(pretty: bool) -> Printer {
-        Printer { out: Vec::with_capacity(4096), pretty, indent: 0 }
+impl<'a> Printer<'a> {
+    pub fn new(pretty: bool) -> Printer<'a> {
+        Printer { out: Tokens::default(), pretty, indent: 0 }
+    }
+
+    /// The minimal print with holes for the names (Tokens::hole_of).
+    pub fn with_holes(hole_of: &'a [u32]) -> Printer<'a> {
+        Printer { out: Tokens::with_holes(hole_of), pretty: false, indent: 0 }
     }
 
     fn emit(&mut self, t: &str) {
-        self.out.push(t.to_string());
+        self.out.push(t);
     }
 
     fn nl(&mut self) {
         if self.pretty {
-            self.out.push(format!("\n{}", "    ".repeat(self.indent)));
+            self.out.push(&format!("\n{}", "    ".repeat(self.indent)));
         }
     }
 
     /// A binary or assignment operator: spaced in the pretty print.
     fn op(&mut self, o: &str) {
         if self.pretty {
-            self.out.push(format!(" {o} "));
+            self.out.push(&format!(" {o} "));
         } else {
             self.emit(o);
         }
@@ -116,7 +121,7 @@ impl Printer {
         }
         if self.pretty {
             let spaced = a.replace(")@", ") @");
-            self.out.push(format!("{spaced} "));
+            self.out.push(&format!("{spaced} "));
             // keep a word after a bare attribute (`@compute fn`) apart
         } else {
             self.emit(a);
@@ -138,9 +143,9 @@ impl Printer {
         let (name, attrs) = m.type_key(t);
         self.attrs(attrs);
         if self.pretty {
-            self.out.push(name.replace(',', ", "));
+            self.out.push(&name.replace(',', ", "));
         } else {
-            self.emit(name);
+            self.out.push_name(m, t, name);
         }
     }
 
@@ -151,11 +156,11 @@ impl Printer {
         }
     }
 
-    fn decl(&mut self, m: &Module, d: Id) {
+    pub fn decl(&mut self, m: &Module, d: Id) {
         match m.node(d) {
             Node::Struct { name, members, .. } => {
                 self.emit("struct");
-                self.emit(name);
+                self.out.push_name(m, d, name);
                 self.emit("{");
                 self.indent += 1;
                 for (k, &mbr) in members.iter().enumerate() {
@@ -165,7 +170,7 @@ impl Printer {
                     self.nl();
                     let Node::Param { qual, name, ty } = m.node(mbr) else { unreachable!() };
                     self.attrs(qual);
-                    self.emit(name);
+                    self.out.push_name(m, mbr, name);
                     self.colon();
                     self.ty(m, *ty);
                 }
@@ -176,7 +181,7 @@ impl Printer {
             Node::Function { ret, name, params, body, attrs, .. } => {
                 self.attrs(attrs);
                 self.emit("fn");
-                self.emit(name);
+                self.out.push_name(m, d, name);
                 self.emit("(");
                 for (k, &p) in params.iter().enumerate() {
                     if k > 0 {
@@ -184,7 +189,7 @@ impl Printer {
                     }
                     let Node::Param { qual, name, ty } = m.node(p) else { unreachable!() };
                     self.attrs(qual);
-                    self.emit(name);
+                    self.out.push_name(m, p, name);
                     self.colon();
                     self.ty(m, *ty);
                 }
@@ -210,13 +215,13 @@ impl Printer {
         let Node::VarDecl { kind, name, ty, init, .. } = m.node(d) else { unreachable!() };
         if *kind == "alias" {
             self.emit("alias");
-            self.emit(name);
+            self.out.push_name(m, d, name);
             self.op("=");
             self.ty(m, *ty);
             return;
         }
         self.kind(kind);
-        self.emit(name);
+        self.out.push_name(m, d, name);
         if !m.type_name(*ty).is_empty() {
             self.colon();
             self.ty(m, *ty);
@@ -265,7 +270,7 @@ impl Printer {
         }
     }
 
-    fn stmt(&mut self, m: &Module, s: Id) {
+    pub fn stmt(&mut self, m: &Module, s: Id) {
         match m.node(s) {
             Node::Mark { .. } => {}
             // a statement ALTERNATIVE: its active option inline (pretty: the others as comments)
@@ -287,8 +292,8 @@ impl Printer {
                             p.stmt(m, x);
                         }
                         self.nl();
-                        let t = format!("/*| {} */", join(&p.out).trim_start());
-                        self.out.push(t);
+                        let t = format!("/*| {} */", p.out.text().trim_start());
+                        self.out.push(&t);
                     }
                 }
             }
@@ -492,8 +497,8 @@ impl Printer {
             return;
         }
         match m.node(e) {
-            Node::Literal(lit) => self.out.push(format_literal(lit)),
-            Node::Ident { name } => self.emit(name),
+            Node::Literal(lit) => self.out.push(&format_literal(lit)),
+            Node::Ident { name } => self.out.push_name(m, e, name),
             Node::Unary { op, expr } => {
                 self.emit(op);
                 self.expr(m, *expr, level(m, *expr) < UNARY);
@@ -504,7 +509,7 @@ impl Printer {
                 self.expr(m, *right, !child_ok(m, op, *right, true));
             }
             Node::Call { callee, args } => {
-                self.emit(m.type_name(*callee));
+                self.out.push_name(m, *callee, m.type_name(*callee));
                 self.emit("(");
                 for (k, &a) in args.iter().enumerate() {
                     if k > 0 {
@@ -527,7 +532,7 @@ impl Printer {
                 let p = level(m, *expr) < PRIMARY || matches!(m.node(m.active(*expr)), Node::Literal(_));
                 self.expr(m, *expr, p);
                 self.emit(".");
-                self.emit(name);
+                self.out.push_name(m, e, name);
             }
             Node::Choice { options, hidden } => {
                 if !self.pretty || *hidden {
@@ -539,8 +544,8 @@ impl Printer {
                 for &o in &options[1..] {
                     let mut p = Printer::new(true);
                     p.expr(m, o, false);
-                    let t = format!(" /*| {} */", join(&p.out));
-                    self.out.push(t);
+                    let t = format!(" /*| {} */", p.out.text());
+                    self.out.push(&t);
                 }
                 self.emit(")");
             }
@@ -549,9 +554,9 @@ impl Printer {
     }
 }
 
-/// The directives of the parts in `sections`, in order.
-fn directives(m: &Module, sections: Option<Section>) -> Vec<String> {
-    m.directives.iter().filter(|(s, _)| sections.is_none_or(|x| x == *s)).map(|(_, d)| d.clone()).collect()
+/// The directives of `section` (None: of every part), in order.
+pub fn directives(m: &Module, section: Option<Section>) -> impl Iterator<Item = &str> {
+    m.info.directives.iter().filter(move |(s, _)| section.is_none_or(|x| x == *s)).map(|(_, d)| d.as_str())
 }
 
 /// The minimal print of the declarations `decls` of m (with the directives of `section`, all for
@@ -562,7 +567,7 @@ pub fn print_decls(m: &Module, decls: &[Id], section: Option<Section>) -> String
         p.out.push(d);
     }
     p.module(m, decls);
-    join(&p.out)
+    p.out.into_text().text
 }
 
 fn sub_module(m: &Module, decls: &[Id]) -> Module {
@@ -603,10 +608,10 @@ pub fn print_module_pretty(m: &Module, decls: &[Id], section: Option<Section>) -
     let mut p = Printer::new(true);
     for d in directives(m, section) {
         p.out.push(d);
-        p.out.push("\n".to_string());
+        p.out.push("\n");
     }
     p.module(m, decls);
-    let text = join(&p.out).trim_start().to_string() + "\n";
+    let text = p.out.text().trim_start().to_string() + "\n";
     // the inactive alternatives are comments here
     let mut plain = text.clone();
     while let Some(k) = plain.find(" /*|") {

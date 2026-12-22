@@ -388,6 +388,7 @@ impl Serialize for Steps {
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct SearchConfig {
+    pub cost: SearchCost,
     /// per walk; 0: no search
     pub steps: Steps,
     pub seed: u64,
@@ -418,8 +419,30 @@ pub const MILDEST_ASCENT_WIDE: usize = 20;
 
 impl Default for SearchConfig {
     fn default() -> SearchConfig {
-        SearchConfig { steps: Steps::Count(20_000), seed: 0, walks: None, queue: Queue::Auto, threads: None, polish: Polish::Auto, mildest_ascent: None, early_stop: EARLY_STOP }
+        SearchConfig { cost: SearchCost::Coded, steps: Steps::Count(20_000), seed: 0, walks: None, queue: Queue::Auto, threads: None, polish: Polish::Auto, mildest_ascent: None, early_stop: EARLY_STOP }
     }
+}
+
+impl SearchConfig {
+    /// The settings given here that only the search at Brotli's cost reads, with that search off.
+    pub fn unread(&self) -> Vec<&'static str> {
+        let d = SearchConfig::default();
+        let given = [
+            ("search.polish", self.polish != d.polish),
+            ("search.mildest_ascent", self.mildest_ascent != d.mildest_ascent),
+            ("search.early_stop", self.early_stop != d.early_stop),
+        ];
+        given.into_iter().filter(|g| g.1 && self.cost == SearchCost::Coded).map(|g| g.0).collect()
+    }
+}
+
+/// `search.cost`: what a candidate page costs. Coded: the bits of its final coding, carried over from
+/// the page it was made from (search::coded). Brotli: the stream of a Brotli call at quality 11.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchCost {
+    Coded,
+    Brotli,
 }
 
 /// `search.queue`: a walk's candidates in flight, or auto: AUTO_QUEUE_SHORT for a fresh build of
@@ -826,7 +849,7 @@ pub struct Project {
     /// the tokens as the shader parts get them (GLSL floats; WGSL as JavaScript writes numbers),
     /// longest first
     pub shader_tokens: Vec<(String, String)>,
-    /// letters the script replaces in the shader text at run time (Module::substituted_letters)
+    /// letters the script replaces in the shader text at run time (ModuleInfo::substituted_letters)
     pub substituted_letters: String,
     /// shader passes not run ("rename" keeps the names)
     pub skip: Vec<String>,

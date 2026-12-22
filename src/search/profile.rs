@@ -13,9 +13,9 @@ pub enum Step {
     Clone,
     Mutate,
     ApplyNames,
-    /// split_program: the shaders printed
+    /// the declarations the move changed printed
     Print,
-    /// the page from its template, annotations resolved
+    /// the page from its template, the declarations' prints and the names
     Page,
     /// the page's bytes and their key
     Key,
@@ -23,12 +23,17 @@ pub enum Step {
     Cache,
     /// Brotli (misses only)
     Brotli,
+    /// the parent's coding carried over to the page (search::coded)
+    Follow,
+    /// another coding of the parent's page, for a move that left the page as it was
+    Refine,
 }
 
-const NAMES: [&str; 8] = ["clone the parent", "mutate", "apply names", "print the shaders", "assemble the page", "page bytes and key", "cache lookup", "Brotli"];
+const NAMES: [&str; 10] =
+    ["clone the parent", "mutate", "apply names", "print the shaders", "assemble the page", "page bytes and key", "cache lookup", "Brotli", "carry the coding", "change the coding"];
 
-static NANOS: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
-static CALLS: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
+static NANOS: [AtomicU64; NAMES.len()] = [const { AtomicU64::new(0) }; NAMES.len()];
+static CALLS: [AtomicU64; NAMES.len()] = [const { AtomicU64::new(0) }; NAMES.len()];
 
 pub fn enable() {
     ON.store(true, Ordering::Relaxed);
@@ -82,7 +87,8 @@ mod tests {
         time(Step::Brotli, || std::thread::sleep(std::time::Duration::from_millis(2)));
         let r = report(1);
         assert_eq!(r.len(), 2 + NAMES.len());
-        assert!(r.last().unwrap().contains("Brotli") && !r.last().unwrap().contains(" 0.000 "), "{r:?}");
+        let row = r.iter().find(|l| l.contains("Brotli")).unwrap();
+        assert!(!row.contains(" 0.000 "), "{r:?}");
         ON.store(false, Ordering::Relaxed);
         assert!(report(1).is_empty());
     }

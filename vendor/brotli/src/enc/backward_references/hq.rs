@@ -4,7 +4,7 @@ use core::cmp::{max, min};
 
 use super::hash_to_binary_tree::{
     kInfinity, Allocable, BackwardMatch, BackwardMatchMut, H10Params, StoreAndFindMatchesH10,
-    Union1, ZopfliNode, H10,
+    ZopfliNode, H10,
 };
 use super::{
     fix_unbroken_len, kDistanceCacheIndex, kDistanceCacheOffset, kInvalidMatch, AnyHasher,
@@ -14,11 +14,12 @@ use crate::enc::command::{
     combine_length_codes, BrotliDistanceParams, Command, GetCopyLengthCode, GetInsertLengthCode,
     PrefixEncodeCopyDistance,
 };
-use crate::enc::constants::{kCopyExtra, kInsExtra};
+use crate::enc::constants::{kCopyBase, kCopyExtra, kInsExtra};
 use crate::enc::encode;
 use crate::enc::literal_cost::BrotliEstimateBitCostsForLiterals;
 use crate::enc::static_dict::{
     BrotliDictionary, BrotliFindAllStaticDictionaryMatches, FindMatchLengthWithLimit,
+    BROTLI_UNALIGNED_LOAD64,
 };
 use crate::enc::util::{floatX, FastLog2, FastLog2f64};
 use crate::memory::{alloc_default, try_alloc_cell};
@@ -55,16 +56,17 @@ pub const BROTLI_SIMPLE_DISTANCE_ALPHABET_SIZE: usize = encode::BROTLI_NUM_DISTA
 
 const STORE_LOOKAHEAD_H_10: usize = 128;
 
-#[inline(always)]
-pub fn BrotliInitZopfliNodes(array: &mut [ZopfliNode], length: usize) {
-    let stub = ZopfliNode::default();
-    crate::enc::manchego::count(|f| &mut f.zopfli_nodes, length * core::mem::size_of::<ZopfliNode>());
-    let mut i: usize;
-    i = 0usize;
-    while i < length {
-        array[i] = stub;
-        i = i.wrapping_add(1);
-    }
+/// manchego: how many copy lengths are costed at once.
+const LANES: usize = 8;
+
+/// manchego: the costs of the nodes of a parse of `num_bytes` bytes, the cost of the shortest path
+/// to each position, in an array of their own, all infinite: a node is reached once its cost isn't.
+/// They end in LANES infinite ones past the last node, so that LANES can be read from any node.
+fn InitNodeCosts(costs: &mut [floatX], num_bytes: usize) {
+    let costs = &mut costs[..num_bytes + 1 + LANES];
+    crate::enc::manchego::count(|f| &mut f.zopfli_nodes, core::mem::size_of_val(costs));
+    costs.fill(kInfinity);
+    costs[0] = 0.0;
 }
 
 impl ZopfliNode {
@@ -108,10 +110,7 @@ pub fn BrotliZopfliCreateCommands(
     num_literals: &mut usize,
 ) {
     let mut pos: usize = 0usize;
-    let mut offset: u32 = match (nodes[0]).u {
-        Union1::next(off) => off,
-        _ => 0,
-    };
+    let mut offset: u32 = nodes[0].next;
     let mut i: usize;
     let gap: usize = 0usize;
     i = 0usize;
@@ -121,10 +120,7 @@ pub fn BrotliZopfliCreateCommands(
             let copy_length = next.copy_length() as usize;
             let mut insert_length: usize = (next.dcode_insert_length & 0x07ff_ffff) as usize;
             pos = pos.wrapping_add(insert_length);
-            offset = match next.u {
-                Union1::next(off) => off,
-                _ => 0,
-            };
+            offset = next.next;
             if i == 0usize {
                 insert_length = insert_length.wrapping_add(*last_insert_len);
                 *last_insert_len = 0usize;
@@ -193,6 +189,11 @@ pub struct PosData {
 pub struct StartPosQueue {
     pub q_: [PosData; 8],
     pub idx_: usize,
+    /// manchego: for the entries from the front: the first with the same distance cache
+    /// (`share_caches`)
+    first_: [u8; 8],
+    /// manchego: whether an entry came since `share_caches`
+    pushed_: bool,
 }
 impl Default for StartPosQueue {
     #[inline(always)]
@@ -205,6 +206,8 @@ impl Default for StartPosQueue {
                 cost: 0.0,
             }; 8],
             idx_: 0,
+            first_: [0; 8],
+            pushed_: false,
         }
     }
 }
@@ -324,6 +327,52 @@ pub fn StitchToPreviousBlockH10<
         }
     }
 }
+
+/// manchego: the positions up to 63 back that have a position's first two bytes, the nearest first:
+/// chains over a hash of the two bytes, for FindAllMatchesH10. Made once per parse.
+struct PairChains {
+    /// per hash: the last position with it
+    last: [u32; 1 << PAIR_HASH_BITS],
+    /// per position mod 64: how far back the one before it with its hash is (64: none so near)
+    back: [u8; 64],
+    /// the next position to add
+    next: usize,
+}
+
+const PAIR_HASH_BITS: u32 = 10;
+
+impl PairChains {
+    fn new(position: usize) -> Self {
+        let next = position.saturating_sub(63);
+        PairChains {
+            last: [(next as u32).wrapping_sub(64); 1 << PAIR_HASH_BITS],
+            back: [64; 64],
+            next,
+        }
+    }
+
+    /// Adds the positions up to `cur_ix` and returns how far back the one before it with its hash is
+    /// (64: none so near).
+    #[inline(always)]
+    fn add(&mut self, data: &[u8], ring_buffer_mask: usize, cur_ix: usize) -> usize {
+        // positions the parse skipped: only the last 63 matter
+        let mut ix = max(self.next, cur_ix.saturating_sub(63));
+        self.next = cur_ix.wrapping_add(1);
+        loop {
+            let at = ix & ring_buffer_mask;
+            let pair = u32::from(data[at]) | u32::from(data[at + 1]) << 8;
+            let key = (pair.wrapping_mul(0x9E37_79B1) >> (32 - PAIR_HASH_BITS)) as usize;
+            let back = min((ix as u32).wrapping_sub(self.last[key]), 64);
+            self.last[key] = ix as u32;
+            self.back[ix & 63] = back as u8;
+            if ix >= cur_ix {
+                return back as usize;
+            }
+            ix += 1;
+        }
+    }
+}
+
 fn FindAllMatchesH10<
     AllocU32: Allocator<u32>,
     Buckets: Allocable<u32, AllocU32> + SliceWrapperMut<u32> + SliceWrapper<u32>,
@@ -339,6 +388,7 @@ fn FindAllMatchesH10<
     max_backward: usize,
     gap: usize,
     params: &BrotliEncoderParams,
+    pairs: &mut PairChains,
     matches: &mut [u64],
 ) -> usize
 where
@@ -352,20 +402,18 @@ where
     } else {
         64i32
     }) as usize;
-    let mut stop: usize = cur_ix.wrapping_sub(short_match_max_backward);
     let mut dict_matches = [kInvalidMatch; BROTLI_MAX_STATIC_DICTIONARY_MATCH_LEN + 1];
-    let mut i: usize;
-    if cur_ix < short_match_max_backward {
-        stop = 0usize;
-    }
-    i = cur_ix.wrapping_sub(1);
-    while i > stop && best_len <= 2 {
-        let mut prev_ix: usize = i;
-        let backward: usize = cur_ix.wrapping_sub(prev_ix);
-        if backward > max_backward {
-            break;
-        }
-        prev_ix &= ring_buffer_mask;
+    // manchego: the stock loop looked at every position back to `max_back` for these two bytes; the
+    // chain has those that can have them, in the same order (never position 0, as in stock)
+    let max_back = min(
+        min(short_match_max_backward - 1, max_backward),
+        cur_ix.saturating_sub(1),
+    );
+    let mut backward: usize = pairs.add(data, ring_buffer_mask, cur_ix);
+    while backward <= max_back && best_len <= 2 {
+        let prev_ix: usize = cur_ix.wrapping_sub(backward);
+        let step = usize::from(pairs.back[prev_ix & 63]);
+        let prev_ix: usize = prev_ix & ring_buffer_mask;
         if data[cur_ix_masked] == data[prev_ix]
             && data[cur_ix_masked.wrapping_add(1)] == data[prev_ix.wrapping_add(1)]
         {
@@ -381,7 +429,7 @@ where
                 matches_offset += 1;
             }
         }
-        i = i.wrapping_sub(1);
+        backward += step;
     }
     if best_len < max_length {
         let loc_offset = StoreAndFindMatchesH10(
@@ -397,11 +445,12 @@ where
         );
         matches_offset += loc_offset;
     }
-    for i in 0..=37 {
-        dict_matches[i] = kInvalidMatch
-    }
     {
         let minlen = max(4, best_len.wrapping_add(1));
+        // manchego: no word is that long
+        if minlen > min(BROTLI_MAX_STATIC_DICTIONARY_MATCH_LEN, max_length) {
+            return matches_offset;
+        }
         if dictionary.is_some()
             && BrotliFindAllStaticDictionaryMatches(
                 dictionary.unwrap(),
@@ -447,32 +496,6 @@ fn MaxZopfliCandidates(params: &BrotliEncoderParams) -> usize {
     if params.quality <= 10i32 { 1 } else { params.zopfli_candidates }
 }
 
-#[inline(always)]
-fn ComputeDistanceShortcut(
-    block_start: usize,
-    pos: usize,
-    max_backward: usize,
-    gap: usize,
-    nodes: &[ZopfliNode],
-) -> u32 {
-    let clen: usize = nodes[pos].copy_length() as usize;
-    let ilen: usize = ((nodes[pos]).dcode_insert_length) as usize & 0x07ff_ffff;
-    let dist: usize = nodes[pos].copy_distance() as usize;
-    if pos == 0usize {
-        0u32
-    } else if dist.wrapping_add(clen) <= block_start.wrapping_add(pos).wrapping_add(gap)
-        && dist <= max_backward.wrapping_add(gap)
-        && nodes[pos].distance_code() > 0
-    {
-        pos as u32
-    } else {
-        match (nodes[(pos.wrapping_sub(clen).wrapping_sub(ilen) as usize)]).u {
-            Union1::shortcut(shrt) => shrt,
-            _ => 0,
-        }
-    }
-}
-
 impl<AllocF: Allocator<floatX>> ZopfliCostModel<AllocF> {
     #[inline(always)]
     fn get_literal_costs(&self, from: usize, to: usize) -> floatX {
@@ -480,40 +503,34 @@ impl<AllocF: Allocator<floatX>> ZopfliCostModel<AllocF> {
     }
 }
 
-fn ComputeDistanceCache(
+/// manchego: the last four distances of the path to the node at `pos`: its start's, with its own in
+/// front if it is a new one. A command starts only at a node that EvaluateNode has put in the queue,
+/// so the start's are known (stock walked back over the commands for them).
+#[inline(always)]
+fn DistanceCacheAt(
+    block_start: usize,
     pos: usize,
-    mut starting_dist_cache: &[i32],
+    max_backward: usize,
+    gap: usize,
+    starting_dist_cache: &[i32],
     nodes: &[ZopfliNode],
-    dist_cache: &mut [i32],
-) {
-    let mut idx: i32 = 0i32;
-    let mut p: usize = match (nodes[pos]).u {
-        Union1::shortcut(shrt) => shrt,
-        _ => 0,
-    } as usize;
-    while idx < 4i32 && (p > 0usize) {
-        let ilen: usize = ((nodes[p]).dcode_insert_length) as usize & 0x07ff_ffff;
-        let clen = nodes[p].copy_length() as usize;
-        let dist = nodes[p].copy_distance() as usize;
-        dist_cache[({
-            let _old = idx;
-            idx += 1;
-            _old
-        } as usize)] = dist as i32;
-        p = match (nodes[(p.wrapping_sub(clen).wrapping_sub(ilen) as usize)]).u {
-            Union1::shortcut(shrt) => shrt,
-            _ => 0,
-        } as usize;
+) -> [i32; 4] {
+    if pos == 0 {
+        let c = &starting_dist_cache[..4];
+        return [c[0], c[1], c[2], c[3]];
     }
-    while idx < 4i32 {
-        {
-            dist_cache[(idx as usize)] = {
-                let (_old, _upper) = starting_dist_cache.split_at(1);
-                starting_dist_cache = _upper;
-                _old[0]
-            };
-        }
-        idx += 1;
+    let node = &nodes[pos];
+    let clen: usize = node.copy_length() as usize;
+    let ilen: usize = node.dcode_insert_length as usize & 0x07ff_ffff;
+    let dist: usize = node.copy_distance() as usize;
+    let c = nodes[pos.wrapping_sub(clen).wrapping_sub(ilen)].distance_cache;
+    if dist.wrapping_add(clen) <= block_start.wrapping_add(pos).wrapping_add(gap)
+        && dist <= max_backward.wrapping_add(gap)
+        && node.distance_code() > 0
+    {
+        [dist as i32, c[0], c[1], c[2]]
+    } else {
+        c
     }
 }
 
@@ -530,6 +547,7 @@ impl StartPosQueue {
     /// the caller to fill: the stock code built it on the stack, copied it in and read it straight
     /// back for the swaps, a store-forwarding stall on every push.
     fn push_slot(&mut self, costdiff: floatX) -> &mut PosData {
+        self.pushed_ = true;
         let base: usize = !self.idx_ & 7usize;
         self.idx_ = self.idx_.wrapping_add(1);
         let len: usize = self.size();
@@ -543,6 +561,7 @@ impl StartPosQueue {
     }
 }
 
+#[inline(always)]
 fn EvaluateNode<AllocF: Allocator<floatX>>(
     block_start: usize,
     pos: usize,
@@ -551,26 +570,28 @@ fn EvaluateNode<AllocF: Allocator<floatX>>(
     starting_dist_cache: &[i32],
     model: &ZopfliCostModel<AllocF>,
     queue: &mut StartPosQueue,
+    costs: &[floatX],
     nodes: &mut [ZopfliNode],
 ) {
-    let node_cost: floatX = match (nodes[pos]).u {
-        Union1::cost(cst) => cst,
-        _ => 0.0,
-    };
-    (nodes[pos]).u = Union1::shortcut(ComputeDistanceShortcut(
-        block_start,
-        pos,
-        max_backward_limit,
-        gap,
-        nodes,
-    ));
-    if node_cost <= model.get_literal_costs(0, pos) {
-        let costdiff = node_cost - model.get_literal_costs(0, pos);
-        let slot = queue.push_slot(costdiff);
-        slot.pos = pos;
-        slot.cost = node_cost;
-        slot.costdiff = costdiff;
-        ComputeDistanceCache(pos, starting_dist_cache, nodes, &mut slot.distance_cache[..]);
+    let node_cost: floatX = costs[pos];
+    let literal_cost = model.get_literal_costs(0, pos);
+    if node_cost <= literal_cost {
+        let distance_cache = DistanceCacheAt(
+            block_start,
+            pos,
+            max_backward_limit,
+            gap,
+            starting_dist_cache,
+            nodes,
+        );
+        nodes[pos].distance_cache = distance_cache;
+        let costdiff = node_cost - literal_cost;
+        *queue.push_slot(costdiff) = PosData {
+            pos,
+            distance_cache,
+            costdiff,
+            cost: node_cost,
+        };
     }
 }
 
@@ -578,6 +599,23 @@ impl StartPosQueue {
     #[inline(always)]
     fn at(&self, k: usize) -> &PosData {
         &self.q_[k.wrapping_sub(self.idx_) & 7usize]
+    }
+
+    /// manchego: which of the first `num` entries share a distance cache.
+    #[inline(always)]
+    fn share_caches(&mut self, num: usize) {
+        if !self.pushed_ {
+            return;
+        }
+        self.pushed_ = false;
+        for k in 1..num {
+            let cache = self.at(k).distance_cache;
+            let mut first = k;
+            for f in (0..k).rev() {
+                first = if self.at(f).distance_cache == cache { f } else { first };
+            }
+            self.first_[k & 7] = first as u8;
+        }
     }
 }
 
@@ -588,31 +626,45 @@ impl<AllocF: Allocator<floatX>> ZopfliCostModel<AllocF> {
     }
 }
 
+/// manchego: LANES flags as bits, from the lowest (compiled to one compare and a move).
 #[inline(always)]
-fn ComputeMinimumCopyLength(
-    start_cost: floatX,
-    nodes: &[ZopfliNode],
-    num_bytes: usize,
-    pos: usize,
-) -> usize {
+fn Flags(flag: impl Fn(usize) -> bool) -> u32 {
+    let mut bits = 0;
+    for k in 0..LANES {
+        bits |= (flag(k) as u32) << k;
+    }
+    bits
+}
+
+/// manchego: the flags of the first `n` lanes (all of them if there are no more than that).
+#[inline(always)]
+fn FirstLanes(n: usize) -> u32 {
+    (1 << min(n, LANES)) - 1
+}
+
+/// The first copy length whose node costs more than `start_cost`, and one bit more from each of the
+/// lengths 10, 14, 22, 38... on.
+#[inline(always)]
+fn ComputeMinimumCopyLength(start_cost: floatX, costs: &[floatX], pos: usize) -> usize {
     let mut min_cost: floatX = start_cost;
     let mut len: usize = 2usize;
     let mut next_len_bucket: usize = 4usize;
     let mut next_len_offset: usize = 10usize;
-    while pos.wrapping_add(len) <= num_bytes
-        && (match (nodes[pos.wrapping_add(len)]).u {
-            Union1::cost(cst) => cst,
-            _ => 0.0,
-        } <= min_cost)
-    {
-        len = len.wrapping_add(1);
+    // manchego: LANES at a time; the infinite costs past the last node end it
+    loop {
+        let at = &costs[pos + len..][..LANES];
+        let n = next_len_offset - len;
+        let above = Flags(|k| at[k] > min_cost) & FirstLanes(n);
+        if above != 0 {
+            return len + above.trailing_zeros() as usize;
+        }
+        len += min(n, LANES);
         if len == next_len_offset {
             min_cost += 1.0;
             next_len_offset = next_len_offset.wrapping_add(next_len_bucket);
             next_len_bucket = next_len_bucket.wrapping_mul(2);
         }
     }
-    len
 }
 #[inline(always)]
 fn GetInsertExtra(inscode: u16) -> u32 {
@@ -638,22 +690,150 @@ impl<AllocF: Allocator<floatX>> ZopfliCostModel<AllocF> {
     }
 }
 
-#[inline(always)]
-fn UpdateZopfliNode(
-    nodes: &mut [ZopfliNode],
+/// manchego: the copy lengths the cost tables have (MaxZopfliLen's and shorter), those with a copy
+/// length code below 20 (kCopyBase).
+const TABLE_LENS: usize = 326;
+
+type CostsByLen = [floatX; TABLE_LENS + LANES];
+
+/// manchego: a pass's costs by copy length, so that LANES lengths are costed at once.
+struct LengthCosts {
+    /// the extra bits
+    extra: CostsByLen,
+    /// the command's cost with each insert length code; a row is filled when its code first comes
+    command: [CostsByLen; 24],
+    /// the same at the last distance, for the insert length codes below 8: the lengths below
+    /// LAST_LENS have commands of their own there, without a distance code
+    last: [CostsByLen; 8],
+    filled: [bool; 24],
+}
+
+/// The copy lengths with a copy length code below 16.
+const LAST_LENS: usize = 70;
+
+impl LengthCosts {
+    /// The copy lengths with a code (below 20).
+    #[inline(always)]
+    fn lengths_of(copycode: usize) -> core::ops::Range<usize> {
+        kCopyBase[copycode] as usize..kCopyBase[copycode + 1] as usize
+    }
+
+    fn new() -> Self {
+        let mut extra = [0.0; TABLE_LENS + LANES];
+        for code in 0..20 {
+            extra[Self::lengths_of(code)].fill(GetCopyExtra(code as u16) as floatX);
+        }
+        LengthCosts {
+            extra,
+            command: [[0.0; TABLE_LENS + LANES]; 24],
+            last: [[0.0; TABLE_LENS + LANES]; 8],
+            filled: [false; 24],
+        }
+    }
+
+    #[inline(never)]
+    fn fill<AllocF: Allocator<floatX>>(&mut self, inscode: usize, model: &ZopfliCostModel<AllocF>) {
+        self.filled[inscode] = true;
+        for code in 0..20 {
+            let cost = |last| {
+                model.get_command_cost(combine_length_codes(inscode as u16, code as u16, last))
+            };
+            self.command[inscode][Self::lengths_of(code)].fill(cost(false));
+            if inscode < 8 && code < 16 {
+                self.last[inscode][Self::lengths_of(code)].fill(cost(true));
+            }
+        }
+    }
+}
+
+/// manchego: a copy UpdateNodes offers to the nodes after its position: from the start position
+/// `start`, at the distance `dist`, `short_code` its distance code + 1 for a distance-cache probe
+/// (0 for a match).
+#[derive(Clone, Copy)]
+struct Offer {
     pos: usize,
-    start_pos: usize,
-    len: usize,
-    len_code: usize,
+    start: usize,
     dist: usize,
     short_code: usize,
-    cost: floatX,
-) {
-    let next = &mut nodes[pos.wrapping_add(len)];
-    next.length = (len | len.wrapping_add(9u32 as usize).wrapping_sub(len_code) << 25) as u32;
-    next.distance = dist as u32;
-    next.dcode_insert_length = pos.wrapping_sub(start_pos) as u32 | (short_code << 27) as u32;
-    next.u = Union1::cost(cost);
+}
+
+impl Offer {
+    /// The node `len` bytes on is this copy's.
+    #[inline(always)]
+    fn take(
+        &self,
+        costs: &mut [floatX],
+        nodes: &mut [ZopfliNode],
+        len: usize,
+        len_code: usize,
+        cost: floatX,
+    ) {
+        let next = &mut nodes[self.pos.wrapping_add(len)];
+        next.length =
+            (len | len.wrapping_add(9u32 as usize).wrapping_sub(len_code) << 25) as u32;
+        next.distance = self.dist as u32;
+        next.dcode_insert_length =
+            self.pos.wrapping_sub(self.start) as u32 | (self.short_code << 27) as u32;
+        costs[self.pos.wrapping_add(len)] = cost;
+    }
+
+    /// Offers one length, with the cost of `len_code`'s command; returns it if taken, or 0.
+    #[inline(always)]
+    fn one<AllocF: Allocator<floatX>>(
+        &self,
+        costs: &mut [floatX],
+        nodes: &mut [ZopfliNode],
+        len: usize,
+        len_code: usize,
+        base: floatX,
+        inscode: u16,
+        model: &ZopfliCostModel<AllocF>,
+    ) -> usize {
+        let copycode: u16 = GetCopyLengthCode(len_code);
+        let cost: floatX = base
+            + GetCopyExtra(copycode) as (floatX)
+            + model.get_command_cost(combine_length_codes(inscode, copycode, false));
+        if cost < costs[self.pos.wrapping_add(len)] {
+            self.take(costs, nodes, len, len_code, cost);
+            len
+        } else {
+            0
+        }
+    }
+
+    /// Offers the lengths `from..=to` at `base` plus each length's `extra` and `command` cost;
+    /// returns the longest taken, or 0. The sums are added in stock's order: they round the same.
+    #[inline(always)]
+    fn lengths(
+        &self,
+        costs: &mut [floatX],
+        nodes: &mut [ZopfliNode],
+        from: usize,
+        to: usize,
+        base: floatX,
+        extra: &CostsByLen,
+        command: &CostsByLen,
+    ) -> usize {
+        let mut result = 0;
+        let mut len = from;
+        while len <= to {
+            let mut cost = [0.0 as floatX; LANES];
+            let sums = extra[len..][..LANES].iter().zip(&command[len..][..LANES]);
+            for (c, (&extra, &command)) in cost.iter_mut().zip(sums) {
+                *c = base + extra + command;
+            }
+            let at = &costs[self.pos + len..][..LANES];
+            let mut less = Flags(|k| cost[k] < at[k]) & FirstLanes(to + 1 - len);
+            while less != 0 {
+                let k = less.trailing_zeros() as usize;
+                less &= less - 1;
+                self.take(costs, nodes, len + k, len + k, cost[k & (LANES - 1)]);
+                result = len + k;
+            }
+            len += LANES;
+        }
+        result
+    }
 }
 
 impl BackwardMatch {
@@ -677,25 +857,96 @@ struct ProbeHit {
     len: usize,
 }
 
-/// manchego: UpdateNodes' distance-cache probes at one position, per distinct distance cache (at
-/// most 8, the queue's size): the cache and its hits, `hits[ranges[q].0..ranges[q].1]`. Made once
-/// per parse, so the arrays aren't zeroed per position.
-struct Probes {
-    caches: [[i32; 4]; 8],
+/// manchego: what UpdateNodes keeps from position to position: its distance-cache probes at this
+/// one, per queue entry whose distance cache is the first of its kind
+/// (`hits[ranges[k].0..ranges[k].1]`), and the pass's cost tables. Made once per parse.
+struct Scratch {
     ranges: [(usize, usize); 8],
     hits: [ProbeHit; 8 * 16],
+    /// the codes of the short insert lengths
+    insert_codes: [u8; 128],
+    /// each match's distance symbol, from the first candidate for the second
+    symbols: [u16; MAX_NUM_MATCHES_H10],
+    by_len: LengthCosts,
 }
 
-impl Default for Probes {
-    fn default() -> Self {
-        Probes { caches: [[0; 4]; 8], ranges: [(0, 0); 8], hits: [ProbeHit::default(); 8 * 16] }
+impl Scratch {
+    fn new() -> Self {
+        let mut insert_codes = [0; 128];
+        for (len, code) in insert_codes.iter_mut().enumerate() {
+            *code = GetInsertLengthCode(len) as u8;
+        }
+        Scratch {
+            ranges: [(0, 0); 8],
+            hits: [ProbeHit::default(); 8 * 16],
+            insert_codes,
+            symbols: [0; MAX_NUM_MATCHES_H10],
+            by_len: LengthCosts::new(),
+        }
     }
+}
+
+/// manchego: the probes that try the distances d + 3 to d - 3 around the cache's first distance d
+/// (kDistanceCacheIndex, kDistanceCacheOffset), as bits; entry m has those of the bits set in m,
+/// bit 0 for d + 3. The second distance's are the same moved: probe 0 is its 1, probes 4 to 9 its
+/// 10 to 15.
+static kProbesAround: [u16; 128] = probes_around();
+
+const fn probes_around() -> [u16; 128] {
+    let probes = [9, 7, 5, 0, 4, 6, 8];
+    let mut table = [0u16; 128];
+    let mut m = 0;
+    while m < 128 {
+        let mut k = 0;
+        while k < 7 {
+            if m >> k & 1 == 1 {
+                table[m] |= 1 << probes[k];
+            }
+            k += 1;
+        }
+        m += 1;
+    }
+    table
+}
+
+/// manchego: the probes of a distance cache that can find a copy longer than `best_len` (1 or
+/// more), as bits: those where the two bytes that end at `end`, `best_len` past the position, are
+/// also at the probe's distance back (and now and then one more, a borrow of the subtraction). The
+/// seven distances around each of the first two are compared at once, in one load of eight bytes.
+/// None where a load would cross the start or the end of the buffer.
+#[inline(always)]
+fn ProbesWithPair(ringbuffer: &[u8], end: usize, distance_cache: &[i32; 4]) -> Option<u32> {
+    const ONES: u64 = 0x0101_0101_0101_0101;
+    let two = |d: i32| {
+        let at = end.wrapping_sub(d as usize).wrapping_sub(1);
+        let b = ringbuffer.get(at..at.wrapping_add(2))?;
+        Some(u16::from(b[0]) | u16::from(b[1]) << 8)
+    };
+    let pair = two(0)?;
+    let first = u64::from(pair & 0xff) * ONES;
+    let second = u64::from(pair >> 8) * ONES;
+    let around = |d: i32| {
+        let at = end.wrapping_sub(d as usize).wrapping_sub(4);
+        let x = BROTLI_UNALIGNED_LOAD64(ringbuffer.get(at..at.wrapping_add(8))?);
+        // byte k is 0 if the pair is at the bytes k and k + 1, the distance d + 3 - k
+        let differ = (x ^ first) | (x ^ second) >> 8;
+        // the high bit of each byte that is 0, then those bits side by side
+        let zeros = differ.wrapping_sub(ONES) & !differ & (ONES << 7);
+        let bits = (zeros >> 7).wrapping_mul(0x0102_0408_1020_4080) >> 56;
+        Some(u32::from(kProbesAround[bits as usize & 127]))
+    };
+    let p0 = around(distance_cache[0])?;
+    let p1 = around(distance_cache[1])?;
+    let p2 = (two(distance_cache[2])? == pair) as u32;
+    let p3 = (two(distance_cache[3])? == pair) as u32;
+    Some(p0 | (p1 & 1) << 1 | (p1 & 0x3f0) << 6 | p2 << 2 | p3 << 3)
 }
 
 /// manchego: UpdateNodes' 16 distance-cache probes for one distance cache, in its order: each
 /// probe whose copy is longer than the longest so far (starting at `best_len`) is a hit, written to
 /// `hits`; returns their count. The same checks as the loop it came from, each made only when its
-/// inputs change: the continuation byte and the ring buffer's end move only with `best_len`.
+/// inputs change: the continuation byte and the ring buffer's end move only with `best_len`. Only
+/// the probes that can be a hit are looked at (ProbesWithPair).
 // not inlined: in UpdateNodes its loop ran out of registers
 #[inline(never)]
 fn ProbeDistanceCache(
@@ -707,18 +958,18 @@ fn ProbeDistanceCache(
     max_len: usize,
     mut best_len: usize,
     distance_cache: &[i32; 4],
+    mut probes: u32,
     hits: &mut [ProbeHit],
 ) -> usize {
     let cur_ix_masked: usize = cur_ix & ringbuffer_mask;
     let mut num_hits = 0;
-    if best_len >= max_len {
-        return 0;
-    }
     let mut continuation: u8 = ringbuffer[cur_ix_masked.wrapping_add(best_len)];
     if cur_ix_masked.wrapping_add(best_len) > ringbuffer_mask {
         return 0;
     }
-    for j in 0..16 {
+    while probes != 0 {
+        let j = probes.trailing_zeros() as usize;
+        probes &= probes - 1;
         let backward: usize = (distance_cache[(kDistanceCacheIndex[j] as usize) & 3]
             + i32::from(kDistanceCacheOffset[j])) as usize;
         let mut prev_ix: usize = cur_ix.wrapping_sub(backward);
@@ -771,7 +1022,8 @@ fn UpdateNodes<AllocF: Allocator<floatX>>(
     matches: &[u64],
     model: &ZopfliCostModel<AllocF>,
     queue: &mut StartPosQueue,
-    probes: &mut Probes,
+    scratch: &mut Scratch,
+    costs: &mut [floatX],
     nodes: &mut [ZopfliNode],
 ) -> usize {
     let cur_ix: usize = block_start.wrapping_add(pos);
@@ -789,35 +1041,38 @@ fn UpdateNodes<AllocF: Allocator<floatX>>(
         starting_dist_cache,
         model,
         queue,
+        costs,
         nodes,
     );
     {
         let posdata = queue.at(0);
         let min_cost =
             posdata.cost + model.get_min_cost_cmd() + model.get_literal_costs(posdata.pos, pos);
-        min_len = ComputeMinimumCopyLength(min_cost, nodes, num_bytes, pos);
+        min_len = ComputeMinimumCopyLength(min_cost, costs, pos);
     }
 
     // manchego: the distance-cache probes depend only on the candidate's distance cache (and on
     // this position), not on its cost, and the candidates often share one. Each distinct cache is
     // probed once; its hits are replayed with each candidate's own cost, in the same order, so the
     // nodes get the same updates as when every candidate probes (vendor/brotli/MANCHEGO.md).
-    let mut num_caches: usize = 0;
+    let candidates = min(MaxZopfliCandidates(params), queue.size());
+    queue.share_caches(candidates);
     let mut num_hits: usize = 0;
-    for k in 0..min(MaxZopfliCandidates(params), queue.size()) {
-        let posdata = queue.at(k);
-        let start: usize = posdata.pos;
-        let inscode: u16 = GetInsertLengthCode(pos.wrapping_sub(start));
-        let start_costdiff: floatX = posdata.costdiff;
-        let base_cost: floatX =
-            start_costdiff + GetInsertExtra(inscode) as (floatX) + model.get_literal_costs(0, pos);
-        let (hits_from, hits_to) = match probes.caches[..num_caches]
-            .iter()
-            .position(|c| *c == posdata.distance_cache)
-        {
-            Some(q) => probes.ranges[q],
-            None => {
-                let from = num_hits;
+    if min_len > max_len {
+        return 0;
+    }
+    for k in 0..candidates {
+        if usize::from(queue.first_[k & 7]) == k {
+            let from = num_hits;
+            let distance_cache = &queue.at(k).distance_cache;
+            let best_len = min_len - 1;
+            // past the ring buffer's end its positions wrap: every probe can be a hit
+            let probes = if cur_ix <= ringbuffer_mask {
+                ProbesWithPair(ringbuffer, cur_ix + best_len, distance_cache).unwrap_or(0xffff)
+            } else {
+                0xffff
+            };
+            if probes != 0 {
                 num_hits += ProbeDistanceCache(
                     ringbuffer,
                     ringbuffer_mask,
@@ -825,38 +1080,70 @@ fn UpdateNodes<AllocF: Allocator<floatX>>(
                     cur_ix,
                     max_distance, // the stock loop's two checks, with gap and without: gap is 0
                     max_len,
-                    min_len.wrapping_sub(1),
-                    &posdata.distance_cache,
-                    &mut probes.hits[num_hits..num_hits + 16],
+                    best_len,
+                    distance_cache,
+                    probes,
+                    &mut scratch.hits[num_hits..num_hits + 16],
                 );
-                if num_caches < probes.caches.len() {
-                    probes.caches[num_caches] = posdata.distance_cache;
-                    probes.ranges[num_caches] = (from, num_hits);
-                    num_caches += 1;
-                }
-                (from, num_hits)
             }
+            scratch.ranges[k & 7] = (from, num_hits);
+        }
+    }
+    // no copy of min_len bytes or more: nothing to offer
+    if num_hits == 0
+        && (num_matches == 0 || BackwardMatch(matches[num_matches - 1]).length() < min_len)
+    {
+        return 0;
+    }
+    let by_len = &mut scratch.by_len;
+    for k in 0..candidates {
+        let (hits_from, hits_to) = scratch.ranges[usize::from(queue.first_[k & 7]) & 7];
+        // only the first two candidates try the matches
+        if k >= 2 && hits_from == hits_to {
+            if num_hits == 0 {
+                break;
+            }
+            continue;
+        }
+        let posdata = queue.at(k);
+        let start: usize = posdata.pos;
+        let insert_len: usize = pos.wrapping_sub(start);
+        let inscode: u16 = match scratch.insert_codes.get(insert_len) {
+            Some(&code) => u16::from(code),
+            None => GetInsertLengthCode(insert_len),
         };
+        let row = usize::from(inscode);
+        let start_costdiff: floatX = posdata.costdiff;
+        let base_cost: floatX =
+            start_costdiff + GetInsertExtra(inscode) as (floatX) + model.get_literal_costs(0, pos);
+        if !by_len.filled[row] {
+            by_len.fill(row, model);
+        }
         let mut best_len: usize = min_len.wrapping_sub(1);
-        for hit in &probes.hits[hits_from..hits_to] {
+        for hit in &scratch.hits[hits_from..hits_to] {
             let (j, backward, len) = (hit.j as usize, hit.backward, hit.len);
             let dist_cost = base_cost + model.get_distance_cost(j);
-            for l in best_len.wrapping_add(1)..=len {
-                let copycode: u16 = GetCopyLengthCode(l);
-                let cmdcode = combine_length_codes(inscode, copycode, j == 0);
-                let cost: floatX = (if cmdcode < 128 { base_cost } else { dist_cost })
-                    + (GetCopyExtra(copycode) as floatX)
-                    + model.get_command_cost(cmdcode);
-                if cost
-                    < match nodes[pos.wrapping_add(l)].u {
-                        Union1::cost(cost) => cost,
-                        _ => 0.0,
-                    }
-                {
-                    UpdateZopfliNode(nodes, pos, start, l, l, backward, j.wrapping_add(1), cost);
-                    result = max(result, l);
-                }
-                best_len = l;
+            let copy = Offer { pos, start, dist: backward, short_code: j + 1 };
+            let mut from = best_len + 1;
+            best_len = len;
+            if j == 0 && row < 8 && from < LAST_LENS {
+                // commands without a distance code
+                let to = min(len, LAST_LENS - 1);
+                let command = &by_len.last[row];
+                let taken =
+                    copy.lengths(costs, nodes, from, to, base_cost, &by_len.extra, command);
+                result = max(result, taken);
+                from = to + 1;
+            }
+            let to = min(len, TABLE_LENS - 1);
+            if from <= to {
+                let command = &by_len.command[row];
+                let taken =
+                    copy.lengths(costs, nodes, from, to, dist_cost, &by_len.extra, command);
+                result = max(result, taken);
+            }
+            for l in max(from, TABLE_LENS)..=len {
+                result = max(result, copy.one(costs, nodes, l, l, dist_cost, inscode, model));
             }
         }
 
@@ -867,48 +1154,41 @@ fn UpdateNodes<AllocF: Allocator<floatX>>(
         let mut len: usize = min_len;
         for j in 0usize..num_matches {
             let match_ = BackwardMatch(matches[j]);
+            let max_match_len = match_.length();
+            if len > max_match_len {
+                continue;
+            }
             let dist: usize = match_.distance() as usize;
             let is_dictionary_match = dist > max_distance.wrapping_add(gap);
-            let dist_code: usize = dist.wrapping_add(16).wrapping_sub(1);
-            let mut dist_symbol: u16 = 0;
-            let mut distextra: u32 = 0;
-
-            PrefixEncodeCopyDistance(
-                dist_code,
-                params.dist.num_direct_distance_codes as usize,
-                u64::from(params.dist.distance_postfix_bits),
-                &mut dist_symbol,
-                &mut distextra,
-            );
+            if k == 0 {
+                PrefixEncodeCopyDistance(
+                    dist.wrapping_add(16).wrapping_sub(1),
+                    params.dist.num_direct_distance_codes as usize,
+                    u64::from(params.dist.distance_postfix_bits),
+                    &mut scratch.symbols[j],
+                    &mut 0,
+                );
+            }
+            let dist_symbol: u16 = scratch.symbols[j];
             let distnumextra: u32 = u32::from(dist_symbol) >> 10;
             let dist_cost = base_cost
                 + (distnumextra as floatX)
                 + model.get_distance_cost((dist_symbol as i32 & 0x03ff) as usize);
-            let max_match_len = match_.length();
-            if len < max_match_len && (is_dictionary_match || max_match_len > max_zopfli_len) {
-                len = max_match_len;
-            }
-            while len <= max_match_len {
-                {
-                    let len_code: usize = if is_dictionary_match {
-                        match_.length_code()
-                    } else {
-                        len
-                    };
-                    let copycode: u16 = GetCopyLengthCode(len_code);
-                    let cmdcode = combine_length_codes(inscode, copycode, false);
-                    let cost: floatX = dist_cost
-                        + GetCopyExtra(copycode) as (floatX)
-                        + model.get_command_cost(cmdcode);
-                    if let Union1::cost(nodeCost) = (nodes[pos.wrapping_add(len)]).u {
-                        if cost < nodeCost {
-                            UpdateZopfliNode(nodes, pos, start, len, len_code, dist, 0usize, cost);
-                            result = max(result, len);
-                        }
-                    }
-                }
-                len = len.wrapping_add(1);
-            }
+            let copy = Offer { pos, start, dist, short_code: 0 };
+            let taken = if is_dictionary_match || max_match_len > max_zopfli_len {
+                // its longest length alone
+                let len_code = if is_dictionary_match {
+                    match_.length_code()
+                } else {
+                    max_match_len
+                };
+                copy.one(costs, nodes, max_match_len, len_code, dist_cost, inscode, model)
+            } else {
+                let (extra, command) = (&by_len.extra, &by_len.command[row]);
+                copy.lengths(costs, nodes, len, max_match_len, dist_cost, extra, command)
+            };
+            result = max(result, taken);
+            len = max_match_len + 1;
         }
     }
     result
@@ -930,18 +1210,29 @@ impl ZopfliNode {
     }
 }
 
+/// manchego: the last node the parse reached: literals follow it.
 #[inline(always)]
-fn ComputeShortestPathFromNodes(num_bytes: usize, nodes: &mut [ZopfliNode]) -> usize {
+fn LastNode(num_bytes: usize, costs: &[floatX]) -> usize {
     let mut index: usize = num_bytes;
-    let mut num_commands: usize = 0usize;
-    while (nodes[index].dcode_insert_length & 0x07ff_ffff) == 0 && nodes[index].length == 1 {
-        index = index.wrapping_sub(1);
+    while costs[index] >= kInfinity {
+        index -= 1;
     }
-    nodes[index].u = Union1::next(!(0u32));
+    index
+}
+
+#[inline(always)]
+fn ComputeShortestPathFromNodes(
+    num_bytes: usize,
+    costs: &[floatX],
+    nodes: &mut [ZopfliNode],
+) -> usize {
+    let mut index: usize = LastNode(num_bytes, costs);
+    let mut num_commands: usize = 0usize;
+    nodes[index].next = !(0u32);
     while index != 0 {
         let len = nodes[index].command_length() as usize;
         index = index.wrapping_sub(len);
-        (nodes[index]).u = Union1::next(len as u32);
+        nodes[index].next = len as u32;
         num_commands = num_commands.wrapping_add(1);
     }
     num_commands
@@ -950,9 +1241,9 @@ fn ComputeShortestPathFromNodes(num_bytes: usize, nodes: &mut [ZopfliNode]) -> u
 const MAX_NUM_MATCHES_H10: usize = 128;
 /// Finds the cheapest parse of `num_bytes` bytes into `nodes` and returns its command count.
 ///
-/// `nodes` must hold at least `num_bytes + 1` entries initialized by `BrotliInitZopfliNodes`;
-/// a shorter slice panics. If the cost model cannot be allocated, this returns 0 and marks
-/// `nodes[0]` as the end of the path, so the caller emits the whole range as literals.
+/// `nodes` must hold at least `num_bytes + 1` entries, of any contents; a shorter slice panics. If
+/// the cost model or the nodes' costs cannot be allocated, this returns 0 and marks `nodes[0]` as
+/// the end of the path, so the caller emits the whole range as literals.
 pub fn BrotliZopfliComputeShortestPath<
     AllocU32: Allocator<u32>,
     Buckets: Allocable<u32, AllocU32> + SliceWrapperMut<u32> + SliceWrapper<u32>,
@@ -991,7 +1282,7 @@ where
     )
     .unwrap_or_else(|_| {
         if let Some(start) = nodes.first_mut() {
-            start.u = Union1::next(u32::MAX);
+            start.next = u32::MAX;
         }
         0
     })
@@ -1034,11 +1325,20 @@ where
     let gap: usize = 0usize;
     let lz_matches_offset: usize = 0usize;
     (nodes[0]).length = 0u32;
-    (nodes[0]).u = Union1::cost(0.0);
     let mut model = ZopfliCostModel::try_init(m, &params.dist, num_bytes)?;
+    let mut costs_mem = match try_alloc_node_costs(m, num_bytes) {
+        Ok(memory) => memory,
+        Err(AllocError) => {
+            model.cleanup(m);
+            return Err(AllocError);
+        }
+    };
+    let costs = costs_mem.slice_mut();
+    InitNodeCosts(costs, num_bytes);
     model.set_from_literal_costs(position, ringbuffer, ringbuffer_mask);
     queue = StartPosQueue::default();
-    let mut probes = Probes::default();
+    let mut scratch = Scratch::new();
+    let mut pairs = PairChains::new(position);
     i = 0usize;
     while i.wrapping_add(handle.HashTypeLength()).wrapping_sub(1) < num_bytes {
         {
@@ -1056,6 +1356,7 @@ where
                 max_distance,
                 gap,
                 params,
+                &mut pairs,
                 &mut matches[lz_matches_offset..],
             );
             if num_matches > 0
@@ -1078,7 +1379,8 @@ where
                 &matches[..],
                 &mut model,
                 &mut queue,
-                &mut probes,
+                &mut scratch,
+                costs,
                 nodes,
             );
             if skip < 16384usize {
@@ -1108,6 +1410,7 @@ where
                         dist_cache,
                         &mut model,
                         &mut queue,
+                        costs,
                         nodes,
                     );
                     skip = skip.wrapping_sub(1);
@@ -1117,9 +1420,11 @@ where
         i = i.wrapping_add(1);
     }
 
+    let num_commands = ComputeShortestPathFromNodes(num_bytes, costs, nodes);
+    m.free_cell(costs_mem);
     model.cleanup(m);
 
-    Ok(ComputeShortestPathFromNodes(num_bytes, nodes))
+    Ok(num_commands)
 }
 
 pub fn BrotliCreateZopfliBackwardReferences<
@@ -1194,8 +1499,7 @@ where
     let _ = literal_cost_hook;
     let max_backward_limit: usize = (1usize << params.lgwin).wrapping_sub(16);
     let node_count = num_bytes.checked_add(1).ok_or(AllocError)?;
-    let mut nodes = try_alloc_cell::<ZopfliNode, _>(alloc, node_count)?;
-    BrotliInitZopfliNodes(nodes.slice_mut(), node_count);
+    let mut nodes = try_alloc_nodes(alloc, node_count)?;
     let path = try_compute_shortest_path(
         alloc,
         dictionary,
@@ -1226,6 +1530,31 @@ where
     }
     <Alloc as Allocator<ZopfliNode>>::free_cell(alloc, nodes);
     path.map(|_| ())
+}
+
+/// manchego: the nodes of a parse, of any contents: a node is written when a copy first reaches it,
+/// and only such nodes are read (InitNodeCosts).
+fn try_alloc_nodes<Alloc: Allocator<ZopfliNode>>(
+    alloc: &mut Alloc,
+    node_count: usize,
+) -> Result<<Alloc as Allocator<ZopfliNode>>::AllocatedMemory, AllocError> {
+    let garbage = ZopfliNode {
+        length: 0xA5A5_A5A5,
+        distance: 0xA5A5_A5A5,
+        dcode_insert_length: 0xA5A5_A5A5,
+        next: 0xA5A5_A5A5,
+        distance_cache: [-1; 4],
+    };
+    crate::enc::manchego::try_alloc_any(alloc, node_count, garbage)
+}
+
+/// manchego: the array InitNodeCosts fills before each pass.
+fn try_alloc_node_costs<AllocF: Allocator<floatX>>(
+    m: &mut AllocF,
+    num_bytes: usize,
+) -> Result<AllocF::AllocatedMemory, AllocError> {
+    let len = num_bytes.checked_add(1 + LANES).ok_or(AllocError)?;
+    crate::enc::manchego::try_alloc_any(m, len, -1.0)
 }
 
 fn SetCost(histogram: &[u32], histogram_size: usize, literal_histogram: bool, cost: &mut [floatX]) {
@@ -1402,6 +1731,7 @@ fn ZopfliIterate<AllocF: Allocator<floatX>>(
     model: &ZopfliCostModel<AllocF>,
     num_matches: &[u32],
     matches: &[u64],
+    costs: &mut [floatX],
     nodes: &mut [ZopfliNode],
 ) -> (usize, floatX) {
     let max_zopfli_len: usize = MaxZopfliLen(params);
@@ -1409,9 +1739,8 @@ fn ZopfliIterate<AllocF: Allocator<floatX>>(
     let mut cur_match_pos: usize = 0usize;
     let mut i: usize;
     (nodes[0]).length = 0u32;
-    (nodes[0]).u = Union1::cost(0.0);
     queue = StartPosQueue::default();
-    let mut probes = Probes::default();
+    let mut scratch = Scratch::new();
     i = 0usize;
     while i.wrapping_add(3) < num_bytes {
         {
@@ -1429,7 +1758,8 @@ fn ZopfliIterate<AllocF: Allocator<floatX>>(
                 &matches[cur_match_pos..],
                 model,
                 &mut queue,
-                &mut probes,
+                &mut scratch,
+                costs,
                 nodes,
             );
             if skip < 16384usize {
@@ -1459,6 +1789,7 @@ fn ZopfliIterate<AllocF: Allocator<floatX>>(
                         dist_cache,
                         model,
                         &mut queue,
+                        costs,
                         nodes,
                     );
                     cur_match_pos = cur_match_pos.wrapping_add(num_matches[i] as usize);
@@ -1469,15 +1800,10 @@ fn ZopfliIterate<AllocF: Allocator<floatX>>(
         i = i.wrapping_add(1);
     }
     // Manchego: the shortest path's cost (bits, by this pass's model), for the early stop
-    let mut end = num_bytes;
-    while (nodes[end].dcode_insert_length & 0x07ff_ffff) == 0 && nodes[end].length == 1 {
-        end = end.wrapping_sub(1);
-    }
-    let cost = match nodes[end].u {
-        Union1::cost(c) => c,
-        _ => 0.0,
-    };
-    (ComputeShortestPathFromNodes(num_bytes, nodes), cost)
+    // (0 when four or more literals follow the last copy, as it always was)
+    let end = LastNode(num_bytes, costs);
+    let cost = if end + 3 < num_bytes { 0.0 } else { costs[end] };
+    (ComputeShortestPathFromNodes(num_bytes, costs, nodes), cost)
 }
 
 pub fn BrotliCreateHqZopfliBackwardReferences<
@@ -1580,6 +1906,7 @@ where
 
         let gap: usize = 0usize;
         let shadow_matches: usize = 0usize;
+        let mut pairs = PairChains::new(position);
         i = 0usize;
         while i.wrapping_add(hasher.HashTypeLength()).wrapping_sub(1) < num_bytes {
             {
@@ -1637,6 +1964,7 @@ where
                     max_distance,
                     gap,
                     params,
+                    &mut pairs,
                     &mut matches.slice_mut()[cur_match_pos.wrapping_add(shadow_matches)..],
                 );
                 let cur_match_end: usize = cur_match_pos.wrapping_add(num_found_matches);
@@ -1691,20 +2019,18 @@ where
         }
         let orig_num_commands: usize = *num_commands;
         let node_count = num_bytes.checked_add(1).ok_or(AllocError)?;
-        // BrotliInitZopfliNodes sets every node before each pass
-        let mut nodes = crate::enc::manchego::try_alloc_any::<ZopfliNode, _>(
-            alloc,
-            node_count,
-            ZopfliNode {
-                length: 0xA5A5_A5A5,
-                distance: 0xA5A5_A5A5,
-                dcode_insert_length: 0xA5A5_A5A5,
-                u: Union1::cost(-1.0),
-            },
-        )?;
+        let mut nodes = try_alloc_nodes(alloc, node_count)?;
         let mut model = match ZopfliCostModel::try_init(alloc, &params.dist, num_bytes) {
             Ok(model) => model,
             Err(AllocError) => {
+                <Alloc as Allocator<ZopfliNode>>::free_cell(alloc, nodes);
+                return Err(AllocError);
+            }
+        };
+        let mut node_costs = match try_alloc_node_costs(alloc, num_bytes) {
+            Ok(memory) => memory,
+            Err(AllocError) => {
+                model.cleanup(alloc);
                 <Alloc as Allocator<ZopfliNode>>::free_cell(alloc, nodes);
                 return Err(AllocError);
             }
@@ -1719,7 +2045,7 @@ where
         }
         let mut literal_cost_hook = literal_cost_hook;
         for i in 0usize..params.zopfli_passes {
-            BrotliInitZopfliNodes(nodes.slice_mut(), node_count);
+            InitNodeCosts(node_costs.slice_mut(), num_bytes);
             if i == 0usize {
                 model.set_from_literal_costs(position, ringbuffer, ringbuffer_mask);
             } else {
@@ -1787,6 +2113,7 @@ where
                 &mut model,
                 num_matches.slice(),
                 matches.slice(),
+                node_costs.slice_mut(),
                 nodes.slice_mut(),
             );
             *num_commands = num_commands.wrapping_add(iterated);
@@ -1809,6 +2136,7 @@ where
         model.cleanup(alloc);
         <Alloc as Allocator<floatX>>::free_cell(alloc, old_literals);
         <Alloc as Allocator<floatX>>::free_cell(alloc, scratch);
+        <Alloc as Allocator<floatX>>::free_cell(alloc, node_costs);
         <Alloc as Allocator<ZopfliNode>>::free_cell(alloc, nodes);
         Ok(())
     })();

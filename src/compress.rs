@@ -6,6 +6,7 @@
 //! HttpListener. The layouts, the scripts' history and the cuts in them: docs/BOOTSTRAP.md.
 
 use crate::glsl::parse::Result;
+use crate::recode;
 use brotli::enc::backward_references::BrotliEncoderMode;
 use brotli::enc::BrotliEncoderParams;
 use std::io::Write;
@@ -255,20 +256,12 @@ pub fn stream_stock(data: &[u8], mode: Mode, lgblock: i32) -> Vec<u8> {
 /// encoder's tables from this thread's pool: no fresh megabyte of zeroed memory, and its page
 /// faults, per call.
 pub fn stream(data: &[u8], mode: Mode, lgblock: i32) -> Vec<u8> {
-    let mut nop = |_: &mut brotli::interface::PredictionModeContextMap<brotli::InputReferenceMut>,
-                   _: &mut [brotli::interface::StaticCommand],
-                   _: brotli::InputPair,
-                   _: &mut Pool| ();
-    drive_best(data, params(mode, lgblock), encoder(), &mut nop)
+    drive_best(data, params(mode, lgblock), encoder())
 }
 
 /// One stream, as `stream` makes it, with a given encoder setting instead of the process's.
 pub fn stream_with(data: &[u8], mode: Mode, lgblock: i32, e: Encoder) -> Vec<u8> {
-    let mut nop = |_: &mut brotli::interface::PredictionModeContextMap<brotli::InputReferenceMut>,
-                   _: &mut [brotli::interface::StaticCommand],
-                   _: brotli::InputPair,
-                   _: &mut Pool| ();
-    drive_best(data, params_with(mode, lgblock, e), e, &mut nop)
+    drive_best(data, params_with(mode, lgblock, e), e)
 }
 
 /// One stream through the pool with any quality and window (the probes' identity checks):
@@ -277,75 +270,21 @@ pub fn stream_q(data: &[u8], mode: Mode, lgblock: i32, e: Encoder, quality: i32,
     let mut p = params_with(mode, lgblock, e);
     p.quality = quality;
     p.lgwin = lgwin;
-    let mut nop = |_: &mut brotli::interface::PredictionModeContextMap<brotli::InputReferenceMut>,
-                   _: &mut [brotli::interface::StaticCommand],
-                   _: brotli::InputPair,
-                   _: &mut Pool| ();
-    drive_best(data, p, e, &mut nop)
-}
-
-/// One metablock's parse as the encoder reported it (heat.rs): its commands in order and its
-/// literal context modelling.
-#[derive(Clone, Debug, Default)]
-pub struct Metablock {
-    /// the first page byte it covers
-    pub start: usize,
-    pub commands: Vec<brotli::interface::StaticCommand>,
-    /// the literal context mode (brotli::enc::histogram::ContextType as u8)
-    pub context_mode: u8,
-    /// per literal block type, 64 entries: the literal histogram cluster of each context
-    pub literal_context_map: Vec<u8>,
-}
-
-/// The stream `stream` gives (the encoder's metablock logging doesn't change it) and the parse of
-/// each metablock, from the encoder's metablock callback.
-pub fn stream_logged(data: &[u8], mode: Mode, lgblock: i32) -> (Vec<u8>, Vec<Metablock>) {
-    let mut p = params(mode, lgblock);
-    // keep_best_pass: the log of the pass count whose stream is kept
-    p.zopfli_passes = best_passes(data, &p, encoder());
-    p.log_meta_block = true;
-    let mut blocks: Vec<Metablock> = Vec::new();
-    let mut at = 0;
-    let mut log = |pm: &mut brotli::interface::PredictionModeContextMap<brotli::InputReferenceMut>,
-                   cmds: &mut [brotli::interface::StaticCommand],
-                   input: brotli::InputPair,
-                   _: &mut Pool| {
-        let len = input.0.data.len() + input.1.data.len();
-        if len == 0 {
-            return;
-        }
-        blocks.push(Metablock {
-            start: at,
-            commands: cmds.to_vec(),
-            context_mode: pm.literal_prediction_mode().0,
-            literal_context_map: pm.literal_context_map.data.to_vec(),
-        });
-        at += len;
-    };
-    let out = drive(data, p, &mut log);
-    (out, blocks)
+    drive_best(data, p, e)
 }
 
 /// `drive`, but with `keep_best_pass` the smallest stream over the pass counts 1 to
 /// zopfli_passes (the last of equal ones). The passes of a count are the first passes of a
 /// higher count, so this is the smallest of the passes' streams.
-fn drive_best<Cb>(data: &[u8], params: BrotliEncoderParams, e: Encoder, callback: &mut Cb) -> Vec<u8>
-where
-    Cb: FnMut(
-        &mut brotli::interface::PredictionModeContextMap<brotli::InputReferenceMut>,
-        &mut [brotli::interface::StaticCommand],
-        brotli::InputPair,
-        &mut Pool,
-    ),
-{
+fn drive_best(data: &[u8], params: BrotliEncoderParams, e: Encoder) -> Vec<u8> {
     if !e.keep_best_pass || params.zopfli_passes <= 1 || params.quality < 11 {
-        return drive(data, params, callback);
+        return drive(data, params);
     }
     let mut best: Option<Vec<u8>> = None;
     for passes in 1..=params.zopfli_passes {
         let mut p = params.clone();
         p.zopfli_passes = passes;
-        let s = drive(data, p, callback);
+        let s = drive(data, p);
         if best.as_ref().is_none_or(|b| s.len() <= b.len()) {
             best = Some(s);
         }
@@ -353,40 +292,16 @@ where
     best.unwrap()
 }
 
-/// The pass count whose stream `drive_best` keeps.
-fn best_passes(data: &[u8], params: &BrotliEncoderParams, e: Encoder) -> usize {
-    if !e.keep_best_pass || params.zopfli_passes <= 1 || params.quality < 11 {
-        return params.zopfli_passes;
-    }
+/// The writer's calls on a fresh encoder: flush on no input, the data, then finish.
+fn drive(data: &[u8], params: BrotliEncoderParams) -> Vec<u8> {
+    use brotli::enc::encode::{BrotliEncoderDestroyInstance, BrotliEncoderOperation as Op, BrotliEncoderStateStruct};
+    let mut state = BrotliEncoderStateStruct::new(Pool);
+    state.params = params;
+    // the encoder reports each metablock's parse: not needed
     let mut nop = |_: &mut brotli::interface::PredictionModeContextMap<brotli::InputReferenceMut>,
                    _: &mut [brotli::interface::StaticCommand],
                    _: brotli::InputPair,
                    _: &mut Pool| ();
-    let mut best = (usize::MAX, params.zopfli_passes);
-    for passes in 1..=params.zopfli_passes {
-        let mut p = params.clone();
-        p.zopfli_passes = passes;
-        let len = drive(data, p, &mut nop).len();
-        if len <= best.0 {
-            best = (len, passes);
-        }
-    }
-    best.1
-}
-
-/// The writer's calls on a fresh encoder: flush on no input, the data, then finish.
-fn drive<Cb>(data: &[u8], params: BrotliEncoderParams, callback: &mut Cb) -> Vec<u8>
-where
-    Cb: FnMut(
-        &mut brotli::interface::PredictionModeContextMap<brotli::InputReferenceMut>,
-        &mut [brotli::interface::StaticCommand],
-        brotli::InputPair,
-        &mut Pool,
-    ),
-{
-    use brotli::enc::encode::{BrotliEncoderDestroyInstance, BrotliEncoderOperation as Op, BrotliEncoderStateStruct};
-    let mut state = BrotliEncoderStateStruct::new(Pool);
-    state.params = params;
     let mut out = Vec::with_capacity(data.len() / 2);
     let mut buf = [0u8; 4096];
     let mut total = Some(0);
@@ -394,7 +309,7 @@ where
         let (mut avail_in, mut in_off) = (input.len(), 0);
         loop {
             let (mut avail_out, mut out_off) = (buf.len(), 0);
-            let ok = state.compress_stream(op, &mut avail_in, input, &mut in_off, &mut avail_out, &mut buf, &mut out_off, &mut total, callback);
+            let ok = state.compress_stream(op, &mut avail_in, input, &mut in_off, &mut avail_out, &mut buf, &mut out_off, &mut total, &mut nop);
             assert!(ok, "brotli: compress_stream failed");
             out.extend_from_slice(&buf[..out_off]);
             let done = match op {
@@ -556,7 +471,21 @@ pub fn alloc_stats<R>(f: impl FnOnce() -> R) -> (R, AllocStats) {
 
 /// The bytes compressed: `<html>` gets a line break (`<html>\n` is a static dictionary word).
 pub fn page_bytes(html: &str) -> Vec<u8> {
-    html.replace("<html>", "<html>\n").into_bytes()
+    into_page_bytes(html.to_string())
+}
+
+/// `page_bytes` of a page the caller is done with.
+pub fn into_page_bytes(mut html: String) -> Vec<u8> {
+    let mut from = 0;
+    // (a character is found much faster than a string)
+    while let Some(k) = html[from..].find('<') {
+        from += k + 1;
+        if html[from..].starts_with("html>") {
+            from += "html>".len();
+            html.insert(from, '\n');
+        }
+    }
+    html.into_bytes()
 }
 
 /// The rounds of the literal context map's local search the written file also tries: 9 bytes off
@@ -564,14 +493,10 @@ pub fn page_bytes(html: &str) -> Vec<u8> {
 /// cost (docs/EXPERIMENTS.md), so the written file's alone.
 pub const WRITTEN_CONTEXT_MAP_SEARCH: usize = 4;
 
-/// The smallest stream over both modes and the block sizes (the encoder's own choice, 0, and
-/// 16 to 24), each with the search's encoder setting and with the context map searched as well:
-/// the written file's, so a few dozen streams of one page.
-pub fn compress_page(html: &str) -> Result<Vec<u8>> {
-    let data = page_bytes(html);
-    if data.len() > 1 << 16 {
-        return Err("meta bootstrap: the page is over the 64 KB Brotli window it uses".into());
-    }
+/// The smallest stream the encoder makes of `data` over both modes and the block sizes (its own
+/// choice, 0, and 16 to 24), each with the search's encoder setting and with the context map
+/// searched as well: a few dozen streams of one page.
+pub fn smallest_stream(data: &[u8]) -> Vec<u8> {
     let lgblocks: Vec<i32> = std::iter::once(0).chain(16..=24).collect();
     let base = encoder();
     let mut encoders = vec![base];
@@ -586,14 +511,34 @@ pub fn compress_page(html: &str) -> Result<Vec<u8>> {
         }
     }
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let streams = crate::search::optimizer::par_map(&tries, threads, |&(e, mode, lb)| stream_with(&data, mode, lb, e));
-    let mut best: Option<Vec<u8>> = None;
-    for s in streams {
-        if best.as_ref().is_none_or(|b| s.len() < b.len()) {
-            best = Some(s);
-        }
+    let streams = crate::search::optimizer::par_map(&tries, threads, |&(e, mode, lb)| stream_with(data, mode, lb, e));
+    streams.into_iter().min_by_key(|s| stream_bits(s)).unwrap()
+}
+
+/// The written file's stream: the smallest the encoder makes, then made smaller by the search of
+/// its parse, block types, maps and codes (recode) for `effort`, which starts from `coding` if the
+/// size search ended with one. Only a stream that decodes to the page and is smaller replaces the
+/// encoder's.
+pub fn compress_page(html: &str, coding: Option<&recode::Coding>, effort: recode::Effort) -> Result<Vec<u8>> {
+    let data = page_bytes(html);
+    if data.len() > 1 << 16 {
+        return Err("meta bootstrap: the page is over the 64 KB Brotli window it uses".into());
     }
-    Ok(best.unwrap())
+    let stream = smallest_stream(&data);
+    let page = recode::Page::new(&data);
+    let coding = match coding {
+        Some(c) if c.fits(&page) => Some(c.clone()),
+        _ => recode::read(&stream, &data),
+    };
+    let Some(coding) = coding.filter(|_| data.len() <= recode::LONGEST) else { return Ok(stream) };
+    let better = recode::improve(&page, &[coding], effort);
+    let better = recode::Meter::default().stream(&page, &better);
+    let mut decoded = Vec::new();
+    let right = brotli::BrotliDecompress(&mut &better[..], &mut decoded).is_ok() && decoded == data;
+    if !right {
+        return Err("the written file's own encoder (recode) made a stream that isn't the page: a bug".into());
+    }
+    Ok(if better.len() < stream.len() { better } else { stream })
 }
 
 /// The .cmd file: the script in the metadata block, then the rest of the stream.
@@ -681,6 +626,11 @@ pub fn stream_bits(stream: &[u8]) -> usize {
     stream.len() * 8 - stream.last().map_or(0, |b| (b.leading_zeros() as usize).min(7))
 }
 
+/// The cost of a page whose stream has this many bits (bits_cost).
+pub fn cost_of_bits(bits: usize) -> usize {
+    bootstrap_in_use().bits(bits)
+}
+
 /// The cost of page bytes in bits (bytes_cost, finer): the .cmd's bits (the bootstrap in use),
 /// its last byte's padding left out, the smallest over the modes. bytes_cost is its bits rounded
 /// up to bytes.
@@ -714,23 +664,25 @@ pub fn bytes_cost(data: &[u8], modes: &[Mode]) -> usize {
     modes.iter().map(|&m| b.bits(stream_bits(&stream(data, m, 0))).div_ceil(8)).min().unwrap()
 }
 
+/// The example pages (tests/snapshots: a size line, then the page).
+#[cfg(test)]
+pub fn test_pages() -> Vec<Vec<u8>> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots");
+    let mut out: Vec<Vec<u8>> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| {
+            let b = std::fs::read(e.unwrap().path()).unwrap();
+            b[b.iter().position(|&c| c == b'\n').unwrap() + 1..].to_vec()
+        })
+        .collect();
+    out.sort();
+    out
+}
+
 #[cfg(test)]
 mod tests {
+    use super::test_pages as pages;
     use super::*;
-
-    /// The example pages (tests/snapshots: a size line, then the page).
-    fn pages() -> Vec<Vec<u8>> {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots");
-        let mut out: Vec<Vec<u8>> = std::fs::read_dir(dir)
-            .unwrap()
-            .map(|e| {
-                let b = std::fs::read(e.unwrap().path()).unwrap();
-                b[b.iter().position(|&c| c == b'\n').unwrap() + 1..].to_vec()
-            })
-            .collect();
-        out.sort();
-        out
-    }
 
     #[test]
     fn launcher_serves_the_br_beside_it() {
@@ -921,19 +873,6 @@ mod tests {
             smaller += (plain.len() < s.len()) as usize;
         }
         assert!(smaller > 0, "no page's plain stream is smaller");
-    }
-
-    #[test]
-    fn logged_streams_are_the_same_and_cover_the_page() {
-        for p in pages() {
-            for mode in MODES {
-                let (s, blocks) = stream_logged(&p, mode, 0);
-                assert!(s == stream(&p, mode, 0), "{mode:?}");
-                assert!(!blocks.is_empty());
-                let covered: usize = blocks.iter().flat_map(|b| &b.commands).map(crate::heat::command_len).sum();
-                assert_eq!(covered, p.len(), "{mode:?}");
-            }
-        }
     }
 
     /// `cargo test --release --lib brotli_timing -- --ignored --nocapture`: ms per stream, stock

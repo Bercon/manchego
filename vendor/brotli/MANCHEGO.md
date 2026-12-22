@@ -24,18 +24,27 @@ Why, and what they gain: [docs/BROTLI.md](../../docs/BROTLI.md).
 
 ## Faster, same streams
 
-Changes for speed only: every stream is the crate's byte for byte. Checked against the unchanged
-crate on 1188 streams (the example pages and random edits of them, both modes, three encoder
-settings, quality 10 and 11, windows of 16 and 22 bits). Together they take about 20% off a
-quality-11 call on the example pages, 14-17% off a build.
+Changes for speed only: every stream is the crate's byte for byte. The first rows (up to the
+clearing) were checked against the unchanged crate on 1188 streams (the example pages and random
+edits of them, both modes, three encoder settings, quality 10 and 11, windows of 16 and 22 bits) and
+take about 20% off a quality-11 call on the example pages, 14-17% off a build. The rows after it
+halve what was left: about 53% off a full call on 4K pages and 45% on 1K pages, and 54% off one
+stopped after the first pass (below). They were checked against the encoder before them with the
+10,998 streams of `brotli_probe streams` on 47 pages.
 
 | Change | Where |
 |---|---|
 | The optimal parse probes the 16 distance-cache distances once per distinct distance cache at a position, not once per start candidate: about half the candidates share one. The hits are replayed with each candidate's own cost, in the same order | `UpdateNodes`, `ProbeDistanceCache` (`hq.rs`) |
 | A start candidate is written once, in its sorted place in the queue, instead of built on the stack, copied in and swapped back (a store-forwarding stall per position) | `StartPosQueue::push_slot` (`hq.rs`) |
 | The common prefix of two byte strings is found eight bytes at a time | `FindMatchLengthWithLimit` (`static_dict.rs`) |
-| Runs of empty histogram bins are counted four at a time | `BrotliPopulationCost` (`bit_cost.rs`) |
 | No redundant clearing (the same streams, no measurable time). The H10 bucket table remembers the buckets a call set and puts back only those, so it is handed back to the allocator all "invalid" and manchego's pool hands it out again so: neither the pool's zeroing nor the fill of 2^17 buckets (1 MB of writes a call). The H10 forest, the matches and the Zopfli nodes, which the encoder writes before it reads, are asked without zeroing (`manchego::Want`). A pooled call on INCENDIUM's page writes 1.6 MB instead of 3.8, on kornell_box's 0.4 instead of 2.0 (`brotli_probe alloc`). An allocator that ignores the hints (stock's) gets the old behaviour. Checked: the 3276 streams of `brotli_probe streams` (14 pages, 12 edits each, both modes, three settings, quality 10 and 11, windows 16 and 22) are the same as before, and `compress::tests::skipped_clearing_is_not_needed` fills the unzeroed buffers with garbage and checks the table is clean when freed | `H10Buckets` (`hash_to_binary_tree.rs`), `try_create_hq_zopfli_backward_references` (`hq.rs`), `manchego.rs`; the pool in manchego's `compress.rs` |
+| The search for short matches walks a chain of the positions with the same two bytes instead of looking at each of the last 63 | `PairChains` (`hq.rs`) |
+| Of a distance cache's 16 probes only those are made that can give a longer copy: the two bytes that would end it are compared at all 16 distances first, in four loads | `ProbesWithPair` (`hq.rs`) |
+| The nodes' costs are an array of their own, and a parse's command costs are tables by copy length: the shortest useful copy is searched, and a copy's lengths are costed, eight at a time | `ComputeMinimumCopyLength`, `Offer::lengths`, `LengthCosts` (`hq.rs`) |
+| A node keeps its path's last four distances, instead of a walk back over the path's commands for them | `DistanceCacheAt` (`hq.rs`) |
+| A position where no copy can be long enough is left at once; the codes of insert lengths and match distances aren't worked out twice; no dictionary search for words longer than any | `UpdateNodes`, `FindAllMatchesH10` (`hq.rs`) |
+| A histogram's cost looks for the bins in use sixteen at a time and skips the empty ones | `BrotliPopulationCost` (`bit_cost.rs`) |
+| The splitter's random samples are added straight to their histogram; the literal costs keep a logarithm that rarely changes | `RefineEntropyCodes` (`block_splitter.rs`), `EstimateBitCostsForLiteralsUTF8` (`literal_cost.rs`) |
 
 ## Measuring
 

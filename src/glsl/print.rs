@@ -3,7 +3,7 @@
 //! declarations of one type merged) and pretty (one statement per line, indented). Both are
 //! checked by reparsing (round trip).
 
-use crate::glsl::ast::{flat_stmts, is_stmt_choice, module_eq, Id, Literal, Module, Node};
+use crate::glsl::ast::{flat_stmts, is_stmt_choice, module_eq, Id, Lang, Literal, Module, Node};
 use crate::glsl::parse::{binary_level, parse, strip_comments, Result, ASSIGN, BUILTIN_VARIABLES, COMMA, PRIMARY, TERNARY, UNARY};
 use std::collections::HashMap;
 
@@ -85,8 +85,81 @@ fn ends_without_else(m: &Module, mut s: Id) -> bool {
     }
 }
 
+/// In a print with holes, a node whose name is printed as it is.
+pub const NO_HOLE: u32 = u32::MAX;
+
+/// A print with holes for the names: the text between them, and per name how much of the text
+/// comes before it and which hole it is.
+#[derive(Clone, Debug, Default)]
+pub struct Text {
+    pub text: String,
+    pub holes: Vec<(u32, u32)>,
+}
+
+/// The tokens printed so far, joined, with a space only where adjacent tokens would merge.
+#[derive(Default)]
+pub struct Tokens<'a> {
+    out: Text,
+    /// the last token's last character
+    last: Option<char>,
+    /// the last token is a `.`, which merges with nothing
+    dot: bool,
+    /// per node the hole its name goes in (NO_HOLE: printed); None: every name printed
+    hole_of: Option<&'a [u32]>,
+}
+
+impl<'a> Tokens<'a> {
+    /// No tokens yet; a node with a hole in `hole_of` gets it in place of its name.
+    pub fn with_holes(hole_of: &'a [u32]) -> Tokens<'a> {
+        Tokens { hole_of: Some(hole_of), ..Tokens::default() }
+    }
+
+    pub fn push(&mut self, t: &str) {
+        self.space(t);
+        self.out.text.push_str(t);
+    }
+
+    /// The token `t` with the name of node `id` in it: a hole if the node has one. What is around
+    /// a name doesn't depend on which it is: names begin and end with word characters.
+    pub fn push_name(&mut self, m: &Module, id: Id, t: &str) {
+        let hole = self.hole_of.map_or(NO_HOLE, |h| h[id as usize]);
+        if hole == NO_HOLE {
+            return self.push(t);
+        }
+        self.space(t);
+        // a template type (`array<S,4>`) has the name inside
+        let template = m.lang == Lang::Wgsl && t.contains('<');
+        let (a, b) = if template { crate::wgsl::names::user_word(t).unwrap_or((t.len(), t.len())) } else { (0, t.len()) };
+        self.out.text.push_str(&t[..a]);
+        if a < b {
+            self.out.holes.push((self.out.text.len() as u32, hole));
+        }
+        self.out.text.push_str(&t[b..]);
+    }
+
+    /// The space before token `t`, if it needs one.
+    fn space(&mut self, t: &str) {
+        let Some(b) = t.chars().next() else { return };
+        let dot = t == ".";
+        if self.last.is_some_and(|a| !dot && !self.dot && merge(a, b)) {
+            self.out.text.push(' ');
+        }
+        self.last = t.chars().next_back();
+        self.dot = dot;
+    }
+
+    /// The text so far (without the names that are holes).
+    pub fn text(&self) -> &str {
+        &self.out.text
+    }
+
+    pub fn into_text(self) -> Text {
+        self.out
+    }
+}
+
 pub struct Printer<'a> {
-    pub out: Vec<String>,
+    pub out: Tokens<'a>,
     pretty: bool,
     indent: usize,
     comments: Option<&'a HashMap<Id, String>>,
@@ -94,20 +167,25 @@ pub struct Printer<'a> {
 
 impl<'a> Printer<'a> {
     pub fn new(pretty: bool, comments: Option<&'a HashMap<Id, String>>) -> Printer<'a> {
-        Printer { out: Vec::with_capacity(4096), pretty, indent: 0, comments }
+        Printer { out: Tokens::default(), pretty, indent: 0, comments }
+    }
+
+    /// The minimal print with holes for the names (Tokens::hole_of).
+    pub fn with_holes(hole_of: &'a [u32]) -> Printer<'a> {
+        Printer { out: Tokens::with_holes(hole_of), pretty: false, indent: 0, comments: None }
     }
 
     fn emit(&mut self, t: &str) {
-        self.out.push(t.to_string());
+        self.out.push(t);
     }
     fn nl(&mut self) {
         if self.pretty {
-            self.out.push(format!("\n{}", "    ".repeat(self.indent)));
+            self.out.push(&format!("\n{}", "    ".repeat(self.indent)));
         }
     }
     fn op(&mut self, o: &str) {
         if self.pretty {
-            self.out.push(format!(" {o} "));
+            self.out.push(&format!(" {o} "));
         } else {
             self.emit(o);
         }
@@ -154,10 +232,10 @@ impl<'a> Printer<'a> {
         if !prec.is_empty() {
             self.emit(prec);
         }
-        self.emit(name);
+        self.out.push_name(m, t, name);
     }
 
-    fn decl(&mut self, m: &Module, d: Id) {
+    pub fn decl(&mut self, m: &Module, d: Id) {
         match m.node(d) {
             Node::Precision { precision, ty, .. } => {
                 self.emit("precision");
@@ -167,7 +245,7 @@ impl<'a> Printer<'a> {
             }
             Node::Struct { name, members, .. } => {
                 self.emit("struct");
-                self.emit(name);
+                self.out.push_name(m, d, name);
                 self.emit("{");
                 self.indent += 1;
                 let mut k = 0;
@@ -187,7 +265,7 @@ impl<'a> Printer<'a> {
                         if j > 0 {
                             self.comma();
                         }
-                        self.emit(m.name(mbr).unwrap());
+                        self.out.push_name(m, mbr, m.name(mbr).unwrap());
                     }
                     self.emit(";");
                     k += run.len();
@@ -199,7 +277,7 @@ impl<'a> Printer<'a> {
             }
             Node::Function { ret, name, params, body, .. } => {
                 self.ty(m, *ret);
-                self.emit(name);
+                self.out.push_name(m, d, name);
                 self.emit("(");
                 for (k, &p) in params.iter().enumerate() {
                     if k > 0 {
@@ -210,7 +288,7 @@ impl<'a> Printer<'a> {
                         self.emit(q);
                     }
                     self.ty(m, *ty);
-                    self.emit(name);
+                    self.out.push_name(m, p, name);
                 }
                 self.emit(")");
                 self.block(m, *body);
@@ -221,7 +299,18 @@ impl<'a> Printer<'a> {
 
     /// Declarations of the same qualifiers and type as one statement (without ';').
     fn decl_run(&mut self, m: &Module, run: &[Id]) {
-        let Node::VarDecl { kind, ty, .. } = m.node(run[0]) else { unreachable!() };
+        self.decl_head(m, run[0]);
+        for (k, &d) in run.iter().enumerate() {
+            if k > 0 {
+                self.comma();
+            }
+            self.declarator(m, d);
+        }
+    }
+
+    /// A declaration's qualifiers and type.
+    pub fn decl_head(&mut self, m: &Module, d: Id) {
+        let Node::VarDecl { kind, ty, .. } = m.node(d) else { unreachable!() };
         if !kind.is_empty() {
             self.emit(kind);
         }
@@ -232,22 +321,21 @@ impl<'a> Printer<'a> {
         if !prec.is_empty() {
             self.emit(prec);
         }
-        self.emit(elem);
-        for (k, &d) in run.iter().enumerate() {
-            if k > 0 {
-                self.comma();
-            }
-            let Node::VarDecl { name, init, ty, .. } = m.node(d) else { unreachable!() };
-            let tname = m.type_name(*ty);
-            let dims = tname.find('[').map_or("", |k| &tname[k..]);
-            self.emit(name);
-            if !dims.is_empty() {
-                self.emit(dims);
-            }
-            if let Some(i) = init {
-                self.op("=");
-                self.expr(m, *i, level(m, *i) <= COMMA);
-            }
+        self.out.push_name(m, *ty, elem);
+    }
+
+    /// A declaration's name, array size and value.
+    pub fn declarator(&mut self, m: &Module, d: Id) {
+        let Node::VarDecl { name, init, ty, .. } = m.node(d) else { unreachable!() };
+        let tname = m.type_name(*ty);
+        let dims = tname.find('[').map_or("", |k| &tname[k..]);
+        self.out.push_name(m, d, name);
+        if !dims.is_empty() {
+            self.emit(dims);
+        }
+        if let Some(i) = init {
+            self.op("=");
+            self.expr(m, *i, level(m, *i) <= COMMA);
         }
     }
 
@@ -351,8 +439,8 @@ impl<'a> Printer<'a> {
                         p.indent = self.indent;
                         p.stmts(m, stmts);
                         self.nl();
-                        let t = format!("/*| {} */", join(&p.out).trim_start());
-                        self.out.push(t);
+                        let t = format!("/*| {} */", p.out.text().trim_start());
+                        self.out.push(&t);
                     }
                 }
             }
@@ -473,10 +561,9 @@ impl<'a> Printer<'a> {
         }
         match m.node(e) {
             Node::Literal(lit) => {
-                let t = format_literal(lit);
-                self.out.push(t);
+                self.out.push(&format_literal(lit));
             }
-            Node::Ident { name } => self.emit(name),
+            Node::Ident { name } => self.out.push_name(m, e, name),
             Node::Unary { op, expr } => {
                 self.emit(op);
                 self.expr(m, *expr, level(m, *expr) < UNARY);
@@ -515,7 +602,7 @@ impl<'a> Printer<'a> {
                 self.expr(m, *right, level(m, *right) <= COMMA);
             }
             Node::Call { callee, args } => {
-                self.emit(m.type_name(*callee));
+                self.out.push_name(m, *callee, m.type_name(*callee));
                 self.emit("(");
                 for (k, &a) in args.iter().enumerate() {
                     if k > 0 {
@@ -535,7 +622,7 @@ impl<'a> Printer<'a> {
                 let p = level(m, *expr) < PRIMARY || matches!(m.node(m.active(*expr)), Node::Literal(_));
                 self.expr(m, *expr, p);
                 self.emit(".");
-                self.emit(name);
+                self.out.push_name(m, e, name);
             }
             Node::Choice { options, hidden } => {
                 if !self.pretty || *hidden {
@@ -548,8 +635,8 @@ impl<'a> Printer<'a> {
                 for &o in &options[1..] {
                     let mut p = Printer::new(true, None);
                     p.expr(m, o, false);
-                    let t = format!(" /*| {} */", join(&p.out));
-                    self.out.push(t);
+                    let t = format!(" /*| {} */", p.out.text());
+                    self.out.push(&t);
                 }
                 self.emit(")");
             }
@@ -569,37 +656,26 @@ fn word_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_' || c == '.'
 }
 
+/// Whether a token ending in `a` and one starting with `b` would read as something else without
+/// a space between them.
+fn merge(a: char, b: char) -> bool {
+    (word_char(a) && word_char(b)) || (OP_CHARS.contains(a) && OP_CHARS.contains(b) && MULTI_OPS.iter().any(|op| op.starts_with(a) && op[1..].starts_with(b)))
+}
+
 /// The tokens joined, with a space only where adjacent tokens would merge.
 pub fn join<S: AsRef<str>>(tokens: &[S]) -> String {
-    let mut out = String::with_capacity(tokens.iter().map(|t| t.as_ref().len()).sum::<usize>() + 64);
-    let mut prev: &str = "";
+    let mut out = Tokens::default();
     for t in tokens {
-        let t = t.as_ref();
-        if !prev.is_empty() && t != "." && prev != "." {
-            let b = t.chars().next().unwrap();
-            let a = prev.chars().next_back().unwrap();
-            if b != ' ' && b != '\n' && a != ' ' && a != '\n' {
-                let need = (word_char(a) && word_char(b))
-                    || (OP_CHARS.contains(a) && OP_CHARS.contains(b) && {
-                        let ab: String = [a, b].iter().collect();
-                        MULTI_OPS.iter().any(|op| op.starts_with(&ab))
-                    });
-                if need {
-                    out.push(' ');
-                }
-            }
-        }
-        out.push_str(t);
-        prev = t;
+        out.push(t.as_ref());
     }
-    out
+    out.into_text().text
 }
 
 /// The minimal print of the declarations `decls` of m, unchecked (the search's cost function).
 pub fn print_decls(m: &Module, decls: &[Id]) -> String {
     let mut p = Printer::new(false, None);
     p.module(m, decls);
-    join(&p.out)
+    p.out.into_text().text
 }
 
 /// Where a reparsed module differs from the printed one, for the error message.
@@ -663,7 +739,7 @@ pub fn print_module(m: &Module, decls: &[Id], check: bool) -> Result<String> {
 pub fn print_module_pretty(m: &Module, decls: &[Id], comments: Option<&HashMap<Id, String>>) -> Result<String> {
     let mut p = Printer::new(true, comments);
     p.module(m, decls);
-    let text = join(&p.out) + "\n";
+    let text = p.out.into_text().text + "\n";
     let reparsed = parse(&strip_comments(&text, false))?;
     if !module_eq(&sub_module(m, decls), &reparsed, true) {
         return Err(format!("GLSL pretty print changed the tree (printer bug){}", difference(&sub_module(m, decls), &reparsed)));

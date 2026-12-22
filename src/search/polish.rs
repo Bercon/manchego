@@ -33,7 +33,7 @@ pub enum Move {
 }
 
 impl Move {
-    fn kind(&self) -> MoveKind {
+    pub fn kind(&self) -> MoveKind {
         match self {
             Move::Op(_) | Move::Flips(_) => MoveKind::Operands,
             Move::SortRuns(_) => MoveKind::Statements,
@@ -42,7 +42,7 @@ impl Move {
             Move::Fields(_) => MoveKind::FieldSet,
             Move::Alias(_) => MoveKind::Alias,
             Move::Page(..) => MoveKind::Page,
-            Move::Pair(..) => MoveKind::Decls,
+            Move::Pair(k, ..) => k.move_kind(),
             Move::Letter(..) => MoveKind::Letters,
         }
     }
@@ -302,11 +302,14 @@ pub fn consistent_start(state: &mut SearchState, cost: &dyn CostFn, threads: usi
 /// in one move, a spelling that only pays when it is the same everywhere.
 pub fn op_groups(state: &SearchState) -> Vec<Vec<usize>> {
     use std::collections::HashMap;
-    let m = &state.module;
+    // (the texts have the names as the last page costed printed them)
+    let mut named = state.clone();
+    named.write_names();
+    let m = &named.module;
     let text = |e| {
         let mut p = crate::glsl::print::Printer::new(false, None);
         p.expr(m, e, false);
-        crate::glsl::print::join(&p.out)
+        p.out.into_text().text
     };
     // (family, text) -> (operand index, the text is on the left)
     let mut groups: HashMap<(&'static str, String), Vec<(usize, bool)>> = HashMap::new();
@@ -353,11 +356,20 @@ pub fn op_groups(state: &SearchState) -> Vec<Vec<usize>> {
 /// later).
 pub fn sort_runs(state: &mut SearchState, rule: u8) {
     use std::collections::HashMap;
+    state.write_names();
     let a = state.a.clone();
     let text = |m: &crate::glsl::ast::Module, s| {
-        let mut p = crate::glsl::print::Printer::new(false, None);
-        p.stmt(m, s);
-        crate::glsl::print::join(&p.out)
+        // (WGSL's own printer: the GLSL one prints a missing type, `let x=..`, as an empty token)
+        let out = if m.lang == crate::glsl::ast::Lang::Wgsl {
+            let mut p = crate::wgsl::print::Printer::new(false);
+            p.stmt(m, s);
+            p.out
+        } else {
+            let mut p = crate::glsl::print::Printer::new(false, None);
+            p.stmt(m, s);
+            p.out
+        };
+        out.into_text().text
     };
     let mut texts: Vec<Vec<String>> = Vec::new();
     for &(block, lo, hi) in &a.stmt_runs {

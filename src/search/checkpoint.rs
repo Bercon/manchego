@@ -112,12 +112,12 @@ pub fn save_state(start: &SearchState, s: &SearchState) -> Result<SavedState> {
         decls: s.module.decls.clone(),
         cond_parens: s.module.cond_parens,
         module_rank: s.module_rank.clone(),
-        local_groups: s.local_groups.clone(),
+        local_groups: s.local_groups.to_vec(),
         fields: s.fields.clone(),
         field_set: s.field_set,
         js_names: s.js_names.clone(),
         alias: s.alias,
-        page_choices: s.page_choices.clone(),
+        page_choices: s.page_choices.to_vec(),
         released_names,
         released_js: s.released_js.to_vec(),
         letters: s.letters.clone(),
@@ -163,11 +163,11 @@ pub fn load_state(start: &SearchState, saved: &SavedState) -> Result<SearchState
     s.module.decls = saved.decls.clone();
     s.module.cond_parens = saved.cond_parens;
     s.module_rank = saved.module_rank.clone();
-    s.local_groups = saved.local_groups.clone();
+    s.local_groups = std::sync::Arc::new(saved.local_groups.clone());
     s.fields = saved.fields.clone();
     s.js_names = saved.js_names.clone();
     s.alias = saved.alias;
-    s.page_choices = saved.page_choices.clone();
+    s.page_choices = std::sync::Arc::new(saved.page_choices.clone());
     s.released_names = std::sync::Arc::new(saved.released_names.iter().cloned().collect());
     s.released_js = std::sync::Arc::new(saved.released_js.clone());
     s.letters = saved.letters.clone();

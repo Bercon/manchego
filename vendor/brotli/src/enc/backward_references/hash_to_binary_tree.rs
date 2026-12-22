@@ -14,13 +14,8 @@ use crate::memory::{try_alloc_cell, try_copy_slice, Allocator, SliceWrapper, Sli
 
 pub const kInfinity: floatX = 1.7e38;
 
-#[derive(Clone, Copy, Debug)]
-pub enum Union1 {
-    cost(floatX),
-    next(u32),
-    shortcut(u32),
-}
-
+/// Manchego: the node's cost is in the parse's own array of costs, and stock's shortcut to the last
+/// command with a new distance is the distance cache itself.
 #[derive(Clone, Copy, Debug)]
 pub struct ZopfliNode {
     //highest 7 bit is used to reconstruct the length code
@@ -29,7 +24,10 @@ pub struct ZopfliNode {
     pub distance: u32,
     // number of literal inserts before the copy; highest 5 bits contain distance short code + 1 (or zero if no short code)
     pub dcode_insert_length: u32,
-    pub u: Union1,
+    // on the shortest path: the length of the command after this node, !0 at the end
+    pub next: u32,
+    // the last four distances of the path to this node, if a command can start here
+    pub distance_cache: [i32; 4],
 }
 impl Default for ZopfliNode {
     fn default() -> Self {
@@ -37,7 +35,8 @@ impl Default for ZopfliNode {
             length: 1,
             distance: 0,
             dcode_insert_length: 0,
-            u: Union1::cost(kInfinity),
+            next: 0,
+            distance_cache: [0; 4],
         }
     }
 }

@@ -408,6 +408,173 @@ impl Annotations {
     }
 }
 
+/// A page cut up for `write`: its text, slots `S` for what differs from page to page, and the groups
+/// with their members.
+#[derive(Clone, Debug)]
+pub enum Piece<S> {
+    Text(String),
+    Slot(S),
+    /// a group's number and members
+    Group(usize, Vec<Vec<Piece<S>>>),
+}
+
+impl Annotations {
+    /// The pieces of a page, its texts holding the groups' markers, with the groups taken out of the
+    /// texts. The page must be one `resolve` takes.
+    pub fn nest<S>(&self, page: Vec<Piece<S>>) -> Result<Vec<Piece<S>>> {
+        let mut root = Vec::new();
+        // the open groups: the number, the members so far and the one being read
+        type Open<S> = (usize, Vec<Vec<Piece<S>>>, Vec<Piece<S>>);
+        let mut open: Vec<Open<S>> = Vec::new();
+        for piece in page {
+            let Piece::Text(text) = piece else {
+                open.last_mut().map_or(&mut root, |o| &mut o.2).push(piece);
+                continue;
+            };
+            let mut rest = text.as_str();
+            loop {
+                let at = rest.find("/*@").unwrap_or(rest.len());
+                if at > 0 {
+                    open.last_mut().map_or(&mut root, |o| &mut o.2).push(Piece::Text(rest[..at].to_string()));
+                }
+                if at == rest.len() {
+                    break;
+                }
+                let bad = || format!("annotations: bad marker in {}", &rest[at..]);
+                let (id, after) = rest[at + 3..].split_once("@*/").ok_or_else(bad)?;
+                let (g, i) = id.split_once('.').ok_or_else(bad)?;
+                let (g, i): (usize, usize) = (g.parse().map_err(|_| bad())?, i.parse().map_err(|_| bad())?);
+                rest = after;
+                if i == 0 {
+                    open.push((g, Vec::new(), Vec::new()));
+                    continue;
+                }
+                let o = open.last_mut().filter(|o| o.0 == g && o.1.len() + 1 == i).ok_or_else(|| format!("annotations: marker {id} out of place"))?;
+                o.1.push(std::mem::take(&mut o.2));
+                if i == self.groups[g].members {
+                    let (g, members, _) = open.pop().unwrap();
+                    open.last_mut().map_or(&mut root, |o| &mut o.2).push(Piece::Group(g, members));
+                }
+            }
+        }
+        Ok(root)
+    }
+
+    /// Adds the page of these pieces (nest) to `out`, each group as chosen: the text `resolve` gives
+    /// for the page with the slots filled in, without assembling that first (the size search's cost
+    /// makes a page per candidate).
+    pub fn write<S>(&self, pieces: &[Piece<S>], choices: &[Vec<usize>], slot: &impl Fn(&S, &mut String), out: &mut String) {
+        let start = out.len();
+        // Buf's
+        let (mut sep, mut glue) = (false, false);
+        for p in pieces {
+            let at = out.len();
+            let mut group = None;
+            match p {
+                Piece::Text(t) => out.push_str(t),
+                Piece::Slot(s) => slot(s, out),
+                Piece::Group(g, members) => {
+                    group = Some(&self.groups[*g]);
+                    glue |= self.groups[*g].auto.is_some();
+                    self.write_group(*g, members, choices, slot, out);
+                }
+            }
+            if out.len() > at {
+                if sep && !out[at..].starts_with([';', '}', ')']) {
+                    out.insert(at, ';');
+                } else if glue {
+                    glue_at(out, start, at);
+                }
+                (sep, glue) = (false, false);
+            }
+            match group {
+                Some(g) if g.auto.is_some() => glue = true,
+                Some(g) => sep = g.js,
+                None => {}
+            }
+        }
+    }
+
+    fn write_group<S>(&self, g: usize, members: &[Vec<Piece<S>>], choices: &[Vec<usize>], slot: &impl Fn(&S, &mut String), out: &mut String) {
+        let (group, order, start) = (&self.groups[g], &choices[g], out.len());
+        let glued = |out: &mut String, s: &str| {
+            let at = out.len();
+            out.push_str(s);
+            glue_at(out, start, at);
+        };
+        let member = |out: &mut String, k: usize| {
+            let at = out.len();
+            self.write(&members[k], choices, slot, out);
+            // the text from `at` on without what `end` and `start` leave out of it
+            let cut = |out: &mut String, end: fn(&str) -> &str, start: fn(&str) -> &str| {
+                out.truncate(at + end(&out[at..]).len());
+                let lead = out.len() - at - start(&out[at..]).len();
+                if lead > 0 {
+                    out.replace_range(at..at + lead, "");
+                }
+            };
+            let trim = |out: &mut String| cut(out, str::trim_end, str::trim_start);
+            trim(out);
+            match &group.auto {
+                Some(site) if k + 1 < group.members => {
+                    if out[at..].ends_with(site.gap(k)) {
+                        out.truncate(out.len() - site.gap(k).len());
+                        trim(out);
+                    }
+                }
+                Some(_) => {}
+                None if group.js => {
+                    cut(out, |s| s.trim_end_matches(';'), |s| s.trim_start_matches(';'));
+                    trim(out);
+                }
+                None => {}
+            }
+        };
+        match (group.kind, &group.auto) {
+            (GroupKind::Alternative, Some(site)) if !site.forms.is_empty() => {
+                let (pre, sep, post) = &site.forms[order[0]];
+                out.push_str(pre);
+                for k in 0..members.len() {
+                    if k > 0 {
+                        glued(out, sep);
+                    }
+                    let at = out.len();
+                    member(out, k);
+                    glue_at(out, start, at);
+                }
+                glued(out, post);
+            }
+            (GroupKind::Alternative, Some(site)) if !site.alts.is_empty() => out.push_str(&site.alts[order[0]]),
+            (GroupKind::Alternative, _) => member(out, order[0]),
+            (GroupKind::Reorder, Some(site)) => {
+                for (n, &k) in order.iter().enumerate() {
+                    if n > 0 {
+                        glued(out, site.flipped.as_deref().filter(|_| order[0] == 1).unwrap_or(site.gap(n - 1)));
+                    }
+                    let at = out.len();
+                    member(out, k);
+                    glue_at(out, start, at);
+                }
+            }
+            (GroupKind::Reorder, None) => {
+                for (n, &k) in order.iter().enumerate() {
+                    if n > 0 && group.js {
+                        out.push(';');
+                    }
+                    member(out, k);
+                }
+            }
+        }
+    }
+}
+
+/// js_glue for text already in place: `out[start..at]` and what follows it.
+fn glue_at(out: &mut String, start: usize, at: usize) {
+    if at > start && at < out.len() && runs_together(out.as_bytes()[at - 1], out.as_bytes()[at]) {
+        out.insert(at, ' ');
+    }
+}
+
 /// Text being assembled; sep: a `;` is due before the next text unless it brings one (or `}`);
 /// glue: the next text meets script code where a marker was (js_glue).
 #[derive(Default)]
@@ -437,23 +604,24 @@ impl Buf {
 /// Appends script code where a marker was: a space where the two sides would run together (two
 /// words, `+ +`, `- -`, `/ /`, `/ *`).
 pub fn js_glue(out: &mut String, s: &str) {
-    if let (Some(a), Some(b)) = (out.as_bytes().last().copied(), s.as_bytes().first().copied()) {
-        let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'$' || c >= 0x80;
-        let joins = (word(a) && word(b))
-            || (a == b && matches!(a, b'+' | b'-'))
-            || (a == b'/' && matches!(b, b'/' | b'*'));
-        if joins {
-            out.push(' ');
-        }
+    if let (Some(&a), Some(&b)) = (out.as_bytes().last(), s.as_bytes().first())
+        && runs_together(a, b)
+    {
+        out.push(' ');
     }
     out.push_str(s);
+}
+
+fn runs_together(a: u8, b: u8) -> bool {
+    let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'$' || c >= 0x80;
+    (word(a) && word(b)) || (a == b && matches!(a, b'+' | b'-')) || (a == b'/' && matches!(b, b'/' | b'*'))
 }
 
 /// A shader part's annotations. Inside a function, a group of whole statements (each marker
 /// after a `;`, `{` or `}`) becomes `__mark__(g, i);` statements (parse_program turns them into
 /// ast::Node::Mark: reorder group g's i-th boundary); a group of terms, each member starting with
 /// its operator (`+ a /*@AND*/`), has each term wrapped as `+__m__(g, i, a)` (parse_program
-/// records them in Module::term_groups). Between declarations they are dropped (the search
+/// records them in ModuleInfo::term_groups). Between declarations they are dropped (the search
 /// orders declarations itself), and so is any other group. next: the next group number.
 ///
 /// An `ALTERNATIVE` of whole statements inside a function becomes `__alt__(g, i);` statements

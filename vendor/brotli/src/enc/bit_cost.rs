@@ -73,6 +73,16 @@ fn CostComputation<T: SliceWrapper<Mem256i>>(
     bits
 }
 
+/// manchego: which of sixteen bins aren't empty, as bits (compiled to one compare and a move).
+#[inline(always)]
+fn UsedBins(bins: &[u32]) -> u32 {
+    let mut used = 0;
+    for (k, &histo) in bins[..16].iter().enumerate() {
+        used |= ((histo != 0) as u32) << k;
+    }
+    used
+}
+
 pub fn BrotliPopulationCost<HistogramType: SliceWrapper<u32> + CostAccessors>(
     histogram: &HistogramType,
     nnz_data: &mut HistogramType::i32vec,
@@ -86,17 +96,20 @@ pub fn BrotliPopulationCost<HistogramType: SliceWrapper<u32> + CostAccessors>(
     let mut count = 0;
     let mut s: [usize; 5] = [0; 5];
     let mut bits: floatX = 0.0;
+    debug_assert!(data_size % 16 == 0); // 256, 704 and 544: UsedBins takes sixteen at a time
 
     if histogram.total_count() == 0 {
         return kOneSymbolHistogramCost;
     }
-    for i in 0..data_size {
-        if histogram.slice()[i] > 0 {
-            s[count] = i;
+    'scan: for (c, bins) in histogram.slice().chunks_exact(16).enumerate() {
+        let mut used = UsedBins(bins);
+        while used != 0 {
+            s[count] = c * 16 + used.trailing_zeros() as usize;
             count += 1;
             if count > 4 {
-                break;
+                break 'scan;
             }
+            used &= used - 1;
         }
     }
     match count {
@@ -175,26 +188,22 @@ pub fn BrotliPopulationCost<HistogramType: SliceWrapper<u32> + CostAccessors>(
         }
         bits += CostComputation(&mut depth_histo, nnz_data, nnz, total_count, log2total);
     } else {
-        let mut max_depth: usize = 1;
         let mut depth_histo = [0u32; 18];
         let log2total: floatX = FastLog2(histogram.total_count() as u64); // 64 bit here
-        let mut reps: u32 = 0;
-        // manchego: runs of empty bins, common in the command and distance histograms, are
-        // counted four at a time; the nonzero bins are taken one by one in order as before
-        let bins = &histogram.slice()[..data_size];
-        let mut i = 0;
-        while i < data_size {
-            if i + 4 <= data_size && (bins[i] | bins[i + 1] | bins[i + 2] | bins[i + 3]) == 0 {
-                reps += 4;
-                i += 4;
-                continue;
-            }
-            let histo = &bins[i];
-            i += 1;
-            if *histo != 0 {
+        // manchego: the nonzero bins are found sixteen at a time and taken one by one in order as
+        // before, the run of empty bins before each from their distance
+        let mut end = 0;
+        for (c, bins) in histogram.slice().chunks_exact(16).enumerate() {
+            let mut used = UsedBins(bins);
+            while used != 0 {
+                let k = used.trailing_zeros() as usize;
+                used &= used - 1;
+                let histo = bins[k & 15];
+                let mut reps = c * 16 + k - end;
+                end = c * 16 + k + 1;
                 if reps != 0 {
                     if reps < 3 {
-                        depth_histo[0] += reps;
+                        depth_histo[0] += reps as u32;
                     } else {
                         reps -= 2;
                         while reps > 0 {
@@ -203,18 +212,14 @@ pub fn BrotliPopulationCost<HistogramType: SliceWrapper<u32> + CostAccessors>(
                             reps >>= 3;
                         }
                     }
-                    reps = 0;
                 }
-                let log2p = log2total - FastLog2u16(*histo as u16);
-                let mut depth = (log2p + 0.5) as usize;
-                bits += *histo as floatX * log2p;
-                depth = min(depth, 15);
-                max_depth = max(depth, max_depth);
-                depth_histo[depth] += 1;
-            } else {
-                reps += 1;
+                let log2p = log2total - FastLog2u16(histo as u16);
+                bits += histo as floatX * log2p;
+                let depth = min((log2p + 0.5) as u8, 15);
+                depth_histo[usize::from(depth)] += 1;
             }
         }
+        let max_depth: usize = (2..16).rev().find(|&d| depth_histo[d] != 0).unwrap_or(1);
         bits += (18usize).wrapping_add((2usize).wrapping_mul(max_depth)) as floatX;
         bits += BitsEntropy(&depth_histo[..], 18);
     }

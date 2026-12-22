@@ -1,12 +1,12 @@
 //! The shader parts (common, then the programs) as one module (parse_program) and back
 //! (split_program), and the short names the renaming hands out.
 
-use crate::glsl::ast::{tree_eq, Id, Lang, Module, Node, Section};
+use crate::glsl::ast::{tree_eq, Id, Lang, Module, ModuleInfo, Node, Section};
 use crate::glsl::parse::{parse, preprocess, Result};
 use crate::glsl::print::{print_decls, print_module, print_module_pretty};
 use crate::glsl::resolve::is_taken;
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 /// The parts (name, source) as one module: part 0 is common, then the programs. The main of
 /// every program after the first is called main_<part name> inside the module; each
@@ -22,7 +22,7 @@ pub fn is_wgsl_entry(m: &Module, d: Id) -> bool {
 
 /// parse_program in either language. WGSL: each program part has one entry point (a function
 /// with @compute, @vertex or @fragment), called main / main_<part> inside the module like GLSL's
-/// main; substituted_letters: Module::substituted_letters.
+/// main; substituted_letters: ModuleInfo::substituted_letters.
 /// `__mark__(g, i);` statements (annotations::shader_marks) to Node::Mark.
 fn convert_marks(m: &mut Module) {
     for id in 0..m.nodes.len() as Id {
@@ -150,12 +150,13 @@ fn one_statement_choice(m: &mut Module, options: &[Id]) -> Option<Id> {
 }
 
 pub fn parse_program_lang(lang: Lang, sources: &[(&str, &str)], substituted_letters: &str) -> Result<Module> {
-    let mut m = Module { parts: sources.iter().map(|s| s.0.to_string()).collect(), lang, substituted_letters: substituted_letters.to_string(), ..Module::default() };
+    let info = ModuleInfo { parts: sources.iter().map(|s| s.0.to_string()).collect(), substituted_letters: substituted_letters.to_string(), ..ModuleInfo::default() };
+    let mut m = Module { info: Arc::new(info), lang, ..Module::default() };
     let mut groups = 0u32;
     for (k, &(part_name, text)) in sources.iter().enumerate() {
         let section = Section(k as u8);
         let (text, pins) = crate::annotations::block_annotations(text, part_name)?;
-        m.pins.extend(pins);
+        Arc::make_mut(&mut m.info).pins.extend(pins);
         let text = crate::annotations::shader_marks(&text, part_name, &mut groups)?;
         let text = text.as_str();
         let mut part = match lang {
@@ -168,7 +169,7 @@ pub fn parse_program_lang(lang: Lang, sources: &[(&str, &str)], substituted_lett
         if text.contains("__alt__(") {
             convert_alts(&mut part, part_name)?;
         }
-        m.directives.extend(part.directives.iter().map(|(_, d)| (section, d.clone())));
+        Arc::make_mut(&mut m.info).directives.extend(part.info.directives.iter().map(|(_, d)| (section, d.clone())));
         let mut entries = 0;
         for &d in &part.decls {
             let id = m.import(&part, d);
@@ -215,7 +216,7 @@ pub fn parse_program_lang(lang: Lang, sources: &[(&str, &str)], substituted_lett
 }
 
 /// `__m__(g, i, x)` terms (annotations::shader_marks' groups of terms) to plain x, recording each
-/// group's Binary nodes in Module::term_groups. A group whose terms aren't one left-leaning chain
+/// group's Binary nodes in ModuleInfo::term_groups. A group whose terms aren't one left-leaning chain
 /// of + and - (or of *) is only unwrapped.
 fn convert_terms(m: &mut Module) {
     let mut found: HashMap<u32, Vec<(u32, Id)>> = HashMap::new();
@@ -251,17 +252,17 @@ fn convert_terms(m: &mut Module) {
         }
     }
     groups.sort();
-    m.term_groups = groups.into_iter().map(|g| g.1).collect();
+    Arc::make_mut(&mut m.info).term_groups = groups.into_iter().map(|g| g.1).collect();
 }
 
 fn part_name(m: &Module, s: Section) -> String {
-    m.parts.get(s.0 as usize).cloned().unwrap_or_else(|| format!("part {}", s.0))
+    m.info.parts.get(s.0 as usize).cloned().unwrap_or_else(|| format!("part {}", s.0))
 }
 
 /// The number of parts of a module (its part names, else the highest part in use + 1).
 pub fn part_count(m: &Module) -> usize {
-    if !m.parts.is_empty() {
-        return m.parts.len();
+    if !m.info.parts.is_empty() {
+        return m.info.parts.len();
     }
     m.decls.iter().filter_map(|&d| m.section(d)).map(|s| s.0 as usize + 1).max().unwrap_or(1)
 }
@@ -344,7 +345,7 @@ fn wgsl_entry_name(m: &Module) -> &'static str {
 /// A substituted letter appears in the printed shader only as a name of its own (the script replaces
 /// every occurrence of it).
 fn check_substituted_letters(m: &Module, text: &str) -> Result<()> {
-    if m.substituted_letters.is_empty() {
+    if m.info.substituted_letters.is_empty() {
         return Ok(());
     }
     let b = text.as_bytes();
@@ -356,8 +357,8 @@ fn check_substituted_letters(m: &Module, text: &str) -> Result<()> {
                 i += 1;
             }
             let w = &text[s..i];
-            if w.len() > 1 && w.chars().any(|c| m.substituted_letters.contains(c)) {
-                return Err(format!("'{w}' has a substituted letter ({}): the script would replace it", m.substituted_letters));
+            if w.len() > 1 && w.chars().any(|c| m.info.substituted_letters.contains(c)) {
+                return Err(format!("'{w}' has a substituted letter ({}): the script would replace it", m.info.substituted_letters));
             }
         } else {
             i += 1;
@@ -401,15 +402,15 @@ pub fn short_names() -> &'static [String] {
 /// The short names of a module's language: GLSL's short_names(), or WGSL's (skipping its
 /// reserved and predeclared words), in either without any name containing a substituted letter.
 pub fn names_for(m: &Module) -> &'static [String] {
-    if m.lang == Lang::Glsl && m.substituted_letters.is_empty() {
+    if m.lang == Lang::Glsl && m.info.substituted_letters.is_empty() {
         return short_names();
     }
     static CACHE: std::sync::Mutex<Vec<(Lang, String, &'static [String])>> = std::sync::Mutex::new(Vec::new());
     let mut cache = CACHE.lock().unwrap();
-    if let Some((_, _, v)) = cache.iter().find(|(l, k, _)| *l == m.lang && *k == m.substituted_letters) {
+    if let Some((_, _, v)) = cache.iter().find(|(l, k, _)| *l == m.lang && *k == m.info.substituted_letters) {
         return v;
     }
-    let free = |s: &str| !s.chars().any(|c| m.substituted_letters.contains(c));
+    let free = |s: &str| !s.chars().any(|c| m.info.substituted_letters.contains(c));
     let out: Vec<String> = if m.lang == Lang::Glsl {
         short_names().iter().filter(|s| free(s)).cloned().collect()
     } else {
@@ -438,7 +439,7 @@ pub fn names_for(m: &Module) -> &'static [String] {
         out
     };
     let v: &'static [String] = Box::leak(out.into_boxed_slice());
-    cache.push((m.lang, m.substituted_letters.clone(), v));
+    cache.push((m.lang, m.info.substituted_letters.clone(), v));
     v
 }
 

@@ -4,6 +4,8 @@
 
 use crate::glsl::dec::Dec;
 use std::collections::HashMap;
+use std::ops::{Index, IndexMut};
+use std::sync::Arc;
 
 pub type Id = u32;
 
@@ -123,13 +125,84 @@ pub enum Node {
     Precision { precision: &'static str, ty: Id, section: Option<Section> },
 }
 
+/// The arena: the nodes in chunks that the copies of a module share until one of them writes. A
+/// copy costs one reference count, the first write to it the list of chunks and the chunk it
+/// falls in, so the size search copies its state for every candidate at next to nothing.
+#[derive(Clone, Debug, Default)]
+pub struct Nodes {
+    chunks: Arc<Vec<Arc<Vec<Node>>>>,
+}
+
+impl Nodes {
+    /// Nodes per chunk.
+    pub const CHUNK: usize = 64;
+
+    pub fn len(&self) -> usize {
+        self.chunks.last().map_or(0, |c| (self.chunks.len() - 1) * Nodes::CHUNK + c.len())
+    }
+    pub fn is_empty(&self) -> bool {
+        self.chunks.is_empty()
+    }
+    pub fn push(&mut self, n: Node) {
+        let chunks = Arc::make_mut(&mut self.chunks);
+        match chunks.last_mut().filter(|c| c.len() < Nodes::CHUNK) {
+            Some(c) => Arc::make_mut(c).push(n),
+            None => {
+                let mut c = Vec::with_capacity(Nodes::CHUNK);
+                c.push(n);
+                chunks.push(Arc::new(c));
+            }
+        }
+    }
+    /// The chunk a node is in (changed_chunks).
+    pub fn chunk_of(id: Id) -> usize {
+        id as usize / Nodes::CHUNK
+    }
+    /// Whether nothing was written to either since one was copied from the other.
+    pub fn same(&self, other: &Nodes) -> bool {
+        Arc::ptr_eq(&self.chunks, &other.chunks)
+    }
+    /// The chunks written to since one arena was copied from the other: as long as both exist, a
+    /// write to a chunk they share makes a copy of it.
+    pub fn changed_chunks<'a>(&'a self, other: &'a Nodes) -> impl Iterator<Item = usize> + 'a {
+        (0..self.chunks.len()).filter(|&k| !other.chunks.get(k).is_some_and(|c| Arc::ptr_eq(c, &self.chunks[k])))
+    }
+}
+
+impl Index<usize> for Nodes {
+    type Output = Node;
+    fn index(&self, i: usize) -> &Node {
+        &self.chunks[i / Nodes::CHUNK][i % Nodes::CHUNK]
+    }
+}
+
+impl IndexMut<usize> for Nodes {
+    fn index_mut(&mut self, i: usize) -> &mut Node {
+        &mut Arc::make_mut(&mut Arc::make_mut(&mut self.chunks)[i / Nodes::CHUNK])[i % Nodes::CHUNK]
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Module {
-    pub nodes: Vec<Node>,
+    pub nodes: Nodes,
     pub decls: Vec<Id>,
+    pub info: Arc<ModuleInfo>,
+    pub lang: Lang,
+    /// WGSL: print `if(c)`, `while(c)`, `switch(c)` with the optional parentheses
+    pub cond_parens: bool,
+    /// float literals with an exponent may print without one, a choice for the search
+    /// (manchego.yaml "opt.literal_spellings", default on)
+    pub literal_spellings: bool,
+    /// GLSL ES 3.00 (api: webgl2): bitwise operators, and loop conditions not limited to
+    /// `index op constant` (GLSL ES 1.00 Appendix A)
+    pub glsl_es3: bool,
+}
+
+/// What a module has besides its tree, shared by its copies (Arc::make_mut to change it).
+#[derive(Clone, Debug, Default)]
+pub struct ModuleInfo {
     /// The part names, indexed by Section (parse_program; empty for a module without parts).
     pub parts: Vec<String>,
-    pub lang: Lang,
     /// WGSL directives (`enable f16;`), as written, with their part: printed first.
     pub directives: Vec<(Section, String)>,
     /// Letters the script replaces in the shader text at run time (project "source.substituted_letters"):
@@ -144,14 +217,6 @@ pub struct Module {
     pub term_groups: Vec<Vec<Id>>,
     /// the shaders' name annotations (`x /*@keep*/`, `x /*@name q*/`)
     pub pins: Vec<crate::annotations::Pin>,
-    /// WGSL: print `if(c)`, `while(c)`, `switch(c)` with the optional parentheses
-    pub cond_parens: bool,
-    /// float literals with an exponent may print without one, a choice for the search
-    /// (manchego.yaml "opt.literal_spellings", default on)
-    pub literal_spellings: bool,
-    /// GLSL ES 3.00 (api: webgl2): bitwise operators, and loop conditions not limited to
-    /// `index op constant` (GLSL ES 1.00 Appendix A)
-    pub glsl_es3: bool,
 }
 
 impl Module {
@@ -277,18 +342,17 @@ impl Module {
         let mut map = HashMap::new();
         let decls: Vec<Id> = self.decls.iter().map(|&d| m.import_mapped(self, d, &mut map)).collect();
         m.decls = decls;
-        // a group whose nodes the rewrites dropped is dropped
-        m.term_groups = self
-            .term_groups
-            .iter()
-            .filter_map(|g| g.iter().map(|b| map.get(b).copied()).collect::<Option<Vec<Id>>>())
-            .collect();
-        m.parts = self.parts.clone();
+        m.info = self.info.clone();
+        if !self.info.term_groups.is_empty() {
+            // a group whose nodes the rewrites dropped is dropped
+            Arc::make_mut(&mut m.info).term_groups = self
+                .info
+                .term_groups
+                .iter()
+                .filter_map(|g| g.iter().map(|b| map.get(b).copied()).collect::<Option<Vec<Id>>>())
+                .collect();
+        }
         m.lang = self.lang;
-        m.directives = self.directives.clone();
-        m.substituted_letters = self.substituted_letters.clone();
-        m.script_names = self.script_names.clone();
-        m.pins = self.pins.clone();
         m.cond_parens = self.cond_parens;
         m.literal_spellings = self.literal_spellings;
         m.glsl_es3 = self.glsl_es3;

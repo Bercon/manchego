@@ -1,0 +1,177 @@
+//! The search at the final coding. The written file isn't the stream of Brotli's own encoder but a
+//! smaller coding of the same page, looked for at the end (crate::recode). Here a page and its
+//! coding are searched together: a candidate costs the bits of its parent's coding carried over to
+//! it (`Coded::follow`), several times faster than a Brotli call at quality 11, and closer to what
+//! the written file will be.
+//!
+//! The walks anneal: many short ones at once, in rounds, each round from the best few ends of the
+//! one before and cooler. The polish, with the same cost, comes before the first round and after
+//! the last.
+
+use crate::compress;
+use crate::recode::{self, Coded, Coding, Effort, Follower};
+use crate::search::optimizer::{announce_walks, run_walks, stopped, Checkpointed, CostFn, Options, Pool, Run};
+use crate::search::polish::polish;
+use crate::search::profile::{time, Step};
+use crate::search::state::SearchState;
+use crate::search::{page_key, PageCost, PageKey};
+use std::cell::{Cell, RefCell};
+use std::sync::Arc;
+use std::time::Instant;
+
+/// The rounds of walks, and how many of the best ends the next round goes on from.
+const ROUNDS: usize = 4;
+const KEPT: usize = 8;
+/// The steps of a round when there is no end to them.
+const ENDLESS_STEPS: usize = 5_000;
+/// The temperature in bits at the start and the end of the first round's walks; each round's is
+/// half the one's before.
+const HEAT: (f64, f64) = (8.0, 0.5);
+/// The share of the walks' moves drawn from the polish's: its single changes, its wide moves.
+const POLISH_MOVES: (f64, f64) = (0.15, 0.15);
+/// The windows of the page parsed again by a move that left the page as it was.
+const REFINE: usize = 10;
+
+/// The bits of the page as its parent's coding carried over says it. The state a search with it
+/// starts from needs its coding set (`with_coding`).
+pub struct CodedCost {
+    pub page: Arc<PageCost>,
+}
+
+std::thread_local! {
+    /// the seed of the candidate this thread costs, for the changes of its coding
+    static CANDIDATE_SEED: Cell<u64> = const { Cell::new(0) };
+    static FOLLOWER: RefCell<Follower> = RefCell::default();
+}
+
+/// Sets the seed of the candidate this thread costs next.
+pub fn set_candidate_seed(seed: u64) {
+    CANDIDATE_SEED.with(|s| s.set(seed));
+}
+
+/// The cost of `state` whose page is `data`, by its parent's coding (the state's) carried over.
+fn follow_cost(state: &mut SearchState, data: Vec<u8>, key: PageKey) -> usize {
+    state.page_key = Some(key);
+    let mut coded = state.coded.take().expect("a coding to start from");
+    if coded.data != data {
+        coded = Arc::new(time(Step::Follow, || FOLLOWER.with_borrow_mut(|f| coded.follow(data, f))));
+    }
+    let bits = coded.bits;
+    state.coded = Some(coded);
+    compress::cost_of_bits(bits as usize)
+}
+
+impl CostFn for CodedCost {
+    fn cost(&self, state: &mut SearchState) -> usize {
+        let data = self.page.page(state);
+        let key = time(Step::Key, || page_key(&data));
+        follow_cost(state, data, key)
+    }
+    /// A move that leaves the page as it was makes a change of the coding alone.
+    fn cost_if_changed(&self, state: &mut SearchState, parent: Option<PageKey>) -> Option<usize> {
+        let data = self.page.page(state);
+        let key = time(Step::Key, || page_key(&data));
+        if Some(key) != parent {
+            return Some(follow_cost(state, data, key));
+        }
+        let coded = state.coded.take().expect("a coding to start from");
+        let seed = CANDIDATE_SEED.with(Cell::get);
+        let next = time(Step::Refine, || FOLLOWER.with_borrow_mut(|f| coded.refine(seed, REFINE, f)));
+        let bits = next.bits;
+        state.page_key = Some(key);
+        state.coded = Some(Arc::new(next));
+        Some(compress::cost_of_bits(bits as usize))
+    }
+}
+
+/// The state with a coding of its page: the encoder's own, improved.
+fn with_coding(mut state: SearchState, page: &PageCost, effort: Effort) -> SearchState {
+    let data = page.page(&mut state);
+    let first = recode::read(&compress::smallest_stream(&data), &data).unwrap_or_else(Coding::plain);
+    let coding = recode::improve(&recode::Page::new(&data), &[first], effort);
+    state.coded = Some(Arc::new(Coded::new(&data, coding, &mut Follower::default())));
+    state
+}
+
+/// The search from `start`, in bits (compress::cost_of_bits): `o.steps` a walk in all, over the
+/// rounds; 0: the rounds over and over until Ctrl+C. With `polish_only` there are no walks. The
+/// best state has its coding. A seed gives the same search on any number of threads, for the same
+/// number of walks.
+pub fn search(start: SearchState, page: Arc<PageCost>, o: &Options, polish_only: bool) -> (Run, Coding) {
+    let began = Instant::now();
+    let cost = Arc::new(CodedCost { page: page.clone() });
+    // the walks go on improving the first coding
+    let effort = Effort { steps: (4 * o.steps).clamp(4_000, 40_000), ..Effort::default() };
+    let mut state = with_coding(start, &page, effort);
+    state.polish_moves = POLISH_MOVES;
+    let first = cost.cost(&mut state);
+    let mut best = polish(&mut state, cost.as_ref(), o.threads, true);
+    crate::note!("Coded search: {} bits at its first coding, {} polished", first, best);
+    let mut found = Run { best: state.clone(), best_cost: best, history: vec![(0, first, first)], times: vec![0.0], steps: 0, seconds: 0.0, checkpoints: vec![] };
+    found.log(0, best, best, began);
+    let mut starts = vec![state];
+    let endless = o.steps == 0;
+    let per_round = if endless { ENDLESS_STEPS } else { o.steps.div_ceil(ROUNDS) };
+    if !polish_only {
+        announce_walks(o);
+    }
+    for round in 0.. {
+        if stopped() || polish_only || (!endless && round == ROUNDS) {
+            break;
+        }
+        let cooler = 0.5f64.powi((round % ROUNDS) as i32);
+        let so = Options {
+            steps: per_round,
+            seed: o.seed.wrapping_add((round as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)),
+            heat: Some((HEAT.0 * cooler, HEAT.1 * cooler)),
+            // a page left as it was is a change of the coding
+            remutate: 0,
+            early_stop: 0,
+            restart: 0,
+            checkpoints: false,
+            rounds: Some((found.steps, o.steps)),
+            ..o.clone()
+        };
+        let pool_of = |threads: usize| Pool::new(threads, cost.clone(), so.remutate);
+        let (runs, winner) = run_walks(&starts, &so, &pool_of);
+        let at = began.elapsed().as_secs_f64() - runs[winner].seconds;
+        for (&(step, b, now), t) in runs[winner].history.iter().zip(&runs[winner].times).skip(1) {
+            found.history.push((found.steps + step, b.min(best), now));
+            found.times.push(at + t);
+        }
+        found.steps += runs[winner].steps;
+        let mut order: Vec<usize> = (0..runs.len()).collect();
+        order.sort_by_key(|&i| (runs[i].best_cost, i));
+        order.truncate(KEPT);
+        crate::note!("Round {}: {} to {} bits, {} the median", round + 1, runs[order[0]].best_cost, runs.iter().map(|r| r.best_cost).max().unwrap(), median(&runs));
+        starts = order.iter().map(|&i| runs[i].best.clone()).collect();
+        best = best.min(runs[winner].best_cost);
+        if o.checkpoints {
+            found.checkpoints.push(checkpoint(&found, &starts[0], &page, began));
+        }
+    }
+    let mut state = starts.swap_remove(0);
+    best = polish(&mut state, cost.as_ref(), o.threads, true);
+    found.log(found.steps, best, best, began);
+    found.seconds = began.elapsed().as_secs_f64();
+    if o.checkpoints {
+        found.checkpoints.push(checkpoint(&found, &state, &page, began));
+    }
+    (found.best, found.best_cost) = (state, best);
+    let coding = found.best.coded.as_ref().unwrap().coding.clone();
+    (found, coding)
+}
+
+fn median(runs: &[Run]) -> usize {
+    let mut costs: Vec<usize> = runs.iter().map(|r| r.best_cost).collect();
+    costs.sort_unstable();
+    costs[costs.len() / 2]
+}
+
+/// The state for a checkpoint, with its cost at Brotli's own coding: a checkpoint has no coding, and
+/// its reader checks that cost.
+fn checkpoint(found: &Run, state: &SearchState, page: &PageCost, began: Instant) -> Checkpointed {
+    let mut state = state.clone();
+    let cost = page.cost(&mut state);
+    (found.steps, began.elapsed().as_secs_f64(), cost, state.clone(), (cost, state))
+}

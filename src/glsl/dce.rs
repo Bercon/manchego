@@ -565,7 +565,7 @@ impl Pass {
         let mut reached: HashSet<String> = HashSet::new();
         // roots: the entry points and the names the script uses (`$name`s)
         let mut todo: Vec<Id> =
-            order.iter().filter(|n| is_entry(n) || m.script_names.contains(n)).map(|n| names[n]).collect();
+            order.iter().filter(|n| is_entry(n) || m.info.script_names.contains(n)).map(|n| names[n]).collect();
         while let Some(d) = todo.pop() {
             let name = m.name(d).unwrap().to_string();
             if reached.contains(&name) {

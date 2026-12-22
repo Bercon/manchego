@@ -3,7 +3,7 @@
 //! change the output, `MANCHEGO_BLESS=1 cargo test --release --test examples` rewrites them.
 
 use manchego::build::{build, Options};
-use manchego::project::Project;
+use manchego::project::{Project, SearchCost};
 use manchego::search::optimizer::Options as SearchOptions;
 use std::path::PathBuf;
 
@@ -49,6 +49,25 @@ fn no_search() -> Options {
     Options { no_search: true, log_passes: false, search: SearchOptions { threads: 4, ..SearchOptions::default() }, ..Options::default() }
 }
 
+/// A search at Brotli's own cost (search.cost brotli), quiet.
+fn brotli_search(steps: usize, queue: usize) -> Options {
+    let mut o = no_search();
+    o.no_search = false;
+    o.cost = SearchCost::Brotli;
+    o.search.steps = steps;
+    o.search.queue_length = queue;
+    o.search.progress = false;
+    o
+}
+
+/// A search at the final coding (search.cost coded), quiet.
+fn coded_search(steps: usize, walks: usize) -> Options {
+    let mut o = brotli_search(steps, 1);
+    o.cost = SearchCost::Coded;
+    o.search.walks = walks;
+    o
+}
+
 macro_rules! examples {
     ($($name:ident),*) => {$(
         #[test]
@@ -64,16 +83,50 @@ examples!(core_critical, feenikslintu, fluid_dynamics_101, highway_4k, incendium
 /// at a fixed step count.
 #[test]
 fn minimal_search() {
-    let mut o = no_search();
-    o.no_search = false;
-    o.search.steps = 60;
-    o.search.queue_length = 4;
-    o.search.progress = false;
+    let mut o = brotli_search(60, 4);
     let safe = [("output.bootstrap", "cmd_safe_if")];
     check_with("minimal", "minimal_search", &o, &safe);
     // the cost cache gives exactly Brotli's sizes: the same search without it
     o.cost_cache = false;
     check_with("minimal", "minimal_search", &o, &safe);
+}
+
+/// The search at the final coding: the same page and .cmd for a seed and a number of walks,
+/// whatever the threads, and no bigger than the search at Brotli's cost with the same steps.
+#[test]
+fn minimal_coded_search() {
+    let mut o = coded_search(400, 3);
+    check("minimal", "minimal_coded_search", &o);
+    o.search.threads = 1;
+    check("minimal", "minimal_coded_search", &o);
+    let project = Project::load(&root().join("examples/minimal/manchego.yaml")).unwrap();
+    let out = build(&project, &o).unwrap();
+    let mut b = brotli_search(400, 4);
+    b.search.walks = 3;
+    let brotli = build(&project, &b).unwrap();
+    assert!(out.entry.len() <= brotli.entry.len(), "{} at the final coding, {} at Brotli's", out.entry.len(), brotli.entry.len());
+}
+
+/// Its checkpoints: the best state after every round and at the end, which a search starts from
+/// again; without walks they are polished.
+#[test]
+fn minimal_coded_checkpoints() {
+    let project = Project::load(&root().join("examples/minimal/manchego.yaml")).unwrap();
+    let dir = std::env::temp_dir().join(format!("manchego_coded_checkpoints_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut o = coded_search(40, 2);
+    o.checkpoints = Some(dir.clone());
+    let all = build(&project, &o).unwrap();
+    assert!(dir.join("step_10.json").is_file() && dir.join("step_40.json").is_file());
+    o.checkpoints = None;
+    o.resume = Some(dir.join("step_40.json"));
+    o.polish_only = true;
+    let polished = build(&project, &o).unwrap();
+    assert!(polished.entry.len() <= all.entry.len() + 4, "{} from the last checkpoint, {}", polished.entry.len(), all.entry.len());
+    o.resume = Some(dir.join("step_10.json"));
+    o.polish_only = false;
+    build(&project, &o).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Walks: the build with three walks writes the winning walk's page, which that walk alone
@@ -83,13 +136,9 @@ fn minimal_search() {
 fn minimal_walks() {
     let project = Project::load(&root().join("examples/minimal/manchego.yaml")).unwrap();
     for wide in [false, true] {
-        let mut o = no_search();
-        o.no_search = false;
-        o.search.steps = 40;
-        o.search.queue_length = 2;
+        let mut o = brotli_search(40, 2);
         o.search.seed = 5;
         o.search.walks = 3;
-        o.search.progress = false;
         o.search.wide_polish = wide;
         walks_rebuild(&project, &o);
     }
@@ -101,11 +150,7 @@ fn minimal_walks() {
 #[test]
 fn minimal_early_stop() {
     let project = Project::load(&root().join("examples/minimal/manchego.yaml")).unwrap();
-    let mut o = no_search();
-    o.no_search = false;
-    o.search.steps = 200;
-    o.search.queue_length = 4;
-    o.search.progress = false;
+    let mut o = brotli_search(200, 4);
     o.search.early_stop = 2;
     let page = build(&project, &o).unwrap().page;
     assert!(build(&project, &o).unwrap().page == page, "the same page again");
@@ -136,12 +181,8 @@ fn minimal_checkpoints() {
     let project = Project::load(&root().join("examples/minimal/manchego.yaml")).unwrap();
     let dir = std::env::temp_dir().join(format!("manchego_checkpoints_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let mut o = no_search();
-    o.no_search = false;
-    o.search.steps = 40;
-    o.search.queue_length = 2;
+    let mut o = brotli_search(40, 2);
     o.search.walks = 2;
-    o.search.progress = false;
     o.search.checkpoint_every = 20;
     o.checkpoints = Some(dir.clone());
     let all = build(&project, &o).unwrap();
@@ -162,12 +203,8 @@ fn minimal_checkpoints() {
 #[test]
 fn minimal_remutate() {
     let project = Project::load(&root().join("examples/minimal/manchego.yaml")).unwrap();
-    let mut o = no_search();
-    o.no_search = false;
-    o.search.steps = 40;
-    o.search.queue_length = 4;
+    let mut o = brotli_search(40, 4);
     o.search.remutate = 0;
-    o.search.progress = false;
     let a = build(&project, &o).unwrap();
     assert_eq!(build(&project, &o).unwrap().page, a.page);
 }
@@ -213,33 +250,39 @@ fn minimal_annotated_search() {
     project.keep_short_names = true;
     project.aliases.mode = manchego::page::AliasMode::Unique;
     project.aliases.letters = manchego::page::AliasLetters::Three;
-    let mut o = no_search();
-    o.no_search = false;
-    o.search.steps = 80;
-    o.search.queue_length = 4;
-    o.search.progress = false;
-    let out = build(&project, &o).unwrap();
-    let page = String::from_utf8(out.page.clone()).unwrap();
-    assert!(page.contains("lick") && !page.contains("#reorder") && !page.contains("/*@") && !page.contains(";;"), "{page}");
-    // the same build again: deterministic
-    assert_eq!(build(&project, &o).unwrap().page, out.page);
+    for o in [brotli_search(80, 4), coded_search(200, 2)] {
+        let out = build(&project, &o).unwrap();
+        let page = String::from_utf8(out.page.clone()).unwrap();
+        assert!(page.contains("lick") && !page.contains("#reorder") && !page.contains("/*@") && !page.contains(";;"), "{page}");
+        // the same build again: deterministic
+        assert_eq!(build(&project, &o).unwrap().page, out.page);
+    }
 }
 
-/// A short search on two more examples (conditions, operands, more functions): the moves the
-/// minimal one lacks; never bigger than the `--no-search` build.
-#[test]
-fn short_searches() {
-    for example in ["kornell_box", "fluid_dynamics_101", "feenikslintu"] {
-        let project = Project::load(&root().join("examples").join(example).join("manchego.yaml")).unwrap();
-        let mut o = no_search();
-        o.no_search = false;
-        o.search.steps = 40;
-        o.search.queue_length = 4;
-        o.search.progress = false;
+/// A short search on three more examples (conditions, operands, more functions): the moves the
+/// minimal one lacks; never bigger than the `--no-search` build. A test each, to run at once.
+fn short_searches(example: &str) {
+    let project = Project::load(&root().join("examples").join(example).join("manchego.yaml")).unwrap();
+    let base = build(&project, &no_search()).unwrap();
+    for o in [brotli_search(40, 4), coded_search(40, 4)] {
         let out = build(&project, &o).unwrap_or_else(|e| panic!("{example}: {e}"));
-        let base = build(&project, &no_search()).unwrap();
         assert!(out.entry.len() <= base.entry.len() + 4, "{example}: {} > {}", out.entry.len(), base.entry.len());
     }
+}
+
+#[test]
+fn short_searches_kornell_box() {
+    short_searches("kornell_box");
+}
+
+#[test]
+fn short_searches_fluid_dynamics_101() {
+    short_searches("fluid_dynamics_101");
+}
+
+#[test]
+fn short_searches_feenikslintu() {
+    short_searches("feenikslintu");
 }
 
 /// The shader names kept (the `rename` pass skipped) and the name moves with it.

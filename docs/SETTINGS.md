@@ -40,7 +40,7 @@ A typo is an error, never a silent default.
 
 **Determinism.** A build is a function of its inputs and its settings, `search.seed` among them. The thread count changes only the speed: candidates are taken in queue order. The default walk count follows the threads, so the rebuild command records the walks a run had.
 
-**The rebuild command.** `<name>_report.html` records the command line, which reruns the winning walk alone (`--seed K --walks 1`). It leaves out the project file (run it in the project's folder), `--output.dir`, the export, `--clean`, `--quiet`, `--verbose` and `--debug`. A rebuild with the same sources and that command gives the same file.
+**The rebuild command.** `<name>_report.html` records the command line, with the walks the run had (with `search.cost: brotli` it reruns the winning walk alone, `--seed K --walks 1`). It leaves out the project file (run it in the project's folder), `--output.dir`, the export, `--clean`, `--quiet`, `--verbose` and `--debug`. A rebuild with the same sources and that command gives the same file.
 
 **Threads.** When `search.walks`, `search.queue` or `search.threads` is set (in the file or on the command line) and walks × queue isn't the machine's thread count, the build warns: some threads idle, or the walks share them. The defaults use every thread they can.
 
@@ -68,7 +68,7 @@ Short for `--search.steps 0`: no search and no polish. Names are ranked by use, 
 
 ### `--polish`, `--no-polish`
 
-Short for `--search.polish wide` and `--search.polish quick`: the wide polish, or the quick one only ([search.polish](#searchpolish)). By default the polish is wide from 100k steps. Errors with `--no-search`, and with each other.
+Short for `--search.polish wide` and `--search.polish quick`: the wide polish, or the quick one only ([search.polish](#searchpolish)). Only with [`search.cost: brotli`](#searchcost), where the polish is wide from 100k steps by default; the default search always ends with the wide polish. Errors with `--no-search`, and with each other.
 
 ### `--seed N`, `--walks N`, `--queue N`, `--threads N`
 
@@ -423,34 +423,42 @@ Higher values are slower per step and may compress better. The defaults beat sto
 
 ## search
 
-The build runs the passes, then the search: independent walks at once, each from the same start on a seed of its own, then the polish of the smallest (with the wide polish, of the three smallest). It writes the smallest polished page. Each walk is DLAS (diversified late acceptance search, history 5), as in [pakettic](https://github.com/vsariola/pakettic). [EXPERIMENTS.md](EXPERIMENTS.md#search-algorithms) covers what was tried and removed (LAHC, annealing, chains, tempering, adaptive and uniform moves, and more).
+The build runs the passes, then the search: many walks at once, in rounds, each round from the best pages of the one before, with a polish before the first and after the last ([INTERNALS.md](INTERNALS.md#the-build)). It writes the smallest page.
 
 Ctrl+C during the search stops every walk; the build then polishes and writes the best state so far, with a warning that the command doesn't give that page again. A second Ctrl+C quits at once.
 
+### `search.cost`
+
+Default `coded`. What a candidate page costs:
+
+- `coded`: the bits of its final coding. The written file isn't the stream Brotli's own encoder makes but a smaller one, looked for at the end ([BROTLI.md](BROTLI.md#the-written-files-own-coding)). Each state of the search keeps the coding of its page, and a candidate's is its parent's, carried over. That is several times faster than a Brotli call and closer to the written file.
+- `brotli`: a Brotli call at quality 11 per candidate, the search of earlier versions: independent DLAS walks (diversified late acceptance search, history 5), as in [pakettic](https://github.com/vsariola/pakettic), then the polish of the smallest. The written file still gets its final coding.
+
+[EXPERIMENTS.md](EXPERIMENTS.md#searching-at-the-final-coding-december-2026) compares the two, and [Search algorithms](EXPERIMENTS.md#search-algorithms) covers what was tried and removed. The settings below marked *brotli only* change nothing with `coded`; the build warns when one is set.
+
 ### `search.steps`
 
-Default `20k`. A walk's steps (a step is one candidate taken): `20000`, `20k`, `1.5m`, or `inf`, until Ctrl+C. `0` is no search (`--no-search`). The walks run at once, so the time is about that of one walk: from about 2 000 steps/s per walk for a 4K intro to tens of thousands for the minimal example.
+Default `20k`. A walk's steps in all its rounds (a step is one candidate taken): `20000`, `20k`, `1.5m`, or `inf`, until Ctrl+C. `0` is no search (`--no-search`). The walks run at once, so the time is about that of one walk: on 32 threads about 2 000 steps a second for a 4K intro, 5 000 for a 1K one (with `cost: brotli`, a few hundred).
 
-Use a few thousand for a quick look while working on the intro, the default for a good build, and millions for the release. Up to 50k, the default `queue: auto` gives half as many walks of more steps each, in about the same time ([search.queue](#searchqueue)). Depth pays: on INCENDIUM one walk of 80 000 steps averaged 3966 bytes, while the best of eight walks of 10 000 came to 3976–3979 ([EXPERIMENTS.md](EXPERIMENTS.md)). Command line: `--steps`.
+Use a few thousand for a quick look while working on the intro, the default for a good build, and more for the release. Command line: `--steps`.
 
 ### `search.seed`
 
-Default `0`. The base seed: walk i searches on seed + i. The same seed, inputs and settings give the same file. Command line: `--seed`.
+Default `0`. The base seed: every walk has a seed of its own, made from it. The same seed, inputs and settings give the same file. Command line: `--seed`.
 
 ### `search.walks`
 
-Default unset: threads / queue (8 on 32 threads, 4 with the short builds' queue 8), at least 1. The searches run at once:
-- walk i runs on seed + i;
-- each walk has its own `queue` candidates in flight, and threads / walks threads;
-- the smallest result wins, and the build prints every walk's size.
+Default unset: one a thread (threads / [queue](#searchqueue)). The walks at once in a round. More walks find a smaller page and take more machine time. The count changes the result, so the rebuild command records it, and a machine with fewer threads gives the same page, only later. Command line: `--walks`.
 
-A walk gives the same page alone as among others. So the report's rebuild command is the winning walk alone (`--seed K --walks 1`), which rebuilds the page at a fraction of the cost on any machine. `walks: 1` is one search on `seed`. Command line: `--walks`.
+With `cost: brotli` the walks are independent: walk i runs on seed + i with its own `queue` candidates in flight and threads / walks threads, the smallest result wins, and the build prints every walk's size. A walk gives the same page alone as among others, so there the rebuild command is the winning walk alone (`--seed K --walks 1`), a fraction of the cost on any machine.
 
 ### `search.queue`
 
-Default `auto`. A walk's candidates in flight. Each candidate is a mutation of the walk's state when it was queued, and candidates are taken in queue order. A longer queue keeps more threads busy but mutates staler states. Per step, queue 4 beats 8 and 32, and 1 is about the same as 4 ([EXPERIMENTS.md](EXPERIMENTS.md)). Changes the result. Command line: `--queue`.
+Default `auto`. A walk's candidates in flight. Each candidate is a mutation of the walk's state when it was queued, and candidates are taken in queue order. A longer queue keeps more threads busy but mutates staler states. Changes the result. Command line: `--queue`.
 
-`auto` is `8` for a build of 50k steps or fewer, and its walks make 1.85 times the steps asked plus 15k (52k for 20k; at most 10 times): with the default walks (threads / queue) that is half as many walks, each deeper, in about the time of the queue-4 build (over the examples together; one page can take from about 0.8 to 1.6 times as long). The build prints when it chose this; `--queue 4` gives the queue-4 build. On fresh builds of the nine examples (three seeds), `auto` came to 241 bytes smaller in total than `--queue 4` at 5k steps in 1.06× the time, 117 smaller at 20k and level at 50k (12 smaller), both in 0.99×; at 200k steps the same trade lost 74 bytes, and the checkpoints put the crossing at about 50–60k steps ([EXPERIMENTS.md](EXPERIMENTS.md#re-measured-on-todays-search-december-2026)). The other settings that follow the steps (the wide polish, the mildest ascent's moves) go by the steps asked, not the walks' own. A resumed build (`--resume`) keeps queue 4, as its checkpoint's walks were made with.
+With `cost: coded`, `auto` is `1`: a walk a thread. Fewer and longer walks at queue 8 end level at the same time.
+
+With `cost: brotli`, queue 4 beats 8 and 32 per step, and 1 is about the same as 4 ([EXPERIMENTS.md](EXPERIMENTS.md)). There `auto` is `8` for a build of 50k steps or fewer, and its walks make 1.85 times the steps asked plus 15k (52k for 20k; at most 10 times): with the default walks (threads / queue) that is half as many walks, each deeper, in about the time of the queue-4 build (over the examples together; one page can take from about 0.8 to 1.6 times as long). The build prints when it chose this; `--queue 4` gives the queue-4 build. On fresh builds of the nine examples (three seeds), `auto` came to 241 bytes smaller in total than `--queue 4` at 5k steps in 1.06× the time, 117 smaller at 20k and level at 50k (12 smaller), both in 0.99×; at 200k steps the same trade lost 74 bytes, and the checkpoints put the crossing at about 50–60k steps ([EXPERIMENTS.md](EXPERIMENTS.md#re-measured-on-todays-search-december-2026)). The other settings that follow the steps (the wide polish, the mildest ascent's moves) go by the steps asked, not the walks' own. A resumed build (`--resume`) keeps queue 4, as its checkpoint's walks were made with.
 
 ### `search.threads`
 
@@ -458,7 +466,7 @@ Default unset: all hardware threads. The worker threads, shared out among the wa
 
 ### `search.polish`
 
-Default `auto`: `wide` when the walks make 100k steps or more (or `inf`), else `quick`; the build log says when it chose `wide`. The polish after the walks:
+*brotli only*: the search at the final coding always ends with the wide polish, which takes it a few seconds. Default `auto`: `wide` when the walks make 100k steps or more (or `inf`), else `quick`; the build log says when it chose `wide`. The polish after the walks:
 - `quick`: the smallest walk's end, with every single change (operand order, alternatives, comma bodies, swizzle letters, alias choice) until none helps.
 - `wide`: after that, also every pair swap of the names and orders and every relocation ([opt.skip_moves](#optskip_moves)). It does this on the three smallest walks and keeps the smallest. A 20 000-step walk tries only a few of these moves from where it ends.
 
@@ -466,19 +474,19 @@ On the nine examples at the default steps (seed 0), `wide` came to 111 bytes sma
 
 ### `search.mildest_ascent`
 
-Default unset: 10 after the quick polish, 20 after the wide one; `0` turns it off. After the polish, a step uphill and down again. The polish ends where no single change helps. Of the single changes its last round tried, the 10 (or 20) that worsen the page least are each made alone, and each is followed by the quick polish: first with the changed part held, then everything. The smallest result is kept when it beats the polish; otherwise the polish's page stays. It is deterministic, so the rebuild command gives the same page.
+*brotli only*. Default unset: 10 after the quick polish, 20 after the wide one; `0` turns it off. After the polish, a step uphill and down again. The polish ends where no single change helps. Of the single changes its last round tried, the 10 (or 20) that worsen the page least are each made alone, and each is followed by the quick polish: first with the changed part held, then everything. The smallest result is kept when it beats the polish; otherwise the polish's page stays. It is deterministic, so the rebuild command gives the same page.
 
 From the polished 200k-step builds of the nine examples (three seeds) it took 29 bytes off the 27 pages: smaller on 9, the same on 18, bigger on none, at about a fifth more polish time. On fresh 20k builds (three seeds) it took off 5 bytes (smaller on 8, bigger on 1) at 6% more build time. With the wide polish 20 moves are the default: on 54 polished 200k pages (two sets of checkpoints, three seeds each) they took 19 bytes more off than 10 (smaller on 10, bigger on none) for about 5 s more a build, under 1% of a 200k build ([EXPERIMENTS.md](EXPERIMENTS.md)). The build log lists the moves and their costs.
 
 ### `search.early_stop`
 
-Default `8`; `0` turns it off. A candidate's Brotli call stops after the first of its three parse passes when the cost it predicts is this many bits above what the walk would accept (in the polish, above the best so far). The prediction is the parent's cost plus the difference of the two pages' pass-1 estimates. A stopped candidate is rejected, as it almost always would be anyway, and the walk goes on to the next.
+*brotli only*. Default `8`; `0` turns it off. A candidate's Brotli call stops after the first of its three parse passes when the cost it predicts is this many bits above what the walk would accept (in the polish, above the best so far). The prediction is the parent's cost plus the difference of the two pages' pass-1 estimates. A stopped candidate is rejected, as it almost always would be anyway, and the walk goes on to the next.
 
 It changes the result, slightly: a few accepted moves are lost, about 1 in 100 early in a build and under 1 in 1000 later. On fresh 10k builds of seven examples (two seeds), 8 bits took 28% off the build time, 16 bits 20% and 24 bits 15%, and at the same steps every margin's pages were as small as without it (the differences within the noise). The polish and the mildest ascent stop candidates too ([EXPERIMENTS.md](EXPERIMENTS.md#build-speed)). Command line: `--search.early_stop N`.
 
 ## experimental
 
-Search features that are off by default: promising, but not proven to pay. They work within each walk. [EXPERIMENTS.md](EXPERIMENTS.md#search-algorithms) describes how they did, beside the features that lost.
+Search features that are off by default: promising, but not proven to pay. They work within each walk, and only with [`search.cost: brotli`](#searchcost). [EXPERIMENTS.md](EXPERIMENTS.md#search-algorithms) describes how they did, beside the features that lost.
 
 ### `experimental.restart`, `experimental.strains`, `experimental.strain_share`
 
@@ -615,6 +623,7 @@ One token has one value. When the shaders and the script need different values, 
 | `opt.webgl_aliases.mode`, `.letters`, `.loop_var`, `.candidates` | `chrome_firefox`, `2`, `j`, `6` | [opt](#optwebgl_aliases) |
 | `brotli.zopfli_passes`, `.zopfli_candidates`, `.refine_iterations` | `3`, `5`, `1000` | [brotli](#brotli) |
 | `brotli.splitter_rounds`, `.splitter_seed`, `.keep_best_pass`, `.zopfli_damping`, `.context_literal_costs`, `.context_map_search` | `3`, `7`, `false`, `0`, `false`, `0` | [brotli](#brotli) |
+| `search.cost` | `coded` | [search](#searchcost) |
 | `search.steps` (`--steps`, `--no-search`) | `20k` | [search](#searchsteps) |
 | `search.seed` (`--seed`) | `0` | [search](#searchseed) |
 | `search.walks` (`--walks`) | threads / queue | [search](#searchwalks) |

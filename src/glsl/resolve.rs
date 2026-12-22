@@ -233,7 +233,7 @@ impl<'m> Resolver<'m> {
         if at == cur || at.is_common() {
             return Ok(());
         }
-        let part = |x: Section| self.m.parts.get(x.0 as usize).cloned().unwrap_or_else(|| format!("part {}", x.0));
+        let part = |x: Section| self.m.info.parts.get(x.0 as usize).cloned().unwrap_or_else(|| format!("part {}", x.0));
         Err(format!("'{}' is declared in {} but used in {}: a part sees only common's declarations and its own", self.module_syms[s].name, part(at), part(cur)))
     }
 
@@ -256,7 +256,7 @@ impl<'m> Resolver<'m> {
                 self.used.insert(s);
                 return Ok(());
             }
-            let substituted = name.len() == 1 && self.m.substituted_letters.contains(name);
+            let substituted = name.len() == 1 && self.m.info.substituted_letters.contains(name);
             if !(name.is_empty() || name.contains('<') || substituted || crate::wgsl::names::is_taken(name)) {
                 return Err(format!("WGSL: '{name}' is not declared"));
             }
@@ -266,7 +266,7 @@ impl<'m> Resolver<'m> {
             self.same_part(s)?;
             self.module_syms[s].nodes.push(node);
             self.used.insert(s);
-        } else if !is_taken(name) && !name.contains('[') && !(name.len() == 1 && self.m.substituted_letters.contains(name)) {
+        } else if !is_taken(name) && !name.contains('[') && !(name.len() == 1 && self.m.info.substituted_letters.contains(name)) {
             // (an array uniform's type, `vec2[8]`: a builtin element type, nothing to resolve)
             return Err(format!("GLSL: '{name}' is not declared (before its use)"));
         }

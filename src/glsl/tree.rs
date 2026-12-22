@@ -382,7 +382,7 @@ impl Concrete {
             Node::Ident { name } => {
                 !matches!(name.as_str(), "true" | "false")
                     && !self.consts.contains(name.as_str())
-                    && !(name.len() == 1 && m.substituted_letters.contains(name.as_str()))
+                    && !(name.len() == 1 && m.info.substituted_letters.contains(name.as_str()))
             }
             Node::Call { callee, .. } => self.funcs.contains(m.type_name(*callee)),
             _ => false,

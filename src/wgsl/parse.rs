@@ -328,7 +328,7 @@ impl<'a> Parser<'a> {
             self.i += 1;
             let mut t = crate::glsl::print::join(&text);
             t.push(';');
-            self.m.directives.push((Section(0), t));
+            std::sync::Arc::make_mut(&mut self.m.info).directives.push((Section(0), t));
         }
         while self.peek(0).kind != Kind::Eof {
             if self.accept(";") {

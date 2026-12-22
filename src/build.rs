@@ -10,9 +10,9 @@ use crate::glsl::parse::{is_io, Result};
 use crate::glsl::program::{names_for, split_program, PrintMode};
 use crate::page::{self, alias_candidates, alias_key, alias_loop, best_aliases, build_page, build_page_with, AliasMode, Aliases, JsNames, PageTemplate};
 use crate::plot::search_plot;
-use crate::project::Project;
+use crate::project::{Project, Queue, SearchCost};
 use crate::report::{StatInfo, StatItem};
-use crate::search::optimizer::{run_walks, CostFn, Options as SearchOptions, Pool, Run};
+use crate::search::optimizer::{announce_walks, run_walks, CostFn, Options as SearchOptions, Pool, Run};
 use crate::search::polish::{mildest_ascent, polish_last};
 use crate::search::state::{MoveKind, SearchState};
 use crate::search::{CostCache, PageCost};
@@ -38,6 +38,8 @@ pub struct Options {
     pub polish_only: bool,
     /// `--debug walks`: print every walk's final cost (bits) and steps, for tools/arms_bench.py
     pub walk_costs: bool,
+    /// what a candidate costs (search.cost)
+    pub cost: SearchCost,
     pub search: SearchOptions,
     /// the options the build was run with that matter to a rebuild (for report.html): the command
     /// line without the project file, the output folder and the export's options
@@ -55,6 +57,7 @@ impl Default for Options {
             resume: None,
             polish_only: false,
             walk_costs: false,
+            cost: SearchCost::Coded,
             search: SearchOptions::default(),
             command: Vec::new(),
         }
@@ -103,7 +106,7 @@ fn pin_names(state: &mut SearchState, project: &Project, script: &[(String, Stri
     let mut names = project.names.clone();
     let mut kept = HashSet::new();
     let short = names_for(&state.module);
-    for pin in &state.module.pins {
+    for pin in &state.module.info.pins {
         if let Some((_, to)) = project.names.iter().find(|(from, _)| *from == pin.name) {
             let note = match &pin.to {
                 Some(p) => format!("/*@NAME {p}*/"),
@@ -179,13 +182,15 @@ pub struct Searched {
     pub walk: Option<u64>,
     /// stopped by Ctrl+C: the command doesn't give this result again
     pub stopped: bool,
+    /// the coding of the page the search ended with (search.cost coded), for the written file
+    coding: Option<crate::recode::Coding>,
 }
 
 /// What every search from one start shares: the alias letter choices, the page templates and
 /// the start state (its script names, kept names and local groups set up).
 pub struct SearchSetup {
     choices: Vec<Aliases>,
-    cost: Arc<PageCost>,
+    pub(crate) cost: Arc<PageCost>,
     pub start: SearchState,
 }
 
@@ -259,7 +264,7 @@ pub fn setup_search(mut state: SearchState, src: &page::PageSources, rename: boo
         starts.push(("per function", flat));
         if clone_names {
             let mut c = state.clone();
-            c.local_groups = crate::search::clones::clone_groups(&state, None);
+            c.local_groups = Arc::new(crate::search::clones::clone_groups(&state, None));
             starts.push(("by clones", c));
         }
         let costs: Vec<usize> = crate::search::optimizer::par_map(&starts, starts.len(), |(_, s)| cost.cost(&mut s.clone()));
@@ -293,7 +298,7 @@ pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o:
         crate::search::profile::enable();
     }
     let pool_of = |threads: usize| Pool::new(threads, search_cost.clone(), o.search.remutate);
-    if let Some(asked) = o.search.auto_queue {
+    if let (Some(asked), SearchCost::Brotli) = (o.search.auto_queue, o.cost) {
         let line = format!(
             "Search: {} at queue {}, {} steps each: builds of {} steps or fewer do better so in about the same time (--queue {}: {} walks of {} steps)",
             if o.search.walks == 1 { "1 walk".to_string() } else { format!("{} walks", o.search.walks) },
@@ -346,6 +351,10 @@ pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o:
         base_step = c.step;
         crate::note!("Resumed from {}: {} walks at step {}", path.display(), starts.len(), c.step);
     }
+    // (a page too long for a coding of ours is nowhere near an intro's)
+    if o.cost == SearchCost::Coded && starts.iter().all(|s| cost.page(&mut s.clone()).len() <= crate::recode::LONGEST) {
+        return coded_search(setup, starts, base_step, &search_cost, &so, o);
+    }
     let (mut runs, w) = if o.polish_only {
         // the checkpoint's walks as they are, for the polish
         let runs: Vec<Run> = starts
@@ -358,28 +367,10 @@ pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o:
         let w = (0..runs.len()).min_by_key(|&i| (runs[i].best_cost, i)).unwrap();
         (runs, w)
     } else {
+        announce_walks(&so);
         run_walks(&starts, &so, &pool_of)
     };
-    if let Some(dir) = &o.checkpoints {
-        // the k-th checkpoint of every walk (Ctrl+C may leave walks with fewer)
-        let n = runs.iter().map(|r| r.checkpoints.len()).min().unwrap_or(0);
-        for k in 0..n {
-            let step = base_step + runs[0].checkpoints[k].0;
-            let walks = runs
-                .iter()
-                .enumerate()
-                .map(|(i, r)| {
-                    let (_, seconds, cost, s, (cur_cost, cur)) = &r.checkpoints[k];
-                    let state = crate::search::checkpoint::save_state(&setup.start, s)?;
-                    let current = Some(crate::search::checkpoint::SavedCurrent { cost: *cur_cost, state: crate::search::checkpoint::save_state(&setup.start, cur)? });
-                    Ok(crate::search::checkpoint::SavedWalk { seed: so.seed.wrapping_add(i as u64), cost: *cost, seconds: *seconds, state, current })
-                })
-                .collect::<Result<Vec<_>>>()?;
-            let c = crate::search::checkpoint::Checkpoint { step, unit, walks };
-            crate::search::checkpoint::write(&dir.join(format!("step_{step}.json")), &c)?;
-        }
-        crate::note!("Checkpoints: {n} written to {}", dir.display());
-    }
+    write_checkpoints(setup, &runs, base_step, &so, o)?;
     // bits back to bytes (rounded up: the bytes the stream takes); the walk's best by bits stays
     let bits: Vec<usize> = runs.iter().map(|r| r.best_cost).collect();
     if o.walk_costs {
@@ -393,11 +384,7 @@ pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o:
             *h = (h.0, h.1.div_ceil(unit), h.2.div_ceil(unit));
         }
     }
-    let stopped = crate::search::optimizer::stopped();
-    if stopped {
-        println!("Warning: the search was stopped by Ctrl+C, so its command doesn't give this result again");
-        crate::note!("Warning: the search was stopped by Ctrl+C, so its command doesn't give this result again");
-    }
+    let stopped = warn_if_stopped();
     for line in crate::search::profile::report(runs[w].steps as u64) {
         println!("{line}");
     }
@@ -475,8 +462,70 @@ pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o:
     }
     let r = runs.swap_remove(w);
     crate::note!("Polish: {} -> {polished} bytes", r.best_cost);
-    let searched = Searched { aliases: setup.choices[state.alias].clone(), names: cost.names(&state), history: r.history, times: r.times, polished, seconds: r.seconds, walk, stopped };
+    let searched = Searched { aliases: setup.choices[state.alias].clone(), names: cost.names(&state), history: r.history, times: r.times, polished, seconds: r.seconds, walk, stopped, coding: None };
     Ok((state, searched))
+}
+
+/// The search at the final coding (search.cost coded) from the best of `starts`, and what it found.
+fn coded_search(setup: &SearchSetup, starts: Vec<SearchState>, base_step: usize, cost: &Arc<PageCost>, so: &SearchOptions, o: &Options) -> Result<(SearchState, Searched)> {
+    let start = starts.into_iter().min_by_key(|s| cost.cost(&mut s.clone())).unwrap();
+    let (mut run, coding) = crate::search::coded::search(start, cost.clone(), so, o.polish_only);
+    write_checkpoints(setup, std::slice::from_ref(&run), base_step, so, o)?;
+    if o.walk_costs {
+        println!("Walk costs (bits): {}", run.best_cost);
+        println!("Walk steps: {}", run.steps);
+    }
+    for line in crate::search::profile::report((run.steps * so.walks) as u64) {
+        println!("{line}");
+    }
+    let stopped = warn_if_stopped();
+    for h in &mut run.history {
+        *h = (h.0, h.1.div_ceil(8), h.2.div_ceil(8));
+    }
+    let polished = run.best_cost.div_ceil(8);
+    let state = run.best;
+    crate::note!("Search: {} -> {polished} bytes ({} steps, {:.0} s)", run.history[0].1, run.steps, run.seconds);
+    if run.steps > 0 {
+        // (tools/process_examples.py reads both lines)
+        crate::note!("Walks: {} at queue {}, in rounds, each from the best ends of the one before", so.walks, so.queue_length);
+    }
+    let searched = Searched { aliases: setup.choices[state.alias].clone(), names: cost.names(&state), history: run.history, times: run.times, polished, seconds: run.seconds, walk: None, stopped, coding: Some(coding) };
+    Ok((state, searched))
+}
+
+/// Whether Ctrl+C ended the search, said if so.
+fn warn_if_stopped() -> bool {
+    let stopped = crate::search::optimizer::stopped();
+    if stopped {
+        println!("Warning: the search was stopped by Ctrl+C, so its command doesn't give this result again");
+        crate::note!("Warning: the search was stopped by Ctrl+C, so its command doesn't give this result again");
+    }
+    stopped
+}
+
+/// The walks' checkpoints as files, for `--checkpoints`.
+fn write_checkpoints(setup: &SearchSetup, runs: &[Run], base_step: usize, so: &SearchOptions, o: &Options) -> Result<()> {
+    if let Some(dir) = &o.checkpoints {
+        // the k-th checkpoint of every walk (Ctrl+C may leave walks with fewer)
+        let n = runs.iter().map(|r| r.checkpoints.len()).min().unwrap_or(0);
+        for k in 0..n {
+            let step = base_step + runs[0].checkpoints[k].0;
+            let walks = runs
+                .iter()
+                .enumerate()
+                .map(|(i, r)| {
+                    let (_, seconds, cost, s, (cur_cost, cur)) = &r.checkpoints[k];
+                    let state = crate::search::checkpoint::save_state(&setup.start, s)?;
+                    let current = Some(crate::search::checkpoint::SavedCurrent { cost: *cur_cost, state: crate::search::checkpoint::save_state(&setup.start, cur)? });
+                    Ok(crate::search::checkpoint::SavedWalk { seed: so.seed.wrapping_add(i as u64), cost: *cost, seconds: *seconds, state, current })
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let c = crate::search::checkpoint::Checkpoint { step, unit: so.unit, walks };
+            crate::search::checkpoint::write(&dir.join(format!("step_{step}.json")), &c)?;
+        }
+        crate::note!("Checkpoints: {n} written to {}", dir.display());
+    }
+    Ok(())
 }
 
 /// The project's files for the report, each with its path from the folder they all share
@@ -526,7 +575,11 @@ pub fn search_options(project: &Project, resumed: bool) -> SearchOptions {
     if let Some(t) = s.threads {
         o.threads = t;
     }
-    let (queue, steps, auto_queue) = s.queue.resolve(s.steps, !resumed);
+    let (queue, steps, auto_queue) = match (s.cost, s.queue) {
+        // a walk a thread: many short walks and few long ones end level (docs/EXPERIMENTS.md)
+        (SearchCost::Coded, Queue::Auto) => (1, s.steps, None),
+        _ => s.queue.resolve(s.steps, !resumed),
+    };
     o.queue_length = queue;
     o.auto_queue = auto_queue;
     o.walks = s.walks.unwrap_or((o.threads / queue).max(1));
@@ -681,7 +734,7 @@ pub fn prepare(project: &Project, o: &Options) -> Result<Prepared> {
     let clone_names = project.clone_names && rename && state.shader_on(MoveKind::LocalNames);
     if clone_names && o.no_search {
         // no search, no costs: the clone grouping as it is
-        state.local_groups = crate::search::clones::clone_groups(&state, None);
+        state.local_groups = Arc::new(crate::search::clones::clone_groups(&state, None));
     }
     if !src.annotations.is_empty() || !state.a.forced.is_empty() || !state.a.terms.is_empty() {
         crate::note!(
@@ -736,7 +789,8 @@ pub fn finish_build(project: &Project, o: &Options, p: Prepared, searched: Optio
 
     // the entry: the .cmd files, or the plain .html.br
     let bootstrapped = project.bootstrap;
-    let stream = compress::compress_page(&page)?;
+    let effort = crate::recode::Effort::after(searched.as_ref().map_or(0, |s| s.history.last().unwrap().0));
+    let stream = compress::compress_page(&page, searched.as_ref().and_then(|s| s.coding.as_ref()), effort)?;
     let server = project.server;
     let cmd = server.write(&stream)?;
     let safe_cmd = project.safe.map(|script| compress::bootstrap(&stream, script)).transpose()?;
@@ -752,9 +806,7 @@ pub fn finish_build(project: &Project, o: &Options, p: Prepared, searched: Optio
     };
     let part_names: Vec<String> = project.parts.iter().map(|p| p.name.clone()).collect();
     let payload = String::from_utf8(compress::page_bytes(&page)).map_err(|e| e.to_string())?;
-    // the heat of the stream as written: the smaller mode, as compress_page picks it (its
-    // block sizes aside)
-    let heat = compress::MODES.iter().map(|&m| crate::heat::heat(payload.as_bytes(), m)).min_by_key(|h| h.stream_bytes);
+    let heat = crate::heat::heat(payload.as_bytes(), &stream);
     let files = report_files(project, if program.lang == Lang::Wgsl { crate::report::Lang::Wgsl } else { crate::report::Lang::Glsl })?;
     let intro = crate::report::intro::Intro {
         title: &project.title,

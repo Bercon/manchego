@@ -204,25 +204,30 @@ brotli:
 # command-line option (--steps, --seed, --walks, --queue, --threads); manchego with no options
 # builds as these say.
 search:
+    # What a candidate page costs. coded: the bits of its final coding, carried over from the page
+    # it was made from. brotli: a Brotli call at quality 11, several times slower and further from
+    # the written file.
+    cost: coded
+
     # A walk's steps: 20000, 20k, 1.5m, or inf (until Ctrl+C). 0: no search (--no-search).
     steps: 20k
 
-    # The base seed: walk i searches on seed + i.
+    # The base seed.
     seed: 0
 
-    # Walks run at once. Unset: threads / queue.
-    #walks: 8
+    # Walks run at once. Unset: threads / queue. Changes the result.
+    #walks: 32
 
-    # A walk's candidates in flight. Longer queues keep more threads busy but mutate staler
-    # states and do worse per step. auto: 8 for builds of 50k steps or fewer, whose walks then
-    # make more steps than asked (fewer, deeper walks in about the same time), else 4; the build
-    # says when it chose 8. Resumed builds: 4.
+    # A walk's candidates in flight. auto: 1. With cost brotli 8 for builds of 50k steps or fewer,
+    # whose walks then make more steps than asked (fewer, deeper walks in about the same time),
+    # else 4; the build says when it chose 8. Resumed builds: 4.
     queue: auto
 
     # Worker threads, shared out among the walks. Unset: all the hardware threads. Changes the
     # speed; through the walks' default, the result too.
     #threads: 16
 
+    # Only with cost brotli (coded always polishes wide), as the next two are.
     # The polish after the search: quick (single changes on the best walk), wide (also every
     # pair swap and relocation, on the best three walks; a few bytes smaller, but its time
     # doesn't shrink with the steps) or auto (wide from 100k steps a walk, else quick).

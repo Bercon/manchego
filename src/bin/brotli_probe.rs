@@ -28,6 +28,12 @@ const USAGE: &str = "usage: brotli_probe COMMAND ...
                      -e '{splitter_rounds: 10}', -e '{keep_best_pass: true, zopfli_damping: 3}'.
                      Without -e: the default alone. --threads: pages at once (default 1)
 
+  follow PAGE...     random edits of each page: its coding carried over (recode::Coded::follow)
+                     against the encoder's own stream, in bits and time
+  recode [--chains N] [--steps N] PAGE...
+                     the written file's last stage (src/recode/): each page's smallest stream read
+                     and written again with exact codes, then searched; every stream is decoded
+
 A PAGE is a <name>_uncompressed.html or a tests/snapshots page (its size line skipped).";
 
 fn fail(msg: &str) -> ! {
@@ -253,11 +259,123 @@ fn type_size(t: &str) -> usize {
         "u16" | "s16" => 2,
         "u32" | "i32" | "f32" => 4,
         "u64" | "Command" | "f64" => 8,
-        "ZopfliNode" => 16,
+        "ZopfliNode" => 32,
         "HistogramLiteral" => 1040,
         "HistogramCommand" => 2832,
         "HistogramDistance" => 2192,
         _ => 8,
+    }
+}
+
+/// The written file's last stage on fixed pages: the encoder's smallest stream, as read and
+/// written again with exact codes, and after the search.
+fn recode(args: &[String]) {
+    use manchego::recode;
+    let (mut effort, mut pages, mut it) = (recode::Effort::default(), Vec::new(), args.iter());
+    while let Some(a) = it.next() {
+        let mut number = || it.next().and_then(|v| v.parse().ok()).unwrap_or_else(|| fail(&format!("recode: {a} N")));
+        match a.as_str() {
+            "--chains" => effort.chains = number(),
+            "--steps" => effort.steps = number(),
+            _ => pages.push(a.clone()),
+        }
+    }
+    let (mut sums, mut wins, began) = ([0i64; 4], [0; 2], std::time::Instant::now());
+    for p in &pages {
+        let data = compress::page_bytes(&String::from_utf8_lossy(&read_page(Path::new(p))).replace("<html>\n", "<html>"));
+        let first = compress::smallest_stream(&data);
+        let bits = |s: &[u8]| compress::stream_bits(s) as i64;
+        let Some(coding) = recode::read(&first, &data) else { fail(&format!("{p}: not read")) };
+        let page = recode::Page::new(&data);
+        let mut m = recode::Meter::default();
+        let quick = i64::from(m.bits(&page, &coding));
+        m.exact = true;
+        let exact = i64::from(m.bits(&page, &coding));
+        let again = m.stream(&page, &coding);
+        let t = std::time::Instant::now();
+        let better = recode::improve(&page, std::slice::from_ref(&coding), effort);
+        let secs = t.elapsed().as_secs_f64();
+        let last = m.stream(&page, &better);
+        for s in [&again, &last] {
+            let mut out = Vec::new();
+            brotli::BrotliDecompress(&mut &s[..], &mut out).unwrap_or_else(|e| fail(&format!("{p}: {e}")));
+            assert!(out == data, "{p}: another page");
+        }
+        println!(
+            "{:<34} {} bits, {} copies, blocks {}/{}/{}, trees {}/{}; quick {:+}, exact {:+} ({} as written); searched {:+} bits, {:+} bytes, {secs:.1} s",
+            name(Path::new(p)), bits(&first), coding.copies.len(), coding.literal_blocks.len(), coding.command_blocks.len(), coding.distance_blocks.len(),
+            coding.literal_map.iter().max().unwrap() + 1, coding.distance_map.iter().max().unwrap() + 1,
+            quick - bits(&first), exact - bits(&first), bits(&again) - exact, bits(&last) - bits(&first), last.len() as i64 - first.len() as i64
+        );
+        for (k, v) in [first.len() as i64, again.len() as i64, last.len() as i64, bits(&last) - bits(&first)].into_iter().enumerate() {
+            sums[k] += v;
+        }
+        wins[0] += i32::from(last.len() < first.len());
+        wins[1] += i32::from(last.len() > first.len());
+    }
+    println!(
+        "{} pages: {} bytes, exact codes {:+}, searched {:+} ({:+.2} a page, {:+.1} bits; {} smaller, {} bigger), {:.0} s",
+        pages.len(), sums[0], sums[1] - sums[0], sums[2] - sums[0], (sums[2] - sums[0]) as f64 / pages.len() as f64, sums[3] as f64 / pages.len() as f64, wins[0], wins[1], began.elapsed().as_secs_f64()
+    );
+}
+
+/// How well a coding follows its page: per page, random edits like the search's (a letter for
+/// another everywhere, two stretches traded, a byte gone), each followed from the page's coding
+/// and compressed by the encoder.
+fn follow(pages: &[String]) {
+    use manchego::recode;
+    let mut rand = manchego::rng::Rng::new(1);
+    let mut f = recode::Follower::default();
+    for p in pages {
+        let data = compress::page_bytes(&String::from_utf8_lossy(&read_page(Path::new(p))).replace("<html>\n", "<html>"));
+        let page = recode::Page::new(&data);
+        let c = recode::improve(&page, &[recode::read(&compress::smallest_stream(&data), &data).unwrap()], recode::Effort { chains: 8, steps: 40_000 });
+        let base = recode::Coded::new(&data, c, &mut f);
+        let bits = |d: &[u8]| compress::bits_cost(d, &compress::MODES[..1]) as i64;
+        let brotli = bits(&data);
+        println!("{}: {} bits, the encoder's {brotli}", name(Path::new(p)), base.bits);
+        let n = data.len();
+        for kind in 0..4 {
+            let (mut by, mut own, mut secs) = (Vec::new(), Vec::new(), [0.0; 2]);
+            for turn in 0..200 {
+                let mut d = data.clone();
+                match kind {
+                    0 => {
+                        let (a, b) = (b'a' + rand.below(26) as u8, b'a' + rand.below(26) as u8);
+                        let from = rand.below(n * 3 / 4);
+                        for x in &mut d[from..from + n / 4] {
+                            *x = if *x == a { b } else if *x == b { a } else { *x };
+                        }
+                    }
+                    1 => {
+                        let (at, l1, l2) = (rand.below(n - 200), 10 + rand.below(60), 10 + rand.below(60));
+                        d[at..at + l1 + l2].rotate_left(l1);
+                    }
+                    2 => {
+                        d.remove(rand.below(n));
+                    }
+                    _ => {
+                        let at = rand.below(n - 1);
+                        d.swap(at, at + 1);
+                    }
+                }
+                let t = std::time::Instant::now();
+                let own_bits = bits(&d);
+                secs[0] += t.elapsed().as_secs_f64();
+                let t = std::time::Instant::now();
+                let c = base.follow(d.clone(), &mut f);
+                secs[1] += t.elapsed().as_secs_f64();
+                if turn % 100 == 0 {
+                    let mut out = Vec::new();
+                    brotli::BrotliDecompress(&mut &c.stream().1[..], &mut out).unwrap();
+                    assert!(out == d);
+                }
+                by.push(i64::from(c.bits) - i64::from(base.bits));
+                own.push(own_bits - brotli);
+            }
+            let mean = |v: &[i64]| v.iter().sum::<i64>() as f64 / v.len() as f64;
+            println!("  {}: followed {:+.1} bits, encoded {:+.1}; {:.2} ms, {:.2} ms", ["letters", "traded", "removed", "swapped"][kind], mean(&by), mean(&own), secs[1] * 5.0, secs[0] * 5.0);
+        }
     }
 }
 
@@ -267,6 +385,8 @@ fn main() {
         Some("alloc") => alloc(&args[1..]),
         Some("streams") => streams(&args[1..]),
         Some("sizes") => sizes(&args[1..]),
+        Some("recode") => recode(&args[1..]),
+        Some("follow") => follow(&args[1..]),
         _ => {
             println!("{USAGE}");
             std::process::exit(if args.is_empty() { 0 } else { 2 })

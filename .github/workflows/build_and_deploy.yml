@@ -3,7 +3,7 @@
 #
 # Windows, as the .cmd entries are for Windows and the encoder's cost estimates call the platform's
 # log2: the same files as a local Windows build. A runner has 4 threads, so the builds name the
-# 8 walks a 32-thread machine runs by default (the walks change the result, the threads only the
+# 32 walks a 32-thread machine runs by default (the walks change the result, the threads only the
 # speed), and each example builds in a job of its own, at once. The site is published only when
 # the tests and every example pass.
 #
@@ -30,7 +30,7 @@ env:
   # a generic CPU instead of .cargo/config.toml's target-cpu=native: rust-cache restores builds
   # made on other runners, whose CPUs may have instructions this one lacks
   RUSTFLAGS: -C target-cpu=x86-64-v2
-  WALKS: 8
+  WALKS: 32
 
 jobs:
   test:

@@ -1,9 +1,33 @@
 # Brotli
 
 The page is compressed by rust-brotli 9.1.5 (Dropbox's port of Google's encoder) at quality 11,
-with a 16-bit window, which the [bootstrap](BOOTSTRAP.md) needs. The search costs every candidate
-and the polish with the generic mode; the written file tries both modes and every block size, each
-also with the literal context map searched (below), and keeps the smallest stream.
+with a 16-bit window, which the [bootstrap](BOOTSTRAP.md) needs. That stream is only a start: the
+written file is [a coding of our own](#the-written-files-own-coding), about 47 bytes smaller on a
+searched page, and by default the search costs its candidates by that coding too
+([search.cost](SETTINGS.md#searchcost)).
+
+## The written file's own coding
+
+A Brotli stream is a list of choices: which bytes are copied and from where, where the block types
+change, which contexts share a code, and the codes themselves. The format leaves them all to the
+encoder, and quality 11 makes them one after another, each from an estimate of the next. For one page of
+4 KB there is time to make them together. `src/recode/`:
+
+1. **Reads** the smallest stream the encoder makes (both modes, every block size, each also with the
+   literal context map searched) back into its choices.
+2. **Changes** them, at random and annealed: a stretch of the page parsed again by what each symbol
+   costs now, a copy moved, cut, taken from another distance or written as literals, a block type's
+   border moved, types split and joined, a context given another code. Each change is measured by the exact
+   size of the stream it gives, the codes' own descriptions included. Sixteen chains run at once.
+3. **Writes** the stream, with every code's symbol counts smoothed for the smallest description and
+   symbols together, and decodes it to check that it is the page.
+
+It takes a few seconds at the end of a build. Any Brotli decoder reads the stream.
+
+**In the search** a candidate page differs from its parent in a few places, so its parent's coding is
+carried over to it: the edited stretches are parsed again, and the counts, codes and size brought up to
+date (`recode/follow.rs`). That takes under a millisecond where a Brotli call takes 2–6, and it is the size of
+a stream that exists, much nearer to the written file's than the encoder's own.
 
 ## Past quality 11
 
@@ -47,7 +71,8 @@ a second a build; the search doesn't, where it triples the time.
   two thirds, match finding at most 18%, histogram clustering 9–16%, block splitting 3%, writing the
   bitstream and allocation 1% each. A per-thread pool of the encoder's buffers took 9% off a call at
   32 threads (allocator contention). Changes that keep the streams byte for byte took
-  about 20% more off a call ([vendor/brotli/MANCHEGO.md](../vendor/brotli/MANCHEGO.md)).
+  about 20% more off a call, and later ones half of the rest
+  ([vendor/brotli/MANCHEGO.md](../vendor/brotli/MANCHEGO.md)).
 - **Cheaper settings rank candidates badly** against the real cost (rank correlation 0.36–0.88 for
   quality 9, 10, or one mode at 11), so every candidate is compressed at full strength.
 
@@ -67,4 +92,4 @@ damped cost updates between passes (`zopfli_damping`), literal costs from the co
 with any of them, and `tools/encoder_probe.py` runs the experiments on the examples' unsearched pages and
 the final pages of checkpoints.
 
-Per-page encoder settings and our own encoder are in [FUTURE.md](FUTURE.md#2-the-rest-of-the-written-file); the GPU prototype is in [EXPERIMENTS.md](EXPERIMENTS.md#brotli-encoder).
+The GPU prototype is in [EXPERIMENTS.md](EXPERIMENTS.md#brotli-encoder).

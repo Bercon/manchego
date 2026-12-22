@@ -276,7 +276,7 @@ mod tests {
         let m = parse_program_lang(Lang::Wgsl, &[("common", ""), ("pass", src)], "Q").unwrap();
         let mut s = SearchState::new(m, true, true).unwrap();
         s.ungroup_locals();
-        s.local_groups = clone_groups(&s, None);
+        s.local_groups = std::sync::Arc::new(clone_groups(&s, None));
         s.apply_names();
         let text = crate::wgsl::print::print_decls(&s.module, &s.module.decls, None);
         let body = |f: &str| {

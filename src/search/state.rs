@@ -10,7 +10,8 @@
 //!   * operand order of commutative operators (only in the polish)
 //!
 //! The analysis (symbols, dependencies, runs, ...) is fixed and shared (Arc); a state is the
-//! module plus the rankings, cheap enough to clone per candidate.
+//! module plus the rankings. A candidate starts as a copy of its parent, so what most moves leave
+//! alone (the tree, the groups, the shaders' print) is shared until one changes it.
 
 use crate::glsl::ast::{Id, Lang, Literal, Module, Node, Section};
 use crate::glsl::dec::Dec;
@@ -22,6 +23,8 @@ use crate::glsl::resolve::{binding_partition, is_entry, param_types, Resolver, S
 use crate::glsl::types::{swizzle_indices, type_of, vec_size, ScopedTypes, TypeEnv};
 use crate::js::ScriptNames;
 use crate::rng::Rng;
+use crate::search::names::{Fixed, Holes, AS_WRITTEN};
+use crate::search::printed::{Layout, Printed};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -101,6 +104,20 @@ pub enum PairKind {
     LocalMove,
     /// script variable i takes name j (an index into js::js_short_names()) where its scopes allow
     JsRename,
+}
+
+impl PairKind {
+    /// The kind of the random moves it is closest to.
+    pub fn move_kind(self) -> MoveKind {
+        match self {
+            PairKind::ModuleRank => MoveKind::ModuleNames,
+            PairKind::LocalGroups | PairKind::LocalMove => MoveKind::LocalNames,
+            PairKind::Fields => MoveKind::Fields,
+            PairKind::Stmt(_) => MoveKind::Statements,
+            PairKind::Decls | PairKind::DeclMove => MoveKind::Decls,
+            PairKind::Js | PairKind::JsRename => MoveKind::JsNames,
+        }
+    }
 }
 
 /// Where a move kind's sites are: the shaders (GLSL or WGSL, one tree) or the script.
@@ -218,7 +235,6 @@ impl MoveKind {
 pub struct Analysis {
     pub module_syms: Vec<Symbol>,
     pub locals: Vec<Symbol>,
-    pub section: Vec<Option<Section>>,
     /// per module symbol: its interned parameter types if it is a function
     pub signature: Vec<Option<usize>>,
     pub entries: HashSet<String>,
@@ -235,14 +251,14 @@ pub struct Analysis {
     /// WGSL statements with a condition: the optional parentheses (Module::cond_parens) are a
     /// choice
     pub has_conds: bool,
-    /// the shaders' annotated `REORDER` groups of terms (Module::term_groups, still whole)
+    /// the shaders' annotated `REORDER` groups of terms (ModuleInfo::term_groups, still whole)
     pub terms: Vec<Vec<Id>>,
     pub operands: Vec<Id>,
     pub comma_blocks: Vec<Id>,
     pub swizzles: Vec<(Id, Vec<u8>)>,
     /// each swizzle as written
     pub swizzle_text: Vec<String>,
-    /// the module symbols the script names as `$name` (Module::script_names), in its order
+    /// the module symbols the script names as `$name` (ModuleInfo::script_names), in its order
     pub script_syms: Vec<usize>,
     /// the module symbols renamed in the script (its `$name`s, then GLSL's uniforms), and each
     /// one's original as the script writes it (`$name` or the uniform's name)
@@ -258,6 +274,9 @@ pub struct Analysis {
     /// the locals grouped by source name (the k-th of a name in each function, by use), ranked by
     /// use: the search's start
     pub name_groups: Vec<Vec<(usize, usize)>>,
+    /// where the names go in the print, and the declarations' fixed part of it
+    pub holes: Holes,
+    pub layout: Layout,
 }
 
 /// A part of the state that two states of one search may differ in (the tests'
@@ -291,12 +310,21 @@ pub enum SoftName {
 #[derive(Clone, Debug)]
 pub struct SearchState {
     pub a: Arc<Analysis>,
+    /// the tree. Its names are those written last (write_names, restore_names), mostly the source's:
+    /// the search prints without them
     pub module: Module,
+    /// the names of the last page costed, or of the last apply_names: per hole (Analysis::holes)
+    /// the place among the short names, or AS_WRITTEN
+    pub names: Vec<u32>,
+    /// the names the author fixed, as assign_names needs them
+    pub fixed: Option<Arc<Fixed>>,
+    /// the shaders' print, as of the last page costed (print_shaders)
+    pub printed: Option<Arc<Printed>>,
     pub module_rank: Vec<usize>,
     /// the local names: groups of (function, local symbol), in rank order; each group takes the
     /// first short name free in all its functions. Groups of one local each, kept in each
     /// function's order, rank each function's locals on its own (ungroup_locals)
-    pub local_groups: Vec<Vec<(usize, usize)>>,
+    pub local_groups: Arc<Vec<Vec<(usize, usize)>>>,
     /// a permutation of the field groups
     pub fields: Vec<usize>,
     pub field_set: usize,
@@ -313,7 +341,7 @@ pub struct SearchState {
     /// the page's annotation groups (kind, member count) and per group its members' order (an
     /// alternative prints the first)
     pub page_groups: Arc<Vec<PageGroup>>,
-    pub page_choices: crate::annotations::Choices,
+    pub page_choices: Arc<crate::annotations::Choices>,
     /// per language (SiteLang) and move kind: whether the search and the polish may make it
     /// there (manchego.yaml "opt.skip_moves")
     on: [[bool; MoveKind::COUNT]; 2],
@@ -349,6 +377,9 @@ pub struct SearchState {
     /// the early stop's first-pass estimate (bits) and the cost of the page this state was last
     /// costed as (PageCost, search.early_stop); None when not known
     pub stop_estimate: Option<(f64, usize)>,
+    /// the page this state was last costed as with its coding (coded::CodedCost), which the pages of the
+    /// states made from it are coded from
+    pub coded: Option<Arc<crate::recode::Coded>>,
     /// the shaders' one-letter names permuted (opt.letter_moves): the k-th one-letter short name
     /// prints as the letters[k]-th (single_names); empty: as listed
     pub letters: Vec<u8>,
@@ -357,6 +388,9 @@ pub struct SearchState {
     pub letter_moves: f64,
     /// the letter swaps a polish of this state tries (experimental.mid_polish_letters)
     pub polish_letters: PolishLetters,
+    /// the shares of the random moves that are one of the polish's single changes, and one of its
+    /// wide moves (search::coded; 0 in the walks at Brotli's cost)
+    pub polish_moves: (f64, f64),
 }
 
 fn is_swizzle_name(s: &str, lang: Lang) -> bool {
@@ -400,7 +434,7 @@ impl SearchState {
         // the names the script uses: its `$name`s (named first, in apply_names, so they get one
         // letter each), then GLSL's uniforms (`` `name` `` in the script)
         let mut script_syms: Vec<usize> = Vec::new();
-        for n in &m.script_names {
+        for n in &m.info.script_names {
             let k = r.module_syms.iter().position(|s| s.name == *n).ok_or(format!("the script's ${n} is not a module-scope shader name"))?;
             script_syms.push(k);
         }
@@ -420,9 +454,8 @@ impl SearchState {
         let mut entries: HashSet<String> =
             r.module_syms.iter().filter(|s| is_entry(&s.name)).map(|s| s.name.clone()).collect();
         entries.insert("main".to_string());
-        let section = r.module_syms.iter().map(|s| m.section(s.decl())).collect();
         let mut sig_ids: HashMap<Vec<String>, usize> = HashMap::new();
-        let signature = r
+        let signature: Vec<Option<usize>> = r
             .module_syms
             .iter()
             .map(|s| {
@@ -438,8 +471,8 @@ impl SearchState {
         // uses one keeps its locals off every `$name`'s name
         let functions: Vec<Id> = m.decls.iter().copied().filter(|&d| matches!(m.node(d), Node::Function { .. })).collect();
         let uses_substituted = |f: Id| {
-            !m.substituted_letters.is_empty()
-                && walk(m, f).into_iter().any(|n| matches!(m.node(n), Node::Ident { name } if name.len() == 1 && m.substituted_letters.contains(name.as_str())))
+            !m.info.substituted_letters.is_empty()
+                && walk(m, f).into_iter().any(|n| matches!(m.node(n), Node::Ident { name } if name.len() == 1 && m.info.substituted_letters.contains(name.as_str())))
         };
         let mut local_ranks: Vec<Vec<usize>> = Vec::new();
         let mut func_refs = Vec::new();
@@ -542,6 +575,7 @@ impl SearchState {
             }
             deps.insert(d, refs);
         }
+        keep_precisions(m, &mut deps);
 
         let choices = m.decls.iter().flat_map(|&d| walk(m, d)).filter(|&n| matches!(m.node(n), Node::Choice { .. })).collect();
         let mut stmt_runs = if search { independent_runs(m, &r) } else { vec![] };
@@ -561,9 +595,10 @@ impl SearchState {
         let operands: Vec<Id> = operands.into_iter().filter(|n| !terms.iter().any(|g| g.contains(n))).collect();
 
         let a = Analysis {
+            holes: Holes::new(m, &r.module_syms, &r.locals, &field_groups, &signature),
+            layout: Layout::new(m),
             module_syms: r.module_syms.clone(),
             locals: r.locals.clone(),
-            section,
             signature,
             entries,
             func_refs,
@@ -594,10 +629,13 @@ impl SearchState {
         let n_fields = a.field_groups.len();
         drop(r);
         let mut state = SearchState {
+            names: vec![AS_WRITTEN; a.holes.entry],
             a: Arc::new(a),
             module,
+            fixed: None,
+            printed: None,
             module_rank,
-            local_groups,
+            local_groups: Arc::new(local_groups),
             fields: (0..n_fields).collect(),
             field_set: 0,
             script: None,
@@ -606,7 +644,7 @@ impl SearchState {
             alias: 0,
             alias_choices: 1,
             page_groups: Arc::new(Vec::new()),
-            page_choices: Vec::new(),
+            page_choices: Arc::default(),
             on: [[true; MoveKind::COUNT]; 2],
             rename: true,
             keep_short: false,
@@ -619,6 +657,8 @@ impl SearchState {
             group_locals: false,
             group_moves: 0.0,
             page_key: None,
+            coded: None,
+            polish_moves: (0.0, 0.0),
             stop_estimate: None,
             letters: Vec::new(),
             letter_moves: 0.0,
@@ -719,7 +759,7 @@ impl SearchState {
                 .map(|g| PageGroup { kind: g.kind, members: g.options(), site: if g.found { MoveKind::of_site(g.auto.as_ref().unwrap().kind) } else { MoveKind::Page } })
                 .collect(),
         );
-        self.page_choices = annotations.identity();
+        self.page_choices = Arc::new(annotations.identity());
         self
     }
 
@@ -744,7 +784,7 @@ impl SearchState {
                 d.push(Part::Terms(k));
             }
         }
-        for (g, (x, y)) in self.page_choices.iter().zip(&other.page_choices).enumerate() {
+        for (g, (x, y)) in self.page_choices.iter().zip(&*other.page_choices).enumerate() {
             if x != y {
                 d.push(Part::Page(g));
             }
@@ -867,7 +907,7 @@ impl SearchState {
 
     /// Swap members i and j of page group g (an alternative: i = 0 picks member j).
     pub fn swap_page(&mut self, g: usize, i: usize, j: usize) {
-        self.page_choices[g].swap(i, j);
+        Arc::make_mut(&mut self.page_choices)[g].swap(i, j);
     }
 
     /// A random change to page group g: another member first (an alternative), or two members
@@ -880,7 +920,7 @@ impl SearchState {
         }
         match pg.kind {
             crate::annotations::GroupKind::Alternative => self.swap_page(g, 0, rand.range(1, n)),
-            crate::annotations::GroupKind::Reorder => swap(&mut self.page_choices[g], rand, 0, None),
+            crate::annotations::GroupKind::Reorder => swap(&mut Arc::make_mut(&mut self.page_choices)[g], rand, 0, None),
         }
     }
 
@@ -907,218 +947,7 @@ impl SearchState {
         }
     }
 
-    // ---- names
-
-    pub fn apply_names(&mut self) {
-        if !self.rename {
-            return;
-        }
-        let names = names_for(&self.module);
-        // the letter permutation (opt.letter_moves): the search's ranks and the fixed names work on
-        // the names as listed (virtual), printed through it (physical)
-        let singles = if self.letters.is_empty() { Vec::new() } else { single_names(names) };
-        let letters = self.letters.clone();
-        let phys = |n: usize| -> usize {
-            match singles.iter().position(|&x| x == n) {
-                Some(k) if k < letters.len() => singles[letters[k] as usize],
-                _ => n,
-            }
-        };
-        let virt = |p: usize| -> usize {
-            match singles.iter().position(|&x| x == p) {
-                Some(k) => letters.iter().position(|&l| l as usize == k).map_or(p, |j| singles[j]),
-                None => p,
-            }
-        };
-        let name_of = |n: usize| -> &'static str { &names[phys(n)] };
-        let a = &*self.a;
-        let script_first: &[usize] = &a.script_syms;
-        // per program: names taken by non-functions; function name -> signatures
-        let programs = a.section.iter().flatten().map(|s| s.0 as usize).max().unwrap_or(1).max(1);
-        let mut used: Vec<Vec<bool>> = vec![vec![false; 1024]; programs];
-        let mut overloads: Vec<HashMap<usize, Vec<usize>>> = vec![HashMap::new(); programs];
-        let all: Vec<usize> = (0..programs).collect();
-        let mut assigned = vec![usize::MAX; a.module_syms.len()];
-        let taken = |v: &Vec<bool>, n: usize| n < v.len() && v[n];
-        // the author's one-letter names first
-        let (pinned, keep_short, released) = (self.pinned.clone(), self.keep_short, self.released_names.clone());
-        let fixing = keep_short || !pinned.is_empty();
-        let short = |name: &str| -> Option<usize> {
-            match pinned.get(name) {
-                Some(to) => names.iter().position(|x| x == to).map(virt),
-                None => (keep_short && name.len() == 1 && !released.contains(name)).then(|| names.iter().position(|x| x == name)).flatten().map(virt),
-            }
-        };
-        let progs_of = |sym: usize| -> Vec<usize> {
-            match a.section[sym] {
-                Some(s) if !s.is_common() => vec![s.program()],
-                _ => all.clone(),
-            }
-        };
-        if fixing {
-            for &sym in script_first.iter().chain(&self.module_rank) {
-                let Some(n) = short(&a.module_syms[sym].name) else { continue };
-                let progs = progs_of(sym);
-                if progs.iter().all(|&p| !taken(&used[p], n) && !overloads[p].contains_key(&n)) {
-                    for &p in &progs {
-                        if n >= used[p].len() {
-                            used[p].resize(n + 1, false);
-                        }
-                        used[p][n] = true;
-                    }
-                    assigned[sym] = n;
-                }
-            }
-        }
-        // fixed names (pinned, keep_short): the longer module names avoid the letters the fixed locals keep
-        let reserved: HashSet<usize> =
-            if fixing { a.locals.iter().filter_map(|s| short(&s.name)).collect() } else { HashSet::new() };
-        let kept_names = self.kept_names.clone();
-        for &sym in script_first.iter().chain(&self.module_rank) {
-            if assigned[sym] != usize::MAX || kept_names.contains(&a.module_syms[sym].name) {
-                continue;
-            }
-            let one;
-            let progs: &[usize] = match a.section[sym] {
-                Some(s) if !s.is_common() => {
-                    one = [s.program()];
-                    &one
-                }
-                _ => &all,
-            };
-            let sig = a.signature[sym].filter(|_| a.overload);
-            let n = match sig {
-                Some(sig) => {
-                    let n = (0..)
-                        .find(|&n| {
-                            !reserved.contains(&n)
-                                && progs.iter().all(|&p| !taken(&used[p], n) && !overloads[p].get(&n).is_some_and(|s| s.contains(&sig)))
-                        })
-                        .unwrap();
-                    for &p in progs {
-                        overloads[p].entry(n).or_default().push(sig);
-                    }
-                    n
-                }
-                None => {
-                    let n = (0..)
-                        .find(|&n| !reserved.contains(&n) && progs.iter().all(|&p| !taken(&used[p], n) && !overloads[p].contains_key(&n)))
-                        .unwrap();
-                    for &p in progs {
-                        if n >= used[p].len() {
-                            used[p].resize(n + 1, false);
-                        }
-                        used[p][n] = true;
-                    }
-                    n
-                }
-            };
-            assigned[sym] = n;
-        }
-        // per function: the short names its module references and its named locals hold
-        let mut taken: Vec<Vec<bool>> = a
-            .func_refs
-            .iter()
-            .map(|refs| {
-                let mut v = vec![false; 64];
-                // (a kept name holds no short name)
-                for &s in refs.iter().filter(|&&s| assigned[s] != usize::MAX) {
-                    let n = assigned[s];
-                    if n >= v.len() {
-                        v.resize(n + 1, false);
-                    }
-                    v[n] = true;
-                }
-                v
-            })
-            .collect();
-        let free = |v: &Vec<bool>, n: usize| n >= v.len() || !v[n];
-        // keep_short: the groups whose locals are all one letter as written, and free, keep it
-        let mut kept: Vec<Option<usize>> = vec![None; self.local_groups.len()];
-        if fixing {
-            // only the module names a function uses stand in the way: locals written with the same
-            // name in one function (sibling loops' `i`) were valid as written
-            let refs_only = taken.clone();
-            let mut fixed_by: Vec<HashMap<usize, &str>> = vec![HashMap::new(); taken.len()];
-            for (k, group) in self.local_groups.iter().enumerate() {
-                let Some(&(_, first)) = group.first() else { continue };
-                let source = a.locals[first].name.as_str();
-                let Some(n) = short(source) else { continue };
-                if group.iter().all(|&(f, sym)| {
-                    let own = a.locals[sym].name.as_str();
-                    let theirs = fixed_by[f].get(&n);
-                    free(&refs_only[f], n)
-                        && own == source
-                        && theirs.is_none_or(|s| *s == source)
-                }) {
-                    for &(f, _) in group {
-                        fixed_by[f].insert(n, source);
-                    }
-                    for &(f, _) in group {
-                        if n >= taken[f].len() {
-                            taken[f].resize(n + 1, false);
-                        }
-                        taken[f][n] = true;
-                    }
-                    kept[k] = Some(n);
-                }
-            }
-        }
-        for (k, group) in self.local_groups.iter().enumerate() {
-            if kept_names.contains(&a.locals[group[0].1].name) {
-                continue;
-            }
-            let n = match kept[k] {
-                Some(n) => n,
-                None => (0..).find(|&n| group.iter().all(|&(f, _)| free(&taken[f], n))).unwrap(),
-            };
-            for &(f, sym) in group {
-                if n >= taken[f].len() {
-                    taken[f].resize(n + 1, false);
-                }
-                taken[f][n] = true;
-                for &node in &a.locals[sym].nodes {
-                    self.module.set_name(node, name_of(n));
-                }
-            }
-        }
-        for (sym, &n) in assigned.iter().enumerate() {
-            if n != usize::MAX {
-                for &node in &a.module_syms[sym].nodes {
-                    self.module.set_name(node, name_of(n));
-                }
-            }
-        }
-        let mut n = 0;
-        // keep_short: the one-letter fields as written keep them, the others go around them
-        let mut kept_short: HashSet<&str> = HashSet::new();
-        let mut keep_field = vec![false; a.field_groups.len()];
-        if fixing {
-            let original: HashMap<Id, &str> = a.original.iter().map(|(id, s)| (*id, s.as_str())).collect();
-            for (g, nodes) in a.field_groups.iter().enumerate() {
-                if let Some(k) = nodes.first().and_then(|x| original.get(x)).and_then(|s| short(s)) {
-                    keep_field[g] = true;
-                    kept_short.insert(name_of(k));
-                    for &node in nodes {
-                        set_any_name(&mut self.module, node, name_of(k));
-                    }
-                }
-            }
-        }
-        let original: HashMap<Id, &str> = a.original.iter().map(|(id, s)| (*id, s.as_str())).collect();
-        for &g in &self.fields {
-            if keep_field[g] || a.field_groups[g].first().and_then(|x| original.get(x)).is_some_and(|s| kept_names.contains(*s)) {
-                continue;
-            }
-            while a.kept_fields.contains(name_of(n)) || kept_short.contains(name_of(n)) {
-                n += 1;
-            }
-            for &node in &a.field_groups[g] {
-                set_any_name(&mut self.module, node, name_of(n));
-            }
-            n += 1;
-        }
-    }
+    // ---- names (names.rs)
 
     /// Each function's locals on their own.
     pub fn ungroup_locals(&mut self) {
@@ -1129,16 +958,16 @@ impl SearchState {
     /// Ungrouped locals, each function's in this order.
     pub fn set_local_ranks(&mut self, ranks: &[Vec<usize>]) {
         let depth = ranks.iter().map(|r| r.len()).max().unwrap_or(0);
-        self.local_groups = (0..depth).flat_map(|i| ranks.iter().enumerate().filter_map(move |(f, r)| r.get(i).map(|&k| vec![(f, k)]))).collect();
+        self.local_groups = Arc::new((0..depth).flat_map(|i| ranks.iter().enumerate().filter_map(move |(f, r)| r.get(i).map(|&k| vec![(f, k)]))).collect());
     }
 
     /// A move of the local names: two groups trade ranks, or a local leaves its group for a new
     /// one or joins a group that has no local of its function.
     fn move_locals(&mut self, rand: &mut Rng) {
-        let groups = &mut self.local_groups;
-        if groups.len() < 2 {
+        if self.local_groups.len() < 2 {
             return;
         }
+        let groups = Arc::make_mut(&mut self.local_groups);
         // (0.5 draws as before local_group_moves existed, so seeds give the same searches)
         let kind = if self.group_moves <= 0.0 {
             0
@@ -1194,7 +1023,7 @@ impl SearchState {
             .uniform_syms
             .iter()
             .zip(&self.a.uniform_original)
-            .map(|(&k, orig)| (orig.clone(), self.module.name(self.a.module_syms[k].decl()).unwrap().to_string()))
+            .map(|(&k, orig)| (orig.clone(), self.name_in(k).to_string()))
             .collect()
     }
 
@@ -1202,6 +1031,7 @@ impl SearchState {
         for (n, name) in &self.a.original {
             set_any_name(&mut self.module, *n, name);
         }
+        self.names.fill(AS_WRITTEN);
     }
 
     fn programs(&self) -> Vec<Vec<Id>> {
@@ -1252,6 +1082,27 @@ impl SearchState {
 
     /// A random move, each kind by its weight; the kind made.
     pub fn mutate(&mut self, rand: &mut Rng) -> MoveKind {
+        if self.polish_moves != (0.0, 0.0) {
+            let x = rand.f64();
+            if x < self.polish_moves.0 {
+                let ms = crate::search::polish::moves(self);
+                if !ms.is_empty() {
+                    let mv = ms[rand.below(ms.len())].clone();
+                    let kind = mv.kind();
+                    crate::search::polish::apply(self, mv);
+                    return kind;
+                }
+            } else if x < self.polish_moves.0 + self.polish_moves.1 {
+                let ms = self.pair_moves();
+                // some aren't valid now
+                for _ in 0..8.min(ms.len()) {
+                    let (kind, i, j) = ms[rand.below(ms.len())];
+                    if self.swap_pair(kind, i, j) {
+                        return kind.move_kind();
+                    }
+                }
+            }
+        }
         match self.pick_kind(rand) {
             Some(k) => {
                 self.apply_move(k, rand);
@@ -1382,9 +1233,8 @@ impl SearchState {
             fixed.extend(a.module_syms.iter().chain(&a.locals).map(|s| s.name.as_str()).filter(|n| n.len() == 1 && !self.released_names.contains(*n)));
         }
         let mut used = vec![false; singles.len()];
-        let printed = a.module_syms.iter().chain(&a.locals).filter_map(|s| s.nodes.first()).chain(a.field_groups.iter().filter_map(|g| g.first()));
-        for &n in printed {
-            let name = any_name(&self.module, n);
+        for hole in 0..a.holes.entry {
+            let name = self.name_in(hole);
             if name.len() == 1
                 && let Some(k) = singles.iter().position(|&x| names[x] == name)
             {
@@ -1509,8 +1359,7 @@ impl SearchState {
                 if syms.is_empty() {
                     return;
                 }
-                let s = &syms[rand.below(syms.len())];
-                let Some(name) = self.module.name(s.decl()) else { return };
+                let name = self.name_in(rand.below(syms.len()));
                 let Some(t) = all.iter().position(|x| x == name) else { return };
                 t
             }
@@ -1640,7 +1489,7 @@ impl SearchState {
     pub(crate) fn swap_pair(&mut self, kind: PairKind, i: usize, j: usize) -> bool {
         match kind {
             PairKind::ModuleRank => self.module_rank.swap(i, j),
-            PairKind::LocalGroups => self.local_groups.swap(i, j),
+            PairKind::LocalGroups => Arc::make_mut(&mut self.local_groups).swap(i, j),
             PairKind::Fields => self.fields.swap(i, j),
             PairKind::Stmt(k) => {
                 let block = self.a.stmt_runs[k].0;
@@ -1702,7 +1551,7 @@ impl SearchState {
             }
             PairKind::LocalMove => {
                 let (from, k) = (i / 64, i % 64);
-                let groups = &mut self.local_groups;
+                let groups = Arc::make_mut(&mut self.local_groups);
                 if from >= groups.len() || k >= groups[from].len() {
                     return false;
                 }
@@ -1790,6 +1639,41 @@ impl SearchState {
     }
 }
 
+/// A default precision (`precision highp sampler3D;`) holds from where it stands on: the declarations
+/// of its shader that name a type of its kind stay on the side of it they are on.
+fn keep_precisions(m: &Module, deps: &mut HashMap<Id, Vec<Id>>) {
+    let kind_of = |ty: Id| match m.node(ty) {
+        Node::Type { name, .. } => precision_kind(name),
+        _ => None,
+    };
+    for (at, &p) in m.decls.iter().enumerate() {
+        let Node::Precision { ty, .. } = m.node(p) else { continue };
+        let kind = kind_of(*ty);
+        for (k, &d) in m.decls.iter().enumerate() {
+            if k == at || m.section(d) != m.section(p) || !walk(m, d).into_iter().any(|n| kind_of(n).is_some() && kind_of(n) == kind) {
+                continue;
+            }
+            let (first, then) = if at < k { (p, d) } else { (d, p) };
+            let needed = deps.get_mut(&then).unwrap();
+            if !needed.contains(&first) {
+                needed.push(first);
+            }
+        }
+    }
+}
+
+/// The type whose default precision a GLSL type has: float, int, or the sampler itself.
+fn precision_kind(name: &str) -> Option<&str> {
+    let name = name.split('[').next().unwrap();
+    if name.contains("sampler") {
+        return Some(name);
+    }
+    if name == "float" || name.starts_with("vec") || name.starts_with("mat") {
+        return Some("float");
+    }
+    (matches!(name, "int" | "uint") || name.starts_with("ivec") || name.starts_with("uvec")).then_some("int")
+}
+
 /// The places of the one-letter names among the short names (they come first, or with
 /// lower_first among the first few hundred).
 pub fn single_names(names: &[String]) -> Vec<usize> {
@@ -1804,7 +1688,7 @@ pub fn any_name(m: &Module, node: Id) -> &str {
     }
 }
 
-fn set_any_name(m: &mut Module, node: Id, new: &str) {
+pub(crate) fn set_any_name(m: &mut Module, node: Id, new: &str) {
     match m.node_mut(node) {
         Node::Member { name, .. } => {
             name.clear();
@@ -2059,7 +1943,7 @@ impl Runs<'_> {
     }
 
     fn is_substituted(&self, e: Id, name: &str) -> bool {
-        !self.sym_of.contains_key(&e) && name.len() == 1 && self.m.substituted_letters.contains(name)
+        !self.sym_of.contains_key(&e) && name.len() == 1 && self.m.info.substituted_letters.contains(name)
     }
 
     fn stmt(&self, s: Id, acc: &mut Access) {
@@ -2184,7 +2068,7 @@ fn take_marks(m: &mut Module) -> Vec<(Id, Vec<Vec<Id>>)> {
 /// The term groups the passes left whole: each node still in the tree, still a chain of + and -
 /// (or of *).
 fn whole_term_groups(m: &Module) -> Vec<Vec<Id>> {
-    if m.term_groups.is_empty() {
+    if m.info.term_groups.is_empty() {
         return vec![];
     }
     let live: HashSet<Id> = m.decls.iter().flat_map(|&d| walk(m, d)).collect();
@@ -2192,7 +2076,7 @@ fn whole_term_groups(m: &Module) -> Vec<Vec<Id>> {
         Node::Binary { op, .. } => *op,
         _ => "",
     };
-    m.term_groups
+    m.info.term_groups
         .iter()
         .filter(|g| {
             g.iter().all(|b| live.contains(b))
@@ -3353,7 +3237,7 @@ const k = 2.; /*@END_ALTERNATIVE*/
         use crate::glsl::program::parse_program_lang;
         let src = "var<private> h:f32;@compute @workgroup_size(1) fn c(){\n var a=1.;\n h=(a\n  /*@REORDER*/\n  + a*2. /*@AND*/\n  - 3. /*@AND*/\n  + h /*@END_REORDER*/\n  )/2.;\n}\n";
         let m = parse_program_lang(Lang::Wgsl, &[("common", ""), ("pass", src)], "Q").unwrap();
-        assert_eq!(m.term_groups.len(), 1);
+        assert_eq!(m.info.term_groups.len(), 1);
         let mut s = SearchState::new(m, true, true).unwrap();
         let a = s.a.clone();
         assert_eq!(a.terms.len(), 1);
@@ -3372,7 +3256,7 @@ const k = 2.; /*@END_ALTERNATIVE*/
         use crate::glsl::program::parse_program_lang;
         let src = "var<private> heat/*@NAME H*/:f32;var<private> cold_one/*@KEEP*/:f32;fn helper(v:f32)->f32{return v*2.;}@compute @workgroup_size(1) fn c(){\n for(var i=0;i<2;i++){heat+=helper(f32(i));}\n for(var i=0;i<3;i++){cold_one+=f32(i);}\n}\n";
         let m = parse_program_lang(Lang::Wgsl, &[("common", ""), ("pass", src)], "Q").unwrap();
-        assert_eq!(m.pins.len(), 2);
+        assert_eq!(m.info.pins.len(), 2);
         let mut s = SearchState::new(m, true, true).unwrap();
         s.pinned = std::sync::Arc::new([("heat".to_string(), "H".to_string()), ("v".to_string(), "v".to_string())].into_iter().collect());
         s.kept_names = std::sync::Arc::new(["cold_one".to_string()].into_iter().collect());

@@ -366,6 +366,19 @@ fn probe() {
     }
 }
 
+/// The consistent start sorts the runs of WGSL statements, `let` ones too.
+#[test]
+fn sorted_runs() {
+    use crate::search::state::SearchState;
+    let src = format!("{BUF}@compute @workgroup_size(1) fn main(@builtin(global_invocation_id) g:vec3u){{let x=A[g.x];let y=A[g.y];A[0]=x+y;}}");
+    let mut s = SearchState::new(parse(&src).unwrap(), true, false).unwrap();
+    assert!(!s.a.stmt_runs.is_empty());
+    for rule in 0..4 {
+        crate::search::polish::sort_runs(&mut s, rule);
+        naga_ok(&print_module(&s.module, &s.module.decls, None, true).unwrap()).unwrap();
+    }
+}
+
 /// float-loops on WGSL: the counter becomes `var k=0.` (`k++` becomes `k+=1`, as `++` takes
 /// integers only), each f32(k) becomes k, and comparisons with abstract ints stay; naga accepts
 /// every output. Other uses, and suffixed literals, keep the int counter.

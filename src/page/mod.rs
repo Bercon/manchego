@@ -11,6 +11,7 @@ pub use aliases::*;
 pub use orders::*;
 pub use strip::*;
 
+use crate::annotations::Piece;
 use crate::api::Api;
 use crate::glsl::parse::Result;
 
@@ -550,6 +551,9 @@ pub fn rename_uniforms(js: &str, uniforms: &[(String, String)]) -> String {
     res
 }
 
+/// The room a page is given at first.
+const PAGE_SIZE: usize = 16 << 10;
+
 /// The release page stripped once with the markers in place of the shader code (and holes for
 /// the script's variables); page() fills them in (the same bytes as build_page, much faster).
 #[derive(Clone, Debug)]
@@ -558,12 +562,29 @@ pub struct PageTemplate {
     gaps: Vec<Gap>,     // what goes into each gap
     /// the annotation groups, whose markers the parts hold
     annotations: crate::annotations::Annotations,
+    /// the same page cut up for write(): the groups nested, the uniforms' names gaps too
+    pieces: Vec<Piece<Gap>>,
+    /// the uniforms' original names, the ones the pieces have gaps for
+    uniforms: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug)]
 enum Gap {
     Code(usize),
     Name(usize),
+    Uniform(usize),
+}
+
+/// A part of the page with gaps for the uniforms' names where rename_uniforms puts them.
+fn uniform_gaps(part: &str, uniforms: &[(String, String)]) -> Vec<Piece<Gap>> {
+    if uniforms.is_empty() || !part.contains('`') {
+        return vec![Piece::Text(part.to_string())];
+    }
+    // renamed to their numbers between marks the page doesn't have
+    let mark = ('\u{e000}'..).find(|&c| !part.contains(c)).unwrap();
+    let numbers: Vec<(String, String)> = uniforms.iter().enumerate().map(|(k, (old, _))| (old.clone(), format!("{mark}{k}{mark}"))).collect();
+    let marked = rename_uniforms(part, &numbers);
+    marked.split(mark).enumerate().map(|(k, t)| if k % 2 == 0 { Piece::Text(t.to_string()) } else { Piece::Slot(Gap::Uniform(t.parse().unwrap())) }).collect()
 }
 
 impl PageTemplate {
@@ -600,7 +621,9 @@ impl PageTemplate {
             last = at + len;
         }
         parts.push(page[last..].to_string());
-        let t = PageTemplate { parts, gaps: found.iter().map(|f| f.2).collect(), annotations: src.annotations.clone() };
+        let gaps: Vec<Gap> = found.iter().map(|f| f.2).collect();
+        let uniforms = uniforms.iter().map(|u| u.0.clone()).collect();
+        let mut t = PageTemplate { parts, gaps, annotations: src.annotations.clone(), pieces: Vec::new(), uniforms };
         // the markers must be where the groups need them (Oxc kept them in place); a name hole
         // as some name (a member may be a variable alone)
         let mut check = String::new();
@@ -611,7 +634,40 @@ impl PageTemplate {
             }
         }
         t.annotations.resolve(&check, &t.annotations.identity())?;
+        let mut pieces = Vec::new();
+        for (k, part) in t.parts.iter().enumerate() {
+            pieces.extend(uniform_gaps(part, &originals));
+            pieces.extend(t.gaps.get(k).map(|&g| Piece::Slot(g)));
+        }
+        t.pieces = t.annotations.nest(pieces)?;
         Ok(t)
+    }
+
+    /// The page page_with gives, for the search's cost: `code(k, out)` adds the k-th part's code to
+    /// `out`, `uniform` and `name` are the names of the uniforms new() was given (in their order)
+    /// and of the script's variables.
+    pub fn write<'n>(&self, code: impl Fn(usize, &mut String), uniform: impl Fn(usize) -> &'n str, name: impl Fn(usize) -> &'n str, choices: &[Vec<usize>]) -> String {
+        // rename_uniforms renames one uniform after another: a new name that is a later one's old
+        // name is renamed again
+        let renamed = |k: usize| {
+            let mut new = uniform(k);
+            if !self.uniforms[k].starts_with('$') {
+                for (j, old) in self.uniforms.iter().enumerate().skip(k + 1) {
+                    if old == new {
+                        new = uniform(j);
+                    }
+                }
+            }
+            new
+        };
+        let fill = |gap: &Gap, out: &mut String| match *gap {
+            Gap::Code(k) => code(k, out),
+            Gap::Name(k) => out.push_str(name(k)),
+            Gap::Uniform(k) => out.push_str(renamed(k)),
+        };
+        let mut out = String::with_capacity(PAGE_SIZE);
+        self.annotations.write(&self.pieces, choices, &fill, &mut out);
+        out
     }
 
     /// names: the script's variables' names, if the template has holes for them
@@ -636,7 +692,7 @@ impl PageTemplate {
             match self.gaps.get(k) {
                 Some(Gap::Code(c)) => out.push_str(&code[*c]),
                 Some(Gap::Name(n)) => out.push_str(&names[*n]),
-                None => {}
+                Some(Gap::Uniform(_)) | None => {}
             }
         }
         out

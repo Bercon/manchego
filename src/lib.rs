@@ -23,6 +23,7 @@ pub mod glsl;
 pub mod heat;
 pub mod plot;
 pub mod project;
+pub mod recode;
 pub mod page;
 pub mod report;
 pub mod rng;

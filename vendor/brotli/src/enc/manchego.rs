@@ -7,7 +7,7 @@
 pub struct Fills {
     /// the H10 hasher's bucket table set to its invalid position (at creation and in Prepare)
     pub h10_buckets: usize,
-    /// the Zopfli nodes reset before each pass (BrotliInitZopfliNodes)
+    /// the Zopfli nodes' costs, reset before each pass (InitNodeCosts)
     pub zopfli_nodes: usize,
 }
 

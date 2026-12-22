@@ -13,8 +13,9 @@ An arm's own --steps replaces the benchmark's (an arm at equal time). --seed-off
 builds arm NAME on seed SEED+K: an A/A arm of the same code on other seeds, for the noise.
 
 An arm is NAME=ARGS: the manchego options it adds to every build of it (split like a shell
-command line; empty for the code's defaults). The first arm is the baseline the others are
-compared with (or --baseline NAME).
+command line; empty for the code's defaults); a word like X=1 with X in capitals is an environment
+variable, for an experiment that has no setting. --arm-exe NAME=PATH builds an arm with another
+binary. The first arm is the baseline the others are compared with (or --baseline NAME).
 
 Fresh builds (no --resume-dir): per seed, example and arm one build of --steps on --seed SEED.
 Resumed builds: per seed, example and arm one build resumed from RESUME_DIR/SEED/EXAMPLE/
@@ -41,6 +42,7 @@ quiet machine (the wall times are only comparable then).
 import argparse
 import csv
 import math
+import os
 import re
 import shlex
 import subprocess
@@ -56,6 +58,7 @@ EXAMPLES_4K = EXAMPLES[2:]
 FIELDS = ["arm", "seed", "example", "size", "wall", "walk_costs", "walk_steps", "notes"]
 # lines of the build's output kept in the notes column: the experiments' diagnostics
 NOTES = re.compile(r"^Mildest ascent: .*$", re.M)
+ENV = re.compile(r"[A-Z][A-Z0-9_]*=")
 
 
 def count(text):
@@ -77,10 +80,12 @@ def parse_arm(text):
 
 def build(exe, example, out_dir, args):
     """One build: (final size, wall seconds, walk costs in bits, walk steps, notes)."""
+    env = dict(a.split("=", 1) for a in args if ENV.match(a))
+    args = [a for a in args if not ENV.match(a)]
     cmd = [str(exe), str(ROOT / "examples" / example), "--quiet", "--debug", "walks",
            "--output.dir", str(out_dir)] + args
     began = time.perf_counter()
-    p = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+    p = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, env={**os.environ, **env})
     wall = time.perf_counter() - began
     out = p.stdout + p.stderr
     m = re.search(r"final size (\d+) bytes", out)
@@ -168,6 +173,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", default="target/arms_bench")
     ap.add_argument("--exe", default=str(ROOT / "target" / "release" / "manchego.exe"))
+    ap.add_argument("--arm-exe", action="append", default=[], help="NAME=PATH: the binary of arm NAME (default --exe)")
     ap.add_argument("--arm", action="append", default=[], help="NAME=ARGS, repeatable; the first is the baseline")
     ap.add_argument("--baseline", help="the arm the others are compared with (default: the first)")
     ap.add_argument("--common", default="", help="options added to every build of every arm (e.g. \"--threads 32\")")
@@ -215,6 +221,7 @@ def main():
     began = time.perf_counter()
     stamp = lambda: f"[{(time.perf_counter() - began) / 3600:5.2f} h]"
     offsets = {n: int(k) for n, k in (o.split("=", 1) for o in a.seed_offset)}
+    exes = {n: Path(p) for n, p in (o.split("=", 1) for o in a.arm_exe)}
     for seed in (int(s) for s in a.seeds.split(",")):
         for ex in examples:
             base = ["--steps", a.steps]
@@ -232,7 +239,7 @@ def main():
                 # an arm's own --steps (an equal-time arm) replaces the benchmark's
                 own = base if "--steps" not in args else [x for i, x in enumerate(base) if x != "--steps" and (i == 0 or base[i - 1] != "--steps")]
                 seeded = ["--seed", str(seed + offsets.get(arm, 0))] + own
-                size, wall, costs, steps, notes = build(exe, ex, out / "runs" / arm / str(seed) / ex, seeded + common + args)
+                size, wall, costs, steps, notes = build(exes.get(arm, exe), ex, out / "runs" / arm / str(seed) / ex, seeded + common + args)
                 row = {"arm": arm, "seed": seed, "example": ex, "size": size, "wall": f"{wall:.1f}",
                        "walk_costs": " ".join(costs), "walk_steps": " ".join(steps), "notes": notes}
                 w.writerow(row)

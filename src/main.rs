@@ -9,7 +9,7 @@
 use manchego::build::{self, build};
 use manchego::compress;
 use manchego::export;
-use manchego::project::{ExportConfig, Project, SearchConfig, Steps};
+use manchego::project::{ExperimentalConfig, ExportConfig, Project, SearchConfig, SearchCost, Steps};
 use std::path::{Path, PathBuf};
 
 /// mimalloc instead of the system allocator (the default feature `mimalloc`): the search's
@@ -29,13 +29,14 @@ const USAGE: &str = "usage: manchego [PROJECT] [options]
                      deterministic, seconds
   --seed N           the base seed: walk i searches on N + i (default 0; search.seed)
   --walks N          searches run at once; the smallest wins (default: threads / queue;
-                     search.walks). The report's rebuild command is the winning walk alone
-  --queue N          a walk's candidates in flight, or auto (default: 8 for builds of 50k steps
-                     or fewer, whose walks then make more steps, else 4; search.queue)
+                     search.walks). More find a smaller page
+  --queue N          a walk's candidates in flight, or auto (default: 1; with search.cost brotli
+                     8 for builds of 50k steps or fewer, whose walks then make more steps,
+                     else 4; search.queue)
   --threads N        worker threads (default: all; search.threads)
-  --polish           the wide polish (search.polish wide): also every pair swap and relocation,
-                     on the best three walks; smaller, but it adds up to a 20k search's
-                     time whatever the steps. On by default from --steps 100k (auto)
+  --polish           with search.cost brotli, the wide polish (search.polish wide): also every
+                     pair swap and relocation, on the best three walks; smaller, but it adds up
+                     to a 20k search's time whatever the steps. On from --steps 100k (auto)
   --no-polish        the quick polish only (search.polish quick), also at 100k steps and up
 
   --<setting> VALUE  any setting of the project file by its path, for this run:
@@ -237,12 +238,21 @@ fn run(args: Args) {
             fail(&format!("--debug {d}: a search's, and no search"));
         }
     }
+    let mut unread = project.search.unread();
+    if project.search.cost == SearchCost::Coded && project.experimental != ExperimentalConfig::default() {
+        unread.push("experimental");
+    }
+    if !o.no_search && !unread.is_empty() {
+        let (s, them) = if unread.len() == 1 { ("s", "it") } else { ("", "them") };
+        println!("Warning: {} change{s} nothing: only the search with search.cost brotli reads {them}", unread.join(", "));
+    }
     let every = o.search.checkpoint_every;
     o.search = build::search_options(&project, o.resume.is_some());
     o.search.checkpoint_every = every;
     o.search.stats = debug.iter().any(|d| d == "moves");
     o.profile_cost = debug.iter().any(|d| d == "profile");
     o.cost_cache = !debug.iter().any(|d| d == "no-cost-cache");
+    o.cost = project.search.cost;
     o.walk_costs = debug.iter().any(|d| d == "walks");
     let quiet = args.flag("--quiet");
     o.search.progress = !quiet;

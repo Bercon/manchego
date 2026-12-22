@@ -11,7 +11,13 @@ removed; each entry says what it did.
 
 ## What the measurements established
 
-These shaped the current search: independent walks, a short queue, depth over breadth.
+These shaped the search at Brotli's cost (`search.cost: brotli`), the only one until December 2026:
+independent walks, a short queue, depth over breadth. [The search at the final
+coding](#searching-at-the-final-coding-december-2026) keeps what they say about pages (many separate
+funnels, a consistent start, nothing left for single changes at the end) and overturns what they say about
+costs: a cheaper cost that is exact for a stream that exists does stand in for a quality-11 call, a
+stronger encoder on the final file does pay, annealing beats DLAS, and many short walks are as good
+as few deep ones.
 
 - **Brotli is 90–94% of a candidate's time.** Printing, cloning and the rest are under 10%. Inside
   Brotli quality 11, the Zopfli shortest path is two thirds of a call and match finding at most
@@ -157,7 +163,81 @@ time (8 walks at queue 4, 20k steps: 85,528 bytes in 2,674 s):
 - **The Zopfli defaults hold:** stock settings lose 225 bytes, more than fewer steps at the same
   time.
 
+### Searching at the final coding (December 2026)
+
+The written file is no longer the encoder's stream but a smaller coding of the page
+([Brotli encoder](#brotli-encoder), [BROTLI.md](BROTLI.md#the-written-files-own-coding)). The search
+now costs its candidates by it (`search.cost: coded`, the default): a state keeps its page's coding, and a
+candidate's cost is the exact size of its parent's coding carried over to its page. It is the largest gain
+in these notes. Fresh builds of the nine examples on three seeds, 27 a row, against the version before both (the
+encoder's stream searched and written):
+
+| Search | Steps | Bytes, 27 builds | Against the first | Smaller on | Build time |
+|---|---:|---:|---:|---:|---:|
+| Brotli's cost, the version before | 20k | 84,335 | | | 1,935 s |
+| The final coding (the default) | 20k | 82,393 | −1,942 (−72 a page) | 27 | 356 s |
+| The final coding | 100k | 82,103 | −2,232 (−83 a page) | 27 | 1,224 s |
+
+The default build is smaller by 15–108 bytes a page, and 100k steps beat 20k on 26 of the 27. Builds of 200k
+steps by the old search (the same seeds, 11,398 s) came to about 83,974 bytes, so a default build now is 59 bytes a
+page smaller than those, in a thirtieth of the time. (They were made with the `http` bootstrap; 45 bytes each
+are taken off for the default one.) Longer builds level off: before the ordering rule below, seed 0 gave 27,350 bytes
+over the nine at 200k steps against 27,359 at 100k. Most of the gain is the search's: written
+with the final coding, a page searched at Brotli's cost is only about 5 bytes smaller.
+
+**An ordering rule it needed.** The first version's pages were invalid in 17 of 49 WebGL builds
+(all 7 of virgo_1302's): a declaration's relocation could put `precision highp float;` or `precision highp
+sampler3D;` behind what it is for, and Chrome then refuses the shader. The hole was older, but only the wide polish
+made that move, and seldom to that effect; the new walks make it all the time. The rule is in the declarations' dependencies now
+(`keep_precisions` in `state.rs`), with a test, and `tools/shader_check.py` compiles built pages in Chrome. The
+table above is of builds with the rule. The sums below are from before it, on both sides of each comparison.
+
+How it got its shape. Sums over six 4K intros (highway_4k, virgo_1302, core_critical, incendium,
+knits_n_sips, newton_protocol) in bits, one seed; two runs of one setting differ by up to about 100:
+
+- **The start hardly matters.** The coded walks end at the same size from the consistent start,
+  from 300-step Brotli walks and from 12.5k-step ones, so the search doesn't use Brotli's cost at
+  all.
+- **Annealing in rounds, one walk a thread,** each round from the best 8 ends of the one before and at half
+  its temperature, from 8 bits down to 0.5 in the first. The numbers hardly matter:
+
+  | Changed | Bits | As it is |
+  |---|---:|---:|
+  | 8 rounds, each at three quarters of the temperature, 10k steps | 178,756 | 178,706 |
+  | from 16 bits, 20k steps, seed 0 | 178,361 | 178,492 |
+  | the same, seed 100 | 178,368 | 178,329 |
+  | the best 2 ends, 20k steps | 178,489 | 178,492 |
+  | the best 16 ends, 20k steps | 178,492 | 178,492 |
+  | four groups of walks that mix only in the last round, 20k steps, seed 100 | 178,369 | 178,329 |
+
+  In the prototype, on four of the pages at 10k steps, a start at 4 bits or at 64 was worse.
+- **Nor do they at 100k steps,** where longer builds level off (seed 0): 177,660 bits as it is; 177,660 with eight
+  groups of walks that never mix; 177,885 from 32 bits; 177,636 with 8 rounds, each at 0.7 of the temperature.
+- **Many short walks and few long ones are level:** 32 walks of 20k steps at queue 1 and 4 of 160k at
+  queue 8 are 11 bits apart over four pages.
+- **The polish is cheap now.** The wide polish takes 1–9 s instead of about a 20k search, and took 61 bits a
+  page off 10k-step walks. So it comes both first and last.
+- **The polish's moves in the walks** (single changes and wide moves, 15% each): 178,706 against
+  178,816 without. Kept, though it is within the noise.
+- **The mildest ascent, repeated until it finds nothing** (20 moves a time): 0–7 bits a page for 3–12 s.
+  Not kept; the same time in steps gives far more.
+- **A second pass when carrying a coding over** and **stopping it early** when the candidate is clearly
+  worse: 0–1 bit for a third to a half of the time, and no gain. Not kept.
+- **Recoding the best states between the rounds,** and **changing block types and context maps in the
+  walks:** no gain. The final stage does those.
+- **Changing the coding where a move left the page as it was** (a quarter of the candidates): 3 stretches parsed
+  again instead of 10 end level (178,428 against 178,492), 30 to 100 were no better.
+- **Twice the steps still pay:** 178,706 bits at 10k, 178,492 at 20k and 178,115 at 40k, so the last doubling is
+  worth 8 bytes a page.
+- **The final stage's effort:** 200k steps a chain take 73.5 bytes a page off the encoder's stream of six
+  such pages, 400k 75.7 and 1M 77.8. A build gives it 20 times the walks' steps, up to 1M.
+- **Other distance parameters** (NPOSTFIX 0–3 with NDIRECT 0–15 of each) never make the finished
+  coding smaller on seven pages. Another context mode for the literals, its maps annealed again, saves 4 bits on
+  one page and costs up to 1,278 on the others.
+
 ## Search algorithms
+
+Measured on the search at Brotli's cost (`search.cost: brotli`).
 
 | Experiment | Result |
 |---|---|
@@ -287,6 +367,24 @@ Measured and left out:
   `x/2.`) as choices (`opt.rewrites arg_flips,halves`): fresh 20k builds, six seeds, −59
   bytes over 54 (25/5/24, p 1.0; −76 on the first three seeds, +17 on the next three) at 5% more
   time; flips alone from the 50k checkpoints −17 (8/3/10). Not kept.
+- **Equivalent spellings as hidden choices** of the consistent start and the polish (December
+  2026, not kept): `i++` / `i+=1`; `x+=e` / `x=x+e` / `x=e+x` (and `-`, `*`, `/`); `?:` / `if` in
+  returns and assignments; `a-b` / `-b+a`; WGSL `var a:T=e` / `var a=e`, `var` / `let`, `vec3f` /
+  `vec3<f32>` / `vec3`; `distance` / `length`, `clamp` / `min(max())` / `saturate`, `pow(x,2.)` /
+  `x*x`; argument flips; halves; and, rounding differently, `mix`, `normalize` and `inversesqrt`
+  written out and a common factor taken out. Each rule was offered everywhere and only where the
+  form makes a 6-token run the page already has, with a group move per form.
+  - **On finished pages nothing helps.** On the 24 pages of the 200k checkpoints (eight examples,
+    three seeds) after the wide polish and the mildest ascent, none of the 4,808 other forms made
+    alone gives a smaller page. With the group moves and the quick polish, every rule gains 0
+    bits but halves in matching runs (39 bits, two INCENDIUM pages), halves everywhere (2 bits)
+    and flips (1 bit).
+  - **In the whole polish** (all the exact rules, flips and halves on from the checkpoint's load):
+    0 bytes over 15 pages (3/10/2).
+  - **From the consistent start** (`--steps 1`, nine examples) the pages differ by the path taken:
+    all the exact rules +21 bytes, flips and halves too +40. The best, compound assignments in
+    matching runs, −22 bytes, is core_critical alone (−26), and gains nothing on its 200k pages.
+  - `++i` as a statement was at least 21 bits bigger at every place costed.
 - The consistent start's statements with the most repeated first (`opt.start_rules shared_first`):
   −14 bytes over 27 fresh builds, on incendium only (2/24/1). `decl_order` never changes a
   page.
@@ -306,13 +404,32 @@ Measured and left out:
 - **Encoder settings on fixed pages** (December 2026: the nine unsearched pages and the 27 final
   pages of the 200k checkpoints): splitter rounds 10 instead of 3
   and keeping the best Zopfli pass change nothing on the final pages; Zopfli damping (1, 3) and
-  context-aware literal costs make every final page 390–880 bytes bigger; the default splitter
+  context-aware literal costs make the 27 final pages 390–880 bytes bigger in total; the default splitter
   seed (7) is the smallest of 17 on every page. **A local search of the literal context map** is 9 bytes smaller on the 27 final pages (smaller on 9, bigger on none) and 17 on the
   unsearched ones, but triples a build's time as the search's cost. **Kept for the written file
   alone:** it tries its streams with 4 rounds as well and keeps the smallest, at no measurable time
   (on 2k-step searches of the nine examples the same pages, 3 bytes smaller in total; the nine
   unsearched builds 21 bytes smaller, none bigger). The six settings stay in the code, off for the
   search (`brotli:` in [SETTINGS.md](SETTINGS.md#brotli)).
+- **Closed probes of the encoder** (December 2026, on the 27 final pages of 200k builds and the nine
+  unsearched ones): the other literal context modes (LSB6, MSB6, signed) forced instead of UTF8 make
+  0 of the 27 smaller; 1–3 match candidates in the first Zopfli pass instead of 5 make pages bigger; the
+  page as two metablocks is bigger on all 36.
+- **A coding of our own for the written file** (`src/recode/`, [BROTLI.md](BROTLI.md#the-written-files-own-coding)):
+  kept. It takes the encoder's smallest stream apart into its choices (the parse, the block types, the
+  context maps, the prefix codes) and anneals them, every change measured in the stream's exact bits.
+  Against the file as it was written before (both modes, every block size, the context map search), on
+  saved pages, every stream decoded:
+
+  | Pages | Bytes | A page | The codes alone |
+  |---|---:|---:|---:|
+  | 27 default 20k builds | −1257 | −46.6 | −197 |
+  | 27 final 200k pages | −1250 | −46.3 | −158 |
+  | 9 unsearched pages | −622 | −69.1 | −134 |
+
+  None is bigger. *The codes alone* is each code's symbol counts smoothed for the smallest description
+  and symbols together, where the encoder smooths by one fixed rule. The rest comes from choosing
+  the parse, the types and the maps together with the codes they lead to.
 - **No redundant clearing in a call** (resetting only the H10 buckets a call used instead of
   filling the whole 512 KB table, and no pool zero-fill of buffers the encoder overwrites): the
   same streams, 3.8 to 1.6 MB written a call on incendium, but no measurable time (1.005 of the
@@ -327,7 +444,7 @@ Measured and left out:
 - **Stopping a rejected candidate after a Zopfli pass** (measured offline, not built): each
   candidate's estimate after each pass (the shortest path's cost), predicted as its parent's cost
   plus the difference of their estimates, against DLAS's threshold. 2k-step walks of 8 examples
-  resumed from the 50k checkpoints (75k candidates) and fresh 2k-step walks of 6 (83k). Pass 1
+  resumed from the 50k checkpoints (83k candidates) and fresh 2k-step walks of 6 (75k). Pass 1
   predicts as well as pass 2 or 3. The real cost is mostly above the prediction (median +50 to
   +64 bits, a long upper tail) and rarely far below it (0.1% of candidates: 12 bits mature, 52
   fresh), so scaling the difference doesn't help. Stopping after pass 1 when the prediction is
@@ -417,6 +534,40 @@ Measured and left out:
   acceptances and under 0.1% of a mature one's (offline, above). On highway_4k resumed from 50k
   for 2k steps, stopping in the walks alone saved 4% of the build (10% of calls stopped), in the
   polish too 21% (53%), and caching stopped pages 28% (the cache hits back to 16%).
+- **Brotli calls in half the time, the same streams** (December 2026, the vendored encoder): a stopped
+  call takes 54% less time and a full one 53% on the 4K intros, 55% and 46% on the 1K. INCENDIUM's went from
+  5.0 to 2.2 ms stopped and from 13.0 to 5.7 ms full. What changed is listed in
+  [vendor/brotli/MANCHEGO.md](../vendor/brotli/MANCHEGO.md). Checked with 10,998 streams of 47 pages and
+  2,106 of nine others. Before it, a call on a 4K intro was 24% match finding, 39% the first Zopfli pass, 28%
+  passes 2 and 3 and 9% the rest (16, 22, 26 and 36% on a 1K).
+  - *Didn't help:* removing histogram pairs without branches, prefetching, and remembering
+    the distance-cache probes from pass to pass (4% at most).
+  - *Not built:* taking the first pass over the unchanged start of a page from the parent. A candidate
+    shares 41–46% of a 4K page with its parent, which would take about 16% off the Brotli time there and
+    nothing on a 1K. The search at the final coding (below) made it pointless.
+- **A candidate's page made 8 times as fast** (December 2026; INCENDIUM, 4 threads, the median of 3):
+  0.832 to 0.105 ms, the same pages. At Brotli's costs this was under a tenth of a candidate; at the final
+  coding it was half.
+
+  | Step | Before | After | How |
+  |---|---:|---:|---|
+  | clone the parent | 0.163 | 0.002 | the tree in chunks of 64 nodes, shared until written to |
+  | apply the names | 0.151 | 0.014 | names as numbers, scopes as bit sets; not written into the tree |
+  | print the shaders | 0.420 | 0.038 | each declaration's text kept with holes for the names, only changed ones printed again |
+  | assemble the page | 0.077 | 0.036 | the template cut up once, written straight into one string |
+  | bytes and key | 0.017 | 0.007 | one pass for both 64-bit hashes |
+
+  Checked with 1,500 random moves on three settings of each of the ten examples, against the tree printed
+  as before; a shorter run is the test `pages_from_kept_texts`.
+- **Carrying a coding over 2.5 times as fast** (December 2026, in thread cycles over recorded calls of real walks:
+  2.4–2.6 times on the 4K intros, 2.1 on kornell_box; changing one 2.2–2.5), the same codings bit for bit.
+  Most of it is the parse of the edited windows: costs laid out so that 16 copy lengths are tried in a few vector
+  instructions, matches compared 8 bytes at a time, and a bit table that turns away the 9 places in 10
+  where no dictionary word starts. The rest is Huffman code lengths without unpredictable branches and cost tables
+  kept with the parent.
+  - *Didn't pay:* a memo of the places without a word by their first 8 bytes, and aligned cost rows.
+  - *Not tried:* counting a child's symbols from its parent's histograms, perhaps 10%; relaxing the paths that share
+    their last distances together, about 5%.
 - **Build settings** (2k steps from the 50k checkpoints, the median of 3, the same pages):
   mimalloc 0.955 of the time, now the default allocator; PGO 0.958, `target-cpu=native` 0.983,
   fat LTO 0.996, each against the system allocator.

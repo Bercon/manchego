@@ -56,6 +56,9 @@ fn EstimateBitCostsForLiteralsUTF8(
     let window_half: usize = 495usize;
     let in_window: usize = min(window_half, len);
     let mut in_window_utf8 = [0usize; 3];
+    // manchego: the last count in the window per position class, and its logarithm: the counts
+    // rarely change between bytes
+    let mut in_window_log = [(0usize, FastLog2f64(0)); 3];
     let mut i: usize;
     {
         let mut last_c: usize = 0usize;
@@ -158,8 +161,11 @@ fn EstimateBitCostsForLiteralsUTF8(
                 if histo == 0usize {
                     histo = 1;
                 }
-                lit_cost = FastLog2f64(in_window_utf8[utf8_pos] as u64) as f64
-                    - FastLog2f64(histo as u64) as f64;
+                let in_window = in_window_utf8[utf8_pos];
+                if in_window_log[utf8_pos].0 != in_window {
+                    in_window_log[utf8_pos] = (in_window, FastLog2f64(in_window as u64));
+                }
+                lit_cost = in_window_log[utf8_pos].1 as f64 - FastLog2f64(histo as u64) as f64;
                 lit_cost += 0.02905;
                 if lit_cost < 1.0 {
                     lit_cost *= 0.5;

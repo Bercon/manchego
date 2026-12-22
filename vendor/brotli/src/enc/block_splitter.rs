@@ -9,8 +9,8 @@ use super::block_split::BlockSplit;
 use super::cluster::{BrotliHistogramBitCostDistance, BrotliHistogramCombine, HistogramPair};
 use super::command::Command;
 use super::histogram::{
-    ClearHistograms, CostAccessors, HistogramAddHistogram, HistogramAddItem, HistogramAddVector,
-    HistogramClear, HistogramCommand, HistogramDistance, HistogramLiteral,
+    ClearHistograms, CostAccessors, HistogramAddItem, HistogramAddVector, HistogramClear,
+    HistogramCommand, HistogramDistance, HistogramLiteral,
 };
 use super::util::FastLog2;
 use super::vectorization::{sum8i, v256, v256i, Mem256f};
@@ -208,12 +208,13 @@ fn RefineEntropyCodes<
         .wrapping_div(num_histograms)
         .wrapping_mul(num_histograms);
     for iter in 0usize..iters {
-        let mut sample = HistogramType::default();
-        HistogramClear(&mut sample);
-        RandomSample(&mut seed, data, length, stride, &mut sample);
-        HistogramAddHistogram(
+        // manchego: added to the histogram itself, not to an empty one that is then added to it
+        RandomSample(
+            &mut seed,
+            data,
+            length,
+            stride,
             &mut histograms[iter.wrapping_rem(num_histograms)],
-            &mut sample,
         );
     }
 }

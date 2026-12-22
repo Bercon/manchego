@@ -175,7 +175,8 @@ pub fn files(r: &Report) -> Vec<(String, String)> {
     let total = bits(0, r.page.len()) / 8.0;
     let mut md = format!("# {}: where the bytes go\n\n", r.title);
     md.push_str(
-        "Costs are stream bytes estimated from Brotli's own parse of the page (the heat map of the report). \
+        "Costs are the stream bytes the page's symbols take, without the stream's descriptions of its codes \
+         (the heat map of the report). \
          A source line costs what the page bytes linked to its tokens cost; the links come from matching \
          the page's tokens to the files' (approximate where marked). Files here:\n\n\
          - `lines.tsv`: file, line, bytes, text: every line of every source file.\n\
@@ -188,7 +189,7 @@ pub fn files(r: &Report) -> Vec<(String, String)> {
     for s in &r.stats {
         writeln!(md, "- {} ({})", s.text(), s.note).unwrap();
     }
-    writeln!(md, "- heat total: {total:.0} B estimated").unwrap();
+    writeln!(md, "- heat total: {total:.0} B").unwrap();
 
     md.push_str("\n## By region\n\n| region | page bytes | stream bytes | bits per byte |\n|---|---:|---:|---:|\n");
     for g in &r.regions {

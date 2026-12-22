@@ -50,7 +50,7 @@ fn heat_layers(report: &mut Report, heat: &crate::heat::Heat) {
         id: "heat".into(),
         title: "Brotli heat".into(),
         description: format!(
-            "The bits the stream spends on each byte, estimated from the encoder's own parse: {:.0} B in all ({} B stream). Literals: {literals} bytes, {:.0} B; copies and dictionary words: the rest.",
+            "The bits the stream spends on each byte: {:.0} B in all; the rest of the {} B stream describes its codes. Literals: {literals} bytes, {:.0} B; copies and dictionary words: the rest.",
             total / 8.0,
             heat.stream_bytes,
             literal_bits / 8.0
@@ -64,7 +64,7 @@ fn heat_layers(report: &mut Report, heat: &crate::heat::Heat) {
             .filter(|r| r.kind == kind)
             .map(|r| {
                 let (c, d, x) = r.parts;
-                let cost = format!("{:.1} bits = {c:.1} command + {d:.1} distance + {x} extra", r.bits);
+                let cost = format!("{} bits = {c} command + {d} distance + {x} extra", r.bits());
                 let label = match (kind, r.word) {
                     (H::Copy, _) => format!(
                         "copy of {} B from {} B back (bytes {}–{}): {cost}",

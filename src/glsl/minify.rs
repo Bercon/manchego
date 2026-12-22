@@ -178,9 +178,9 @@ pub fn minify_tree(sources: &[(String, String)], passes: &[&str], cost: Option<&
 #[derive(Clone, Debug, Default)]
 pub struct Program {
     pub lang: Lang,
-    /// Module::substituted_letters
+    /// ModuleInfo::substituted_letters
     pub substituted_letters: String,
-    /// Module::script_names
+    /// ModuleInfo::script_names
     pub script_names: Vec<String>,
 }
 
@@ -195,7 +195,7 @@ pub fn minify_program(
 ) -> Result<Module> {
     let parts: Vec<(&str, &str)> = sources.iter().map(|(n, t)| (n.as_str(), t.as_str())).collect();
     let mut tree = parse_program_lang(program.lang, &parts, &program.substituted_letters)?;
-    tree.script_names = program.script_names.clone();
+    std::sync::Arc::make_mut(&mut tree.info).script_names = program.script_names.clone();
     let wgsl_passes: &[&str] = &["dce", "inline", "simplify", "inline-multi", "inline-locals", "reuse", "float-loops"];
     let on = |p: &str| passes.contains(&p) && (program.lang == Lang::Glsl || wgsl_passes.contains(&p));
     if on("dce") {

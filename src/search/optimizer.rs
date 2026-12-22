@@ -92,6 +92,12 @@ pub struct Options {
     /// independent searches at once (run_walks): walk i on `seed + i`, each with `queue_length`
     /// candidates in flight; the smallest wins
     pub walks: usize,
+    /// anneal instead of DLAS: the temperature (in the cost's units) at the first step and at the
+    /// last, falling geometrically between
+    pub heat: Option<(f64, f64)>,
+    /// walks that are one of several rounds: the steps a walk made in the rounds before, and in all
+    /// of them (0: no end), for the status line
+    pub rounds: Option<(usize, usize)>,
     /// a walk's slot on the shared progress board (run_walks): the board, the walk, and the steps
     /// done before this run (restart episodes)
     pub board: Option<(Arc<Board>, usize, usize)>,
@@ -135,6 +141,8 @@ impl Default for Options {
             mid_letters: MidPolishLetters::All,
             clone_names: false,
             walks: 1,
+            heat: None,
+            rounds: None,
             board: None,
         }
     }
@@ -214,31 +222,33 @@ impl Pool {
                     // the early stop: predicted from the parent, the candidate's cost is the
                     // parent's plus the difference of their first-pass estimates
                     let stop = bound.map_or(f64::INFINITY, |b| crate::search::stop_bound(&parent, b, cost.stop_margin()));
-                    let mut child = time(Step::Clone, || Box::new((*parent).clone()));
-                    let mut kind = None;
-                    let mut c = None;
-                    crate::search::with_stop_bound(stop, || if let Some(seed) = seed {
+                    let (child, kind, c) = crate::search::with_stop_bound(stop, || {
+                        let Some(seed) = seed else {
+                            let mut child = Box::new((*parent).clone());
+                            let c = cost.cost(&mut child);
+                            return (child, None, c);
+                        };
                         let mut rand = Rng::new(seed);
+                        crate::search::coded::set_candidate_seed(seed);
                         let draw = |rand: &mut Rng| -> (Box<SearchState>, MoveKind) {
                             let mut child = time(Step::Clone, || Box::new((*parent).clone()));
                             let k = time(Step::Mutate, || child.mutate(rand));
                             (child, k)
                         };
-                        let (ch, k) = draw(&mut rand);
-                        (child, kind) = (ch, Some(k));
-                        c = cost.cost_if_changed(&mut child, parent.page_key);
+                        let (mut child, mut kind) = draw(&mut rand);
+                        let mut c = cost.cost_if_changed(&mut child, parent.page_key);
                         // moves that change nothing visible are drawn again
                         for _ in 0..remutate {
                             if c.is_some() {
                                 break;
                             }
-                            let (ch, k) = draw(&mut rand);
-                            (child, kind) = (ch, Some(k));
+                            (child, kind) = draw(&mut rand);
                             c = cost.cost_if_changed(&mut child, parent.page_key);
                         }
+                        let c = c.unwrap_or_else(|| cost.cost(&mut child));
+                        (child, Some(kind), c)
                     });
                     drop(parent);
-                    let c = c.unwrap_or_else(|| cost.cost(&mut child));
                     if tx.send((ticket, child, c, kind)).is_err() {
                         return;
                     }
@@ -309,6 +319,14 @@ pub struct Run {
 /// cost, current state)). The current state shows the walk's drift on ties between improvements.
 pub type Checkpointed = (usize, f64, usize, SearchState, (usize, SearchState));
 
+impl Run {
+    /// A line of the history now, `began` when the search did.
+    pub fn log(&mut self, step: usize, best: usize, current: usize, began: Instant) {
+        self.history.push((step, best, current));
+        self.times.push(began.elapsed().as_secs_f64());
+    }
+}
+
 /// One walk from `state` (see the module docs).
 pub fn run(state: SearchState, pool: &Pool, o: &Options) -> Run {
     let began = Instant::now();
@@ -326,6 +344,7 @@ pub fn run(state: SearchState, pool: &Pool, o: &Options) -> Run {
     let mut best_cost = cost;
     let mut current = first;
     let mut rule = Rule::new(o, cost);
+    let mut chance = Rng::new(o.seed ^ 0xacce97);
     let mut tick = 0;
     let mut history = vec![(0, cost, cost)];
     let mut times = vec![began.elapsed().as_secs_f64()];
@@ -348,7 +367,14 @@ pub fn run(state: SearchState, pool: &Pool, o: &Options) -> Run {
             st.2 += ((cand_cost as f64) < new) as usize;
             st.3 += (cand_cost as f64 == new) as usize;
         }
-        if rule.accepts(cand_cost as f64) {
+        let accepted = match o.heat {
+            None => rule.accepts(cand_cost as f64),
+            Some((hot, cold)) => {
+                let t = hot * (cold / hot).powf(g as f64 / o.steps.max(1) as f64);
+                cand_cost as f64 <= rule.current - t * chance.f64().max(1e-300).ln()
+            }
+        };
+        if accepted {
             current = cand.clone();
             new = cand_cost as f64;
         }
@@ -361,8 +387,7 @@ pub fn run(state: SearchState, pool: &Pool, o: &Options) -> Run {
         }
         // the early stop: a candidate costing more than both DLAS's max and the current cost is
         // rejected, so its Brotli call may stop once it is predicted that far plus the margin
-        let bound = Some(rule.cost_max.max(rule.current) as usize);
-        q.put(&current, true, bound);
+        q.put(&current, true, Some(rule.cost_max.max(rule.current) as usize));
         let cur = rule.current as usize;
         if improved || g % 50 == 49 {
             history.push((g + 1, best_cost, cur));
@@ -422,6 +447,16 @@ fn remaining(steps: usize, rate: f64) -> String {
     format!(", {}:{:02}:{:02} left", s / 3600, s / 60 % 60, s % 60)
 }
 
+/// The line that says what the walks will be (Options::progress).
+pub fn announce_walks(o: &Options) {
+    if o.progress {
+        let w = o.walks.max(1);
+        let steps = if o.steps > 0 { format!("{} steps each", o.steps) } else { "until Ctrl+C (the build then writes the best so far)".to_string() };
+        let threads = if w == 1 { o.threads } else { (o.threads / w).max(1) };
+        println!("Starting search: {w} walk{} at queue {} ({threads} thread{} each), {steps}", if w == 1 { "" } else { "s" }, o.queue_length, if threads == 1 { "" } else { "s" });
+    }
+}
+
 /// The walks (`Options::walks`): that many searches at once, walk i a `run_walk` from
 /// `starts[i % starts.len()]` (one start, or the walks of a checkpoint) on seed `seed + i` with a pool of its own (`pool_of(threads)`, the threads shared out evenly);
 /// the runs, and the index of the smallest (the first on a tie). A walk gives the same result
@@ -429,11 +464,6 @@ fn remaining(steps: usize, rate: f64) -> String {
 /// or the other walks (the cost cache they share only remembers costs).
 pub fn run_walks(starts: &[SearchState], o: &Options, pool_of: &(dyn Fn(usize) -> Pool + Sync)) -> (Vec<Run>, usize) {
     let w = o.walks.max(1);
-    if o.progress {
-        let steps = if o.steps > 0 { format!("{} steps each", o.steps) } else { "until Ctrl+C (the build then writes the best so far)".to_string() };
-        let threads = if w == 1 { o.threads } else { (o.threads / w).max(1) };
-        println!("Starting search: {w} walk{} at queue {} ({threads} threads each), {steps}", if w == 1 { "" } else { "s" }, o.queue_length);
-    }
     if w == 1 {
         let pool = pool_of(o.threads);
         return (vec![run_walk(starts[0].clone(), &pool, o)], 0);
@@ -467,16 +497,18 @@ pub fn run_walks(starts: &[SearchState], o: &Options, pool_of: &(dyn Fn(usize) -
                 let steps: Vec<usize> = board.steps.iter().map(|s| s.load(Ordering::Relaxed)).collect();
                 let best = board.best.iter().map(|b| b.load(Ordering::Relaxed)).min().unwrap_or(usize::MAX);
                 let total: usize = steps.iter().sum();
-                let of = if o.steps > 0 { format!("/{}", o.steps) } else { String::new() };
+                let (before, all) = o.rounds.unwrap_or((0, o.steps));
+                let of = if all > 0 { format!("/{all}") } else { String::new() };
                 let best = if best == usize::MAX { "-".to_string() } else { best.div_ceil(o.unit).to_string() };
                 let rate = total as f64 / began.elapsed().as_secs_f64();
-                let left = remaining((o.steps * w).saturating_sub(total), rate);
+                let left = remaining((all.saturating_sub(before) * w).saturating_sub(total), rate);
                 shown = true;
-                eprint!("\r  {w} walks: step {}{of} B:{best} ({rate:.0} steps/s{left})   ", steps.iter().min().unwrap());
+                eprint!("\r  {w} walks: step {}{of} B:{best} ({rate:.0} steps/s{left})   ", before + steps.iter().min().unwrap());
                 let _ = std::io::stderr().flush();
             }
         }
-        if shown {
+        // the next round goes on in the same line
+        if shown && o.rounds.is_none_or(|(before, all)| all > 0 && before + o.steps >= all) {
             eprintln!();
         }
         handles.into_iter().map(|h| h.join().unwrap()).collect()
@@ -492,20 +524,19 @@ const WALK_PARTS: usize = 4;
 /// best, then the next quarter from the polished state (on a seed of its own), and so on, as one
 /// Run. The polish takes the walk to the bottom of its funnel for the single changes, where the
 /// walk's moves rarely get on their own; from there it goes on further than it would have without
-/// (docs/EXPERIMENTS.md). Not with restarts or without a step count. The polish is the same on any
-/// number of threads, so a walk gives the same alone as among others; it runs on all the search's
-/// threads, the walk's own idle meanwhile.
+/// (docs/EXPERIMENTS.md). Not with restarts, annealing or without a step count. The polish is the
+/// same on any number of threads, so a walk gives the same alone as among others; it runs on all
+/// the search's threads, the walk's own idle meanwhile.
 pub fn run_walk(state: SearchState, pool: &Pool, o: &Options) -> Run {
-    let parts = WALK_PARTS;
-    let at = o.steps / parts;
-    if o.restart > 0 || at == 0 {
+    let at = o.steps / WALK_PARTS;
+    if o.restart > 0 || at == 0 || o.heat.is_some() {
         return run_restarts(state, pool, o);
     }
     let began = Instant::now();
     let mut first = o.clone();
     first.steps = at;
     let mut r = run_restarts(state, pool, &first);
-    for k in 1..parts {
+    for k in 1..WALK_PARTS {
         // a part's end is a checkpoint only where the steps make one
         if r.checkpoints.last().is_some_and(|c| c.0 == r.steps) && (o.checkpoint_every == 0 || !r.steps.is_multiple_of(o.checkpoint_every)) {
             r.checkpoints.pop();
@@ -520,13 +551,13 @@ pub fn run_walk(state: SearchState, pool: &Pool, o: &Options) -> Run {
         s.polish_letters = match o.mid_letters {
             MidPolishLetters::Unused => PolishLetters::Unused,
             MidPolishLetters::None => PolishLetters::None,
-            MidPolishLetters::Last if k + 1 < parts => PolishLetters::None,
+            MidPolishLetters::Last if k + 1 < WALK_PARTS => PolishLetters::None,
             _ => PolishLetters::All,
         };
         crate::search::polish::polish(&mut s, pool.cost.as_ref(), o.threads.max(pool.threads), false);
         s.polish_letters = PolishLetters::All;
         let mut next = o.clone();
-        next.steps = if k + 1 == parts { o.steps - r.steps } else { at };
+        next.steps = if k + 1 == WALK_PARTS { o.steps - r.steps } else { at };
         next.seed = o.seed.wrapping_add(0x9e37_79b9_7f4a_7c15u64.wrapping_mul(k as u64));
         if let Some((b, i, before)) = &o.board {
             next.board = Some((b.clone(), *i, before + r.steps));
@@ -567,7 +598,7 @@ pub fn run_restarts(state: SearchState, pool: &Pool, o: &Options) -> Run {
     // clone_names: a generator of its own, so the strains are the same with it as without
     let mut clone_rand = Rng::new(o.seed ^ 0xc10e_5eed_7a11);
     let regroup = |s: &mut SearchState, r: &mut Rng| {
-        s.local_groups = super::clones::clone_groups(s, Some(r));
+        s.local_groups = Arc::new(super::clones::clone_groups(s, Some(r)));
         s.page_key = None;
     };
     let mut fresh = 0usize;

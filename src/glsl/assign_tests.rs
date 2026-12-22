@@ -164,7 +164,7 @@ fn min_stmt(m: &Module, s: Id) -> String {
         Node::CallStmt { call } => p.expr(m, *call, false),
         _ => return String::new(),
     }
-    crate::glsl::print::join(&p.out)
+    p.out.into_text().text
 }
 
 #[test]

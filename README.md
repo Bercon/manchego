@@ -3,7 +3,7 @@
 A size-optimizing packer for WebGL 1, WebGL 2 and WebGPU intros. It takes an intro's HTML page, its JavaScript and its shaders and writes the smallest self-extracting file it can find: a Brotli-compressed page behind a one-line Windows `.cmd` bootstrap. Made for 1 and 4 KB intros, where every byte counts and a few minutes (or hours) of search are well spent. This works in three stages:
 
 1. **Minification.** Comments, whitespace and dead code are removed: unused functions and variables, branches that can never run, code after `return`. Constants are folded, functions called once are inlined, and the HTML, JavaScript and shaders are minified.
-2. **Search the whole page against Brotli.** Shorter source isn't always smaller once compressed: a repeated pattern can cost less than a unique shorter one. So the remaining choices are made together across the HTML, the script and every shader, each measured by compressing the entire page:
+2. **Search the whole page against Brotli.** Shorter source isn't always smaller once compressed: a repeated pattern can cost less than a unique shorter one. So the remaining choices are made together across the HTML, the script and every shader, each measured by what the entire page compresses to:
    - The names of variables, functions and fields, shared between the script and the shaders
    - The order of declarations and of independent statements
    - Which functions and variables to inline when they're used more than once
@@ -71,17 +71,17 @@ Optionally, if you want basic templating of values that are used in multiple pla
 
 The search takes as long as you want:
 * `--no-search`: seconds, while you work on the intro. Minifies the intro and compresses it, but doesn't search for the best names, order and so on.
-* `--steps 20k` (the default): a good build in a minute or two.
+* `--steps 20k` (the default): a good build in under half a minute.
 * `--steps 200k` and up: the last bytes, for the release.
 
-Manchego runs several searches in parallel and polishes the best one. From 100k steps it polishes the best three with many more moves and keeps the smallest (the wide polish). At equal time this beat searching longer, but it takes longer whatever the steps, so shorter builds get it only with `--polish`, and `--no-polish` turns it off. Ctrl+C stops it and writes the best so far. Put your release settings in the project file's `search:` section, and `manchego` alone rebuilds the same file. See [docs/SETTINGS.md](docs/SETTINGS.md) for more details.
+Manchego runs many searches in parallel, one a thread, and goes on from the best of them a few times. Ctrl+C stops it and writes the best so far. Put your release settings in the project file's `search:` section, and `manchego` alone rebuilds the same file. See [docs/SETTINGS.md](docs/SETTINGS.md) for more details.
 
 Annotations, comments such as `/*@REORDER*/` or `/*@NAME x*/` (other tools call them magic comments, markers, tags or pragmas), tell Manchego what it may change: statements that may come in any order, alternatives to choose between, names to pick or keep. [docs/ANNOTATIONS.md](docs/ANNOTATIONS.md) lists every one.
 
 
 ## Compression
 
-The page is compressed with Brotli, which browsers decode natively. Quality 11 is Brotli's maximum, and Manchego goes past it: its patched encoder makes more optimal-parse passes and refines the block splits longer than stock quality 11 does (`brotli:` in the project file). Details in [docs/BROTLI.md](docs/BROTLI.md).
+The page is compressed with Brotli, which browsers decode natively. Quality 11 is Brotli's maximum, and Manchego goes past it: it takes the encoder's stream apart and searches for a smaller way to say the same page, and the size search measures every candidate page that way. Details in [docs/BROTLI.md](docs/BROTLI.md).
 
 
 ## Export
@@ -93,21 +93,21 @@ The export doesn't run in real time. Each frame is rendered on a virtual clock, 
 
 ## Results
 
-The original productions¹ used various compression techniques. Manchego beats them all, even with builds of under 2 minutes on a Ryzen 9950X3D. Running longer helps: on a 4 KB intro, a 20-minute search typically saves another 15–25 bytes.
+The original productions¹ used various compression techniques. Manchego beats them all with its default build, which takes under 20 seconds on a Ryzen 9950X3D. Running longer helps: `--steps 100k`, about a minute, saves another 13 bytes on average on a 4 KB intro.
 
 Every example is built by GitHub Actions on each change and published at **[bercon.github.io/manchego](https://bercon.github.io/manchego/)**: run the packed intros in your browser, open their reports, or download the `.cmd` files.
 
 | Intro | Year | What it is | Bytes | Time | Try it |
 |---|---|---|---:|---:|---|
-| [Kornell&nbsp;Box](examples/kornell_box/) | 2013 | 1&nbsp;KB&nbsp;WebGL&nbsp;1&nbsp;cornell&nbsp;box | 1024&nbsp;→&nbsp;**873** | 13&nbsp;s | [Run](https://bercon.github.io/manchego/kornell_box/kornell_box_uncompressed.html)&nbsp;·&nbsp;[Report](https://bercon.github.io/manchego/kornell_box/kornell_box_report.html) |
-| [Highway&nbsp;4k](examples/highway_4k/) | 2013 | 4&nbsp;KB&nbsp;WebGL&nbsp;1&nbsp;motorcycle&nbsp;race | 4096&nbsp;→&nbsp;**3536** | 71&nbsp;s | [Run](https://bercon.github.io/manchego/highway_4k/highway_4k_uncompressed.html)&nbsp;·&nbsp;[Report](https://bercon.github.io/manchego/highway_4k/highway_4k_report.html) |
-| [Core&nbsp;Critical](examples/core_critical/) | 2018 | 4&nbsp;KB&nbsp;WebGL&nbsp;1&nbsp;space&nbsp;expedition | 4096&nbsp;→&nbsp;**3775** | 99&nbsp;s | [Run](https://bercon.github.io/manchego/core_critical/core_critical_uncompressed.html)&nbsp;·&nbsp;[Report](https://bercon.github.io/manchego/core_critical/core_critical_report.html) |
-| [Newton&nbsp;Protocol](examples/newton_protocol/) | 2019 | 4&nbsp;KB&nbsp;WebGL&nbsp;2&nbsp;shiny&nbsp;spheres | 4096&nbsp;→&nbsp;**3725** | 84&nbsp;s | [Run](https://bercon.github.io/manchego/newton_protocol/newton_protocol_uncompressed.html)&nbsp;·&nbsp;[Report](https://bercon.github.io/manchego/newton_protocol/newton_protocol_report.html) |
-| [Fluid&nbsp;Dynamics&nbsp;101](examples/fluid_dynamics_101/) | 2019 | 1&nbsp;KB&nbsp;WebGL&nbsp;1&nbsp;fluid&nbsp;sim | 1024&nbsp;→&nbsp;**943** | 13&nbsp;s | [Run](https://bercon.github.io/manchego/fluid_dynamics_101/fluid_dynamics_101_uncompressed.html)&nbsp;·&nbsp;[Report](https://bercon.github.io/manchego/fluid_dynamics_101/fluid_dynamics_101_report.html) |
-| [VIRGO&nbsp;1302](examples/virgo_1302/) | 2020 | 4&nbsp;KB&nbsp;WebGL&nbsp;2&nbsp;twin&nbsp;black&nbsp;holes | 4096&nbsp;→&nbsp;**3812** | 83&nbsp;s | [Run](https://bercon.github.io/manchego/virgo_1302/virgo_1302_uncompressed.html)&nbsp;·&nbsp;[Report](https://bercon.github.io/manchego/virgo_1302/virgo_1302_report.html) |
-| [Knits&nbsp;&amp;&nbsp;Sips](examples/knits_n_sips/) | 2023 | 4&nbsp;KB&nbsp;WebGL&nbsp;1&nbsp;teapot&nbsp;still | 4095&nbsp;→&nbsp;**3688** | 92&nbsp;s | [Run](https://bercon.github.io/manchego/knits_n_sips/knits_n_sips_uncompressed.html)&nbsp;·&nbsp;[Report](https://bercon.github.io/manchego/knits_n_sips/knits_n_sips_report.html) |
-| [Feenikslintu](examples/feenikslintu/) | 2025 | 4&nbsp;KB&nbsp;WebGPU&nbsp;phoenix&nbsp;still | 4095&nbsp;→&nbsp;**3849** | 98&nbsp;s | [Run](https://bercon.github.io/manchego/feenikslintu/feenikslintu_uncompressed.html)&nbsp;·&nbsp;[Report](https://bercon.github.io/manchego/feenikslintu/feenikslintu_report.html) |
-| [INCENDIUM](examples/incendium/) | 2025 | 4&nbsp;KB&nbsp;WebGPU&nbsp;smoke&nbsp;&amp;&nbsp;fire&nbsp;sim | 4093&nbsp;→&nbsp;**3909** | 97&nbsp;s | [Run](https://bercon.github.io/manchego/incendium/incendium_uncompressed.html)&nbsp;·&nbsp;[Report](https://bercon.github.io/manchego/incendium/incendium_report.html) |
+| [Kornell&nbsp;Box](examples/kornell_box/) | 2013 | 1&nbsp;KB&nbsp;WebGL&nbsp;1&nbsp;cornell&nbsp;box | 1024&nbsp;→&nbsp;**857** | 6&nbsp;s | [Run](https://bercon.github.io/manchego/kornell_box/kornell_box_uncompressed.html)&nbsp;·&nbsp;[Report](https://bercon.github.io/manchego/kornell_box/kornell_box_report.html) |
+| [Highway&nbsp;4k](examples/highway_4k/) | 2013 | 4&nbsp;KB&nbsp;WebGL&nbsp;1&nbsp;motorcycle&nbsp;race | 4096&nbsp;→&nbsp;**3464** | 14&nbsp;s | [Run](https://bercon.github.io/manchego/highway_4k/highway_4k_uncompressed.html)&nbsp;·&nbsp;[Report](https://bercon.github.io/manchego/highway_4k/highway_4k_report.html) |
+| [Core&nbsp;Critical](examples/core_critical/) | 2018 | 4&nbsp;KB&nbsp;WebGL&nbsp;1&nbsp;space&nbsp;expedition | 4096&nbsp;→&nbsp;**3685** | 17&nbsp;s | [Run](https://bercon.github.io/manchego/core_critical/core_critical_uncompressed.html)&nbsp;·&nbsp;[Report](https://bercon.github.io/manchego/core_critical/core_critical_report.html) |
+| [Newton&nbsp;Protocol](examples/newton_protocol/) | 2019 | 4&nbsp;KB&nbsp;WebGL&nbsp;2&nbsp;shiny&nbsp;spheres | 4096&nbsp;→&nbsp;**3645** | 13&nbsp;s | [Run](https://bercon.github.io/manchego/newton_protocol/newton_protocol_uncompressed.html)&nbsp;·&nbsp;[Report](https://bercon.github.io/manchego/newton_protocol/newton_protocol_report.html) |
+| [Fluid&nbsp;Dynamics&nbsp;101](examples/fluid_dynamics_101/) | 2019 | 1&nbsp;KB&nbsp;WebGL&nbsp;1&nbsp;fluid&nbsp;sim | 1024&nbsp;→&nbsp;**920** | 6&nbsp;s | [Run](https://bercon.github.io/manchego/fluid_dynamics_101/fluid_dynamics_101_uncompressed.html)&nbsp;·&nbsp;[Report](https://bercon.github.io/manchego/fluid_dynamics_101/fluid_dynamics_101_report.html) |
+| [VIRGO&nbsp;1302](examples/virgo_1302/) | 2020 | 4&nbsp;KB&nbsp;WebGL&nbsp;2&nbsp;twin&nbsp;black&nbsp;holes | 4096&nbsp;→&nbsp;**3734** | 17&nbsp;s | [Run](https://bercon.github.io/manchego/virgo_1302/virgo_1302_uncompressed.html)&nbsp;·&nbsp;[Report](https://bercon.github.io/manchego/virgo_1302/virgo_1302_report.html) |
+| [Knits&nbsp;&amp;&nbsp;Sips](examples/knits_n_sips/) | 2023 | 4&nbsp;KB&nbsp;WebGL&nbsp;1&nbsp;teapot&nbsp;still | 4095&nbsp;→&nbsp;**3583** | 13&nbsp;s | [Run](https://bercon.github.io/manchego/knits_n_sips/knits_n_sips_uncompressed.html)&nbsp;·&nbsp;[Report](https://bercon.github.io/manchego/knits_n_sips/knits_n_sips_report.html) |
+| [Feenikslintu](examples/feenikslintu/) | 2025 | 4&nbsp;KB&nbsp;WebGPU&nbsp;phoenix&nbsp;still | 4095&nbsp;→&nbsp;**3763** | 18&nbsp;s | [Run](https://bercon.github.io/manchego/feenikslintu/feenikslintu_uncompressed.html)&nbsp;·&nbsp;[Report](https://bercon.github.io/manchego/feenikslintu/feenikslintu_report.html) |
+| [INCENDIUM](examples/incendium/) | 2025 | 4&nbsp;KB&nbsp;WebGPU&nbsp;smoke&nbsp;&amp;&nbsp;fire&nbsp;sim | 4093&nbsp;→&nbsp;**3822** | 16&nbsp;s | [Run](https://bercon.github.io/manchego/incendium/incendium_uncompressed.html)&nbsp;·&nbsp;[Report](https://bercon.github.io/manchego/incendium/incendium_report.html) |
 
 ¹ Many originals no longer run in modern browsers and have been fixed. The fixes cost more bytes than the original hacks, so if anything they handicap Manchego.
 

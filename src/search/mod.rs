@@ -1,35 +1,52 @@
 //! The size search: the searched state, the local search, the polish and the cost function (the .cmd size of the page with the state's program).
 
-pub mod optimizer;
 pub mod checkpoint;
 pub mod clones;
+pub mod coded;
+pub mod names;
+pub mod optimizer;
 pub mod polish;
+pub mod printed;
 pub mod profile;
 pub mod state;
 
 use crate::compress;
-use crate::glsl::program::{split_program, PrintMode};
-use crate::js::ScriptNames;
+use crate::js::{js_short_names, ScriptNames};
 use crate::page::PageTemplate;
 use optimizer::CostFn;
 use profile::{time, Step};
 use state::SearchState;
 use std::collections::HashMap;
 use std::cell::Cell;
-use std::hash::{DefaultHasher, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-/// A page's identity: two 64-bit SipHashes of its bytes (the second salted) and its length.
+/// A page's identity: two 64-bit hashes of its bytes and its length.
 pub type PageKey = (u64, u64, usize);
 
+/// Each hash takes the page 16 bytes at a time: the two words, each mixed with the hash so far or a
+/// constant, multiplied, the product's halves folded together (as wyhash does). The two differ in
+/// their constants and in which word meets the hash.
 pub fn page_key(data: &[u8]) -> PageKey {
-    let mut a = DefaultHasher::new();
-    a.write(data);
-    let mut b = DefaultHasher::new();
-    b.write_u64(0x9E37_79B9_7F4A_7C15);
-    b.write(data);
-    (a.finish(), b.finish(), data.len())
+    const K: [u64; 4] = [0xa076_1d64_78bd_642f, 0xe703_7ed1_a0b4_28db, 0x8ebc_6af0_9c88_c6e3, 0x5899_65cc_7537_4cc3];
+    let fold = |x: u64, y: u64| {
+        let p = u128::from(x) * u128::from(y);
+        p as u64 ^ (p >> 64) as u64
+    };
+    let (mut a, mut b) = (K[0], K[1]);
+    let mut mix = |c: &[u8; 16]| {
+        let c = u128::from_le_bytes(*c);
+        let (x, y) = (c as u64, (c >> 64) as u64);
+        a = fold(x ^ K[1], y ^ a);
+        b = fold(x ^ b, y ^ K[2]);
+    };
+    let (chunks, rest) = data.as_chunks::<16>();
+    let mut last = [0; 16];
+    last[..rest.len()].copy_from_slice(rest);
+    chunks.iter().for_each(&mut mix);
+    mix(&last);
+    let n = data.len() as u64;
+    (fold(a ^ K[3], n ^ K[0]), fold(b ^ K[0], n ^ K[3]), data.len())
 }
 
 std::thread_local! {
@@ -175,10 +192,19 @@ impl PageCost {
 
     /// The bytes Brotli compresses for this state (sets its names).
     pub fn page(&self, state: &mut SearchState) -> Vec<u8> {
-        time(Step::ApplyNames, || state.apply_names());
-        let code = time(Step::Print, || split_program(&mut state.module, PrintMode::Fast, None).expect("print"));
-        let page = time(Step::Page, || self.templates[state.alias].page_with(&code, &state.uniforms(), &self.names(state), &state.page_choices));
-        time(Step::Key, || compress::page_bytes(&page))
+        time(Step::ApplyNames, || state.assign_names());
+        time(Step::Print, || state.print_shaders());
+        let page = time(Step::Page, || {
+            let names = state.hole_names();
+            let script = js_short_names();
+            self.templates[state.alias].write(
+                |part, out| state.push_code(part, &names, out),
+                |k| names[state.a.uniform_syms[k]],
+                |v| script[state.js_names[v]].as_str(),
+                &state.page_choices,
+            )
+        });
+        time(Step::Key, || compress::into_page_bytes(page))
     }
 
     pub fn cache_stats(&self) -> CacheStats {
@@ -227,6 +253,96 @@ impl CostFn for PageCost {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::build::{prepare, setup_search, Options};
+    use crate::glsl::program::{split_program, PrintMode};
+    use crate::project::Project;
+    use crate::rng::Rng;
+    use crate::search::polish;
+
+    /// The page of a state the long way: its names written into the tree, the tree printed, the
+    /// page assembled and then its groups resolved.
+    fn page_from_tree(cost: &PageCost, state: &SearchState) -> String {
+        let mut s = state.clone();
+        s.write_names();
+        let code = split_program(&mut s.module, PrintMode::Fast, None).unwrap();
+        let page = cost.templates[s.alias].page_with(&code, &s.uniforms(), &cost.names(&s), &s.page_choices);
+        page.replace("<html>", "<html>\n")
+    }
+
+    /// A default precision comes before what it is for, whatever the declarations' moves do:
+    /// virgo_1302 has one for floats and one for 3D samplers.
+    #[test]
+    fn precisions_stay_in_front() {
+        let project = Project::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/virgo_1302/manchego.yaml")).unwrap();
+        let mut o = Options { log_passes: false, ..Options::default() };
+        o.search.threads = 1;
+        let mut state = prepare(&project, &o).unwrap().state;
+        let mut rand = Rng::new(1);
+        let mut moved = 0;
+        for _ in 0..3_000 {
+            let mut ms = state.pair_moves();
+            ms.retain(|m| matches!(m.0, state::PairKind::Decls | state::PairKind::DeclMove));
+            let (kind, i, j) = ms[rand.below(ms.len())];
+            moved += usize::from(state.swap_pair(kind, i, j));
+            let code = split_program(&mut state.module.clone(), PrintMode::Fast, None).unwrap();
+            let common = &code[0];
+            let first = |what: &str| common.find(what).unwrap_or_else(|| panic!("{what} in {common}"));
+            assert!(first("sampler3D") == first("precision highp sampler3D") + "precision highp ".len(), "{common}");
+            assert!(["float ", "vec2 ", "vec3 ", "vec4 "].iter().all(|t| common.find(t).is_none_or(|at| at > first("precision highp float"))), "{common}");
+        }
+        assert!(moved > 100, "{moved} moves made");
+    }
+
+    /// The search's cost makes the page of a state from kept texts (printed.rs): random walks over
+    /// every kind of move, on every example, each page the same as the tree's own print.
+    #[test]
+    fn pages_from_kept_texts() {
+        let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+        let mut projects: Vec<_> = std::fs::read_dir(examples).unwrap().map(|d| d.unwrap().path().join("manchego.yaml")).filter(|p| p.exists()).collect();
+        projects.sort();
+        assert!(projects.len() > 5);
+        optimizer::par_map(&projects, 4, |path| {
+            let project = Project::load(path).unwrap();
+            let mut o = Options { log_passes: false, ..Options::default() };
+            o.search.threads = 1;
+            let p = prepare(&project, &o).unwrap();
+            for round in 0..3 {
+                let mut start = p.state.clone();
+                if round > 0 {
+                    // the settings that fix, release and permute names
+                    (start.keep_short, start.release, start.letter_moves, start.group_moves) = (true, 0.1, 0.1, 0.5);
+                }
+                if round == 2 {
+                    let long = start.a.module_syms.iter().chain(&start.a.locals).map(|s| s.name.clone()).filter(|n| n.len() > 3 && !n.starts_with("main"));
+                    let long: Vec<String> = long.collect();
+                    start.kept_names = Arc::new(long.iter().take(1).cloned().collect());
+                    start.pinned = Arc::new(long.iter().rev().take(2).cloned().zip(["Q".to_string(), "ab".to_string()]).collect());
+                }
+                let setup = setup_search(start, &p.src, p.rename, p.clone_names, &o).unwrap();
+                let (cost, mut state) = (&*setup.cost, setup.start.clone());
+                let mut rand = Rng::new(round);
+                for step in 0..150 {
+                    let mut next = state.clone();
+                    let what = if step % 4 == 3 {
+                        let mut ms = polish::moves(&next);
+                        ms.extend(next.pair_moves().into_iter().map(|(k, i, j)| polish::Move::Pair(k, i, j)));
+                        let mv = ms[rand.below(ms.len())].clone();
+                        let what = format!("{mv:?}");
+                        polish::try_apply(&mut next, mv);
+                        what
+                    } else {
+                        format!("{:?}", next.mutate(&mut rand))
+                    };
+                    let page = String::from_utf8(cost.page(&mut next)).unwrap();
+                    let tree = page_from_tree(cost, &next);
+                    assert!(page == tree, "{}: round {round}, step {step}, {what}:\n{page}\n--- the tree's\n{tree}", path.display());
+                    if rand.below(3) > 0 {
+                        state = next;
+                    }
+                }
+            }
+        });
+    }
 
     #[test]
     fn cache_hits_and_keys() {
