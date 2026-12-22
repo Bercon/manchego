@@ -14,7 +14,7 @@ All of manchego's settings in one place: the keys of the project file (`manchego
 - [opt](#opt): `js.*`, `html.minify`, `skip_passes`, `skip_moves`, `keep_short_names`, `short_name_release`, `group_local_names`, `local_group_moves`, `clone_names`, `literal_spellings`, `webgl_aliases`
 - [brotli](#brotli): `zopfli_passes`, `zopfli_candidates`, `refine_iterations`; the experiments `splitter_rounds`, `splitter_seed`, `keep_best_pass`, `zopfli_damping`, `context_literal_costs`, `context_map_search`
 - [search](#search): `steps`, `seed`, `walks`, `queue`, `threads`, `polish`, `mildest_ascent`, `early_stop`
-- [experimental](#experimental): `restart`, `strains`, `strain_share`
+- [experimental](#experimental): `restart`, `strains`, `strain_share`, `mid_polish_letters`
 - [export](#export): the `export` section, `--export`, `--video`, `--audio`, `--no-audio`, `--export-frames`, `--headed`, `--chrome`
 - [parameters.yaml](#parametersyaml): `constants`, `tokens`
 - [Index](#index)
@@ -431,7 +431,7 @@ Ctrl+C during the search stops every walk; the build then polishes and writes th
 
 Default `20k`. A walk's steps (a step is one candidate taken): `20000`, `20k`, `1.5m`, or `inf`, until Ctrl+C. `0` is no search (`--no-search`). The walks run at once, so the time is about that of one walk: from about 2 000 steps/s per walk for a 4K intro to tens of thousands for the minimal example.
 
-Use a few thousand for a quick look while working on the intro, the default for a good build, and millions for the release. Up to 50k, the default `queue: auto` gives half as many walks of 2.5 times the steps, in about the same time (up to 1.13× at 50k; [search.queue](#searchqueue)). Depth pays: on INCENDIUM one walk of 80 000 steps averaged 3966 bytes, while the best of eight walks of 10 000 came to 3976–3979 ([EXPERIMENTS.md](EXPERIMENTS.md)). Command line: `--steps`.
+Use a few thousand for a quick look while working on the intro, the default for a good build, and millions for the release. Up to 50k, the default `queue: auto` gives half as many walks of more steps each, in about the same time ([search.queue](#searchqueue)). Depth pays: on INCENDIUM one walk of 80 000 steps averaged 3966 bytes, while the best of eight walks of 10 000 came to 3976–3979 ([EXPERIMENTS.md](EXPERIMENTS.md)). Command line: `--steps`.
 
 ### `search.seed`
 
@@ -450,7 +450,7 @@ A walk gives the same page alone as among others. So the report's rebuild comman
 
 Default `auto`. A walk's candidates in flight. Each candidate is a mutation of the walk's state when it was queued, and candidates are taken in queue order. A longer queue keeps more threads busy but mutates staler states. Per step, queue 4 beats 8 and 32, and 1 is about the same as 4 ([EXPERIMENTS.md](EXPERIMENTS.md)). Changes the result. Command line: `--queue`.
 
-`auto` is `8` for a build of 50k steps or fewer, and its walks make 2.5 times the steps asked: with the default walks (threads / queue) that is half as many walks, each deeper, in about the time of the queue-4 build (0.96× at 20k, 1.13× at 50k). The build prints when it chose this; `--queue 4` gives the queue-4 build. On fresh builds of the nine examples (three seeds), `auto` came to 77 bytes smaller than `--queue 4` at 20k steps in 0.96× the time, and 57 smaller at 50k in 1.13×, with the walks before the polish better on most builds; at 200k steps the same trade lost 74 bytes, and the checkpoints put the crossing at about 50–60k steps ([EXPERIMENTS.md](EXPERIMENTS.md#re-measured-on-todays-search-december-2026)). The other settings that follow the steps (the wide polish, the mildest ascent's moves) go by the steps asked, not the walks' 2.5 times. A resumed build (`--resume`) keeps queue 4, as its checkpoint's walks were made with.
+`auto` is `8` for a build of 50k steps or fewer, and its walks make 1.85 times the steps asked plus 15k (52k for 20k; at most 10 times): with the default walks (threads / queue) that is half as many walks, each deeper, in about the time of the queue-4 build (over the examples together; one page can take from about 0.8 to 1.6 times as long). The build prints when it chose this; `--queue 4` gives the queue-4 build. On fresh builds of the nine examples (three seeds), `auto` came to 241 bytes smaller in total than `--queue 4` at 5k steps in 1.06× the time, 117 smaller at 20k and level at 50k (12 smaller), both in 0.99×; at 200k steps the same trade lost 74 bytes, and the checkpoints put the crossing at about 50–60k steps ([EXPERIMENTS.md](EXPERIMENTS.md#re-measured-on-todays-search-december-2026)). The other settings that follow the steps (the wide polish, the mildest ascent's moves) go by the steps asked, not the walks' own. A resumed build (`--resume`) keeps queue 4, as its checkpoint's walks were made with.
 
 ### `search.threads`
 
@@ -487,6 +487,10 @@ Off by default (`0`). Restarts within each walk: a search episode ends when its 
 With `strains: S`, each round after the first searches S strains of the best state so far, each with a different random share of its linked parts randomized (per shader declaration and page group). `strain_share` (above 0, at most 1) fixes that share; at 0 it is 1/S. `strains` needs `restart`.
 
 `restart: 4000, strains: 3` helped INCENDIUM at 30 s builds. `seed: 1, restart: 8000, strains: 3` at 300 000 steps gave its best result in the days of one long search.
+
+### `experimental.mid_polish_letters`
+
+Default `all`. The letter swaps ([opt.letter_moves](#optletter_moves)) that the quick polishes between a walk's parts try: `all`, `unused` (only swaps with a letter no name uses), `last` (all of them, but only in the last of the three polishes) or `none`. The swaps are a large part of a short build's time; the final polish always tries all of them. Changes the result.
 
 ## export
 
@@ -619,6 +623,7 @@ One token has one value. When the shaders and the script need different values, 
 | `search.polish` (`--polish`, `--no-polish`) | `auto` | [search](#searchpolish) |
 | `search.mildest_ascent` | `10`, `20` with the wide polish | [search](#searchmildest_ascent) |
 | `experimental.restart`, `.strains`, `.strain_share` | off | [experimental](#experimentalrestart-experimentalstrains-experimentalstrain_share) |
+| `experimental.mid_polish_letters` | `all` | [experimental](#experimentalmid_polish_letters) |
 | `export.type`, `.fps`, `.duration`, `.width`, `.height`, `.start`, `.clock` | `intro`, `60`, audio length, `1920`, `1080`, `audio`, `chrome` | [export](#the-export-section) |
 | `--export`, `--video`, `--audio`, `--no-audio` | off | [export](#--export-dir) |
 | `--export-frames`, `--headed`, `--chrome` | off | [export](#--export-frames-list) |

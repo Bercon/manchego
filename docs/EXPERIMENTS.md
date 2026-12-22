@@ -119,8 +119,8 @@ walks at queue 4, 20k steps: 85,528 bytes in 2,674 s):
   4; real queue-8 builds came out about 70–90 bytes worse than this stand-in at both lengths
   measured (−48 on the best walk at 20k, +48 at 200k, where it predicts about −130 and −20), so
   the two cross where it shows about −75: between 50k and 62.5k steps of the default.
-- **So `search.queue` is `auto` by default:** queue 8 with half the walks, each making 2.5 times
-  the steps asked, for builds of 50k steps or fewer; queue 4 above that. Checked on fresh builds
+- **So `search.queue` is `auto` by default:** queue 8 with half the walks, each making more steps
+  than asked (2.5 times at first, refitted below), for builds of 50k steps or fewer; queue 4 above that. Checked on fresh builds
   (the same 27, binary at the change), against `--queue 4` at the same `--steps`:
 
   | Steps | Bytes | Smaller / same / bigger | p | Mean walk | Time |
@@ -130,9 +130,27 @@ walks at queue 4, 20k steps: 85,528 bytes in 2,674 s):
 
   Smaller in total at both, with the walks better on most builds, though the final pages split
   evenly. At 20k the time matched (the small examples slower, up to 1.26×, the big ones faster);
-  at 50k the deeper walks took 1.13× on the whole, more than the 0.91× measured before the early
-  stop. Queue 4's own gain from 20k to 50k (115 bytes for 2.5 times the steps) puts 13% more time
+  at 50k the deeper walks took 1.13× on the whole. Queue 4's own gain from 20k to 50k (115 bytes for 2.5 times the steps) puts 13% more time
   at about 15–20 bytes, so auto still comes out ahead at equal time there.
+- **The steps that take queue 4's time are a line, not a multiple:** 1.85 × steps + 15k a walk. A
+  build's time is a part that grows with the steps and a part that grows only with the walks
+  (their polishes): over the nine examples 908 s + 52.4 s per 1k steps for 8 walks at queue 4, and
+  469 s + 28.2 s for 4 at queue 8 (three seeds; fitted to the 20k and 50k builds above). Builds of
+  2k and 5k on another seed agreed: 17.4k and 23.9k steps a walk took queue 4's time, where the
+  line says 18.7k and 24.3k. At most 10 times the steps asked, so `--steps 1` still hardly
+  searches. Checked on fresh builds of three seeds it wasn't fitted to (400, 500, 600; 27 builds
+  per arm), against `--queue 4`:
+
+  | Steps | Steps a walk | Bytes | Smaller / same / bigger | p | Mean walk | Time |
+  |---|---|---|---|---|---|---|
+  | 5k | 24.3k | −241 (84,380 against 84,621) | 24 / 0 / 3 | < 0.001 | −325 (26 / 1) | 1.06× |
+  | 20k | 52k | −117 (84,271 against 84,388) | 17 / 3 / 7 | 0.06 | −210 (24 / 3) | 0.99× |
+  | 50k | 107.5k | −12 (84,198 against 84,210) | 13 / 0 / 14 | 1.0 | −125 (19 / 8) | 0.99× |
+
+  The shorter the build, the more it gains; at 50k the two are level, as the checkpoints
+  predicted, so the switch there costs nothing either way. The time matches in total, not for each
+  page: small pages take longer (fluid_dynamics_101 1.61× at 5k, 1.15× at 50k), those with long
+  polishes less (newton_protocol 0.82× and 0.92×).
 - **A queue of 2 with 16 walks lost:** slower than its steps suggest (the walks' polishes and tail
   multiply with the walks) and worse walks.
 - **The Zopfli defaults hold:** stock settings lose 225 bytes, more than fewer steps at the same
@@ -187,6 +205,7 @@ walks at queue 4, 20k steps: 85,528 bytes in 2,674 s):
 | **A polish when the best stalls** (`experimental.stagnation_polish 1000`: also a quick polish when a walk's best hasn't improved for 1000 steps; fresh 20k builds, three seeds) | Not kept. −53 bytes (14/5/8, p 0.29) at 13% more time, less than the same time in steps. |
 | **A slack after the mid-walk polish, or polishing the current state** (`experimental.polish_slack 8`: the acceptance history refilled 8 bits above the polished cost; `polish_current`: the polish of the walk's current state instead of its best; from the 50k checkpoints for 20k steps, three seeds, the seven 4K intros) | Not kept. Slack ±0 (9/4/8), current +9 (10/0/11). |
 | **Focused polish rounds** (after a round of the quick polish that keeps moves, cost only the moves that came within 32 or 64 bits of improving when last costed, until such a round keeps nothing, then a full round again; fresh 20k builds, the nine examples, three seeds) | Not kept: no better than fewer steps. Within 32 bits: −2 bytes (9/11/7, p 0.80) at 9% less time; within 64 bits +20 (7/10/10) at 8% less; with 4 walks at queue 8 and 50k steps, 64 bits +52 against the same without, at 5% less time. The walks' mean before the final polish was 23–27 bytes worse (p 0.05–0.09): the moves that only improve after others are kept are skipped until the next full round. On core_critical moves within 32 bits were 14% of the moves and 52% of the improvements, within 64 bits 30% and 64%. |
+| **Fewer letter swaps in the mid-walk polishes** (`experimental.mid_polish_letters`: only swaps with unused letters, all swaps but only in the last of the three polishes, or none; fresh 20k builds, the nine examples, seeds 400, 500, 600) | Unresolved, off by default. All save time at no size difference the 27 builds can show: unused −15 bytes (±53 at 95%; 14/3/10) at 6% less time, last +8 (±49; 13/3/11) at 8% less, none −5 (±62; 10/5/12) at 11% less. The mean walk is 16–28 bytes worse in each (not significant). What the saved time buys spent on steps isn't measured; it would be about 10–15 bytes. |
 | **The wide polish part way** (`experimental.mid_polish_wide half`: the wide polish instead of the quick one at the first mid-walk polish past half the steps; from the 100k checkpoints for 100k steps, three seeds, the seven 4K intros) | Unresolved. 79,650 to 79,626 (−24; 8/8/5, p 0.58) at 26% more time; the mean walk −31 (16/1/4, p 0.012). feenikslintu −32, incendium +18. |
 | **Don't-look bits in the mid-walk polishes** (`experimental.dont_look`: the moves on parts changed since the walk's last polish first; fresh 20k builds, three seeds) | Not kept. +10 bytes (6/12/9) at 2% less time. |
 | **Speculative costing** (`experimental.speculative 8 --walks 4`: each walk keeps 8 candidates of its current state in flight, half the walks; fresh 20k builds, three seeds) | Not kept. +61 bytes (13/1/13) at 12% less time. |

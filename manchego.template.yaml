@@ -215,7 +215,7 @@ search:
 
     # A walk's candidates in flight. Longer queues keep more threads busy but mutate staler
     # states and do worse per step. auto: 8 for builds of 50k steps or fewer, whose walks then
-    # make 2.5 times the steps (fewer, deeper walks in about the same time), else 4; the build
+    # make more steps than asked (fewer, deeper walks in about the same time), else 4; the build
     # says when it chose 8. Resumed builds: 4.
     queue: auto
 
@@ -251,6 +251,10 @@ experimental:
 
     # The share randomized in a strain, above 0 and at most 1. 0: 1 / strains.
     strain_share: 0
+
+    # The letter swaps (opt.letter_moves) the polishes between a walk's parts try: all, unused
+    # (only with letters no name uses), last (all, in the last of them only) or none.
+    mid_polish_letters: all
 
 # manchego --export DIR or --video FILE: record the built intro in Chrome, a frame at a time on a
 # virtual clock.

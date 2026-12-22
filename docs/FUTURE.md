@@ -13,11 +13,10 @@ the change is to the walks' later steps. `tools/checkpoint_builds.sh` writes fre
 
 In order, the most promising per hour of work first:
 
-1. **A steps scale for `queue: auto` that keeps the time at 50k.** Its walks make 2.5 times the
-   steps asked, which matched queue 4's time at 20k (0.96×) but took 1.13× at 50k, where it was
-   still 57 bytes smaller ([EXPERIMENTS.md](EXPERIMENTS.md#re-measured-on-todays-search-december-2026)).
-   A scale that falls with the length (about 2.2 at 50k) would keep `--steps` meaning the same
-   time; whether it keeps the bytes needs the 50k check again.
+1. **Cheaper letter swaps.** Without them in the polishes between a walk's parts, 20k builds take
+   11% less time at the same size within the noise (`experimental.mid_polish_letters none`;
+   [EXPERIMENTS.md](EXPERIMENTS.md#search-algorithms)). Whether that time spent on more steps
+   makes smaller pages needs builds at equal time, on more seeds.
 
 ## Search
 
@@ -49,9 +48,6 @@ In order, the most promising per hour of work first:
 
 ## Names
 
-- **Cheaper letter swaps.** Letter moves are on by default; their cost is the quick polish's
-  letter swaps (about 52 per letter in use), 51% more time at 20k steps and 9% at 200k. Trying only
-  the swaps with unused letters, or only in some of the mid-walk polishes, would cut it.
 - **Spec-equal builtin spellings** ([review/lit_rewriting.md](review/lit_rewriting.md)), offered as
   hidden choices only where they create a 6-token run that already occurs (babble's filter).
   Argument flips and halves offered everywhere gained nothing.

@@ -9,7 +9,7 @@
 use crate::glsl::ast::Node;
 use crate::search::optimizer::{par_map, CostFn};
 use crate::annotations::GroupKind;
-use crate::search::state::{flip_operands, swap_choice, toggle_comma, MoveKind, PairKind, SearchState};
+use crate::search::state::{flip_operands, swap_choice, toggle_comma, MoveKind, PairKind, PolishLetters, SearchState};
 
 #[derive(Clone, Debug)]
 pub enum Move {
@@ -85,8 +85,8 @@ fn all_moves(state: &SearchState) -> Vec<Move> {
             GroupKind::Reorder => out.extend((0..n).flat_map(|i| (i + 1..n).map(move |j| Move::Page(g, i, j)))),
         }
     }
-    if state.letter_moves > 0.0 && state.rename {
-        out.extend(state.letter_swaps().into_iter().map(|(p, q)| Move::Letter(p, q)));
+    if state.letter_moves > 0.0 && state.rename && state.polish_letters != PolishLetters::None {
+        out.extend(state.letter_swaps_with(state.polish_letters == PolishLetters::Unused).into_iter().map(|(p, q)| Move::Letter(p, q)));
     }
     out
 }

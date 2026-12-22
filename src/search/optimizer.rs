@@ -5,9 +5,10 @@
 //! however the threads are scheduled. run_walks runs independent walks at once and keeps the
 //! smallest. What was tried and removed is in docs/EXPERIMENTS.md.
 
+use crate::project::MidPolishLetters;
 use crate::rng::Rng;
 use crate::search::profile::{time, Step};
-use crate::search::state::{MoveKind, SearchState};
+use crate::search::state::{MoveKind, PolishLetters, SearchState};
 use std::collections::{HashMap, VecDeque};
 use std::io::Write;
 use std::sync::mpsc;
@@ -54,8 +55,9 @@ pub struct Options {
     pub wide_polish: bool,
     /// the wide polish chosen by search.polish auto (the build says so)
     pub auto_polish: bool,
-    /// the queue, walks and steps chosen by search.queue auto for a short build (the build says so)
-    pub auto_queue: bool,
+    /// the queue, walks and steps chosen by search.queue auto for a short build (the build says so):
+    /// the steps asked
+    pub auto_queue: Option<usize>,
     /// after the polish, the mildest ascent of this many of its moves (search.mildest_ascent;
     /// build::run_search); 0 off
     pub mildest_ascent: usize,
@@ -75,6 +77,8 @@ pub struct Options {
     /// each searched as an episode (0: fresh restarts)
     pub strains: usize,
     pub strain_share: f64,
+    /// the letter swaps the polishes between a walk's parts try (experimental.mid_polish_letters)
+    pub mid_letters: MidPolishLetters,
     /// a move whose page is its parent's is drawn again (from the same seeded generator), up to
     /// this many times (3: about a fifth of the moves change nothing); 0: costed as it is
     pub remutate: usize,
@@ -117,7 +121,7 @@ impl Default for Options {
             unit: 1,
             wide_polish: false,
             auto_polish: false,
-            auto_queue: false,
+            auto_queue: None,
             mildest_ascent: 0,
             checkpoints: false,
             checkpoint_every: 0,
@@ -128,6 +132,7 @@ impl Default for Options {
             restart: 0,
             strains: 0,
             strain_share: 0.0,
+            mid_letters: MidPolishLetters::All,
             clone_names: false,
             walks: 1,
             board: None,
@@ -512,7 +517,14 @@ pub fn run_walk(state: SearchState, pool: &Pool, o: &Options) -> Run {
         // on all the search's threads, not only the walk's: a walk's polishes take from 5 to 100 s,
         // and the build waits for its slowest walk; the polish keeps the same moves on any number
         // of threads, so this changes only the time
+        s.polish_letters = match o.mid_letters {
+            MidPolishLetters::Unused => PolishLetters::Unused,
+            MidPolishLetters::None => PolishLetters::None,
+            MidPolishLetters::Last if k + 1 < parts => PolishLetters::None,
+            _ => PolishLetters::All,
+        };
         crate::search::polish::polish(&mut s, pool.cost.as_ref(), o.threads.max(pool.threads), false);
+        s.polish_letters = PolishLetters::All;
         let mut next = o.clone();
         next.steps = if k + 1 == parts { o.steps - r.steps } else { at };
         next.seed = o.seed.wrapping_add(0x9e37_79b9_7f4a_7c15u64.wrapping_mul(k as u64));

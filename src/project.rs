@@ -423,7 +423,7 @@ impl Default for SearchConfig {
 }
 
 /// `search.queue`: a walk's candidates in flight, or auto: AUTO_QUEUE_SHORT for a fresh build of
-/// AUTO_QUEUE_STEPS or fewer, its walks making AUTO_QUEUE_SCALE times the steps (about the same
+/// AUTO_QUEUE_STEPS or fewer, its walks making more steps (auto_walk_steps, about the same
 /// time), else AUTO_QUEUE_LONG. Fewer, deeper walks win short builds; at 200k steps the eight
 /// walks' breadth wins (docs/EXPERIMENTS.md).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -437,20 +437,27 @@ pub const AUTO_QUEUE_STEPS: usize = 50_000;
 /// search.queue auto: the queue of a short build, and of a longer, resumed or endless one.
 pub const AUTO_QUEUE_SHORT: usize = 8;
 pub const AUTO_QUEUE_LONG: usize = 4;
-/// search.queue auto: a short build's walks make this many times the steps asked (as tenths),
-/// which takes about the time of AUTO_QUEUE_LONG's walks of the steps asked.
-pub const AUTO_QUEUE_SCALE_TENTHS: usize = 25;
+
+/// search.queue auto: the steps a short build's walks make for `steps` asked, to take about the
+/// time of AUTO_QUEUE_LONG's twice as many walks of `steps`. Fitted to builds of the nine examples
+/// (docs/EXPERIMENTS.md): a line, as a build also has a part that grows with the walks and not
+/// with the steps (their polishes), which half as many walks spend on steps instead. At most 10 times the steps (under about 2k
+/// asked), so that a build of next to no steps stays one.
+pub fn auto_walk_steps(steps: usize) -> usize {
+    (steps * 185 / 100 + 15_000).min(steps * 10)
+}
 
 impl Queue {
     /// The queue and a walk's steps for `steps` asked; `fresh`: not resumed from a checkpoint
-    /// (whose walks keep their queue). Whether auto chose the short builds' queue.
-    pub fn resolve(self, steps: Steps, fresh: bool) -> (usize, Steps, bool) {
+    /// (whose walks keep their queue). Last, when auto chose the short builds' queue: the steps
+    /// asked.
+    pub fn resolve(self, steps: Steps, fresh: bool) -> (usize, Steps, Option<usize>) {
         match (self, steps) {
-            (Queue::Count(q), _) => (q, steps, false),
+            (Queue::Count(q), _) => (q, steps, None),
             (Queue::Auto, Steps::Count(n)) if fresh && n > 0 && n <= AUTO_QUEUE_STEPS => {
-                (AUTO_QUEUE_SHORT, Steps::Count(n * AUTO_QUEUE_SCALE_TENTHS / 10), true)
+                (AUTO_QUEUE_SHORT, Steps::Count(auto_walk_steps(n)), Some(n))
             }
-            (Queue::Auto, _) => (AUTO_QUEUE_LONG, steps, false),
+            (Queue::Auto, _) => (AUTO_QUEUE_LONG, steps, None),
         }
     }
 }
@@ -513,12 +520,29 @@ pub struct ExperimentalConfig {
     pub restart: usize,
     pub strains: usize,
     pub strain_share: f64,
+    pub mid_polish_letters: MidPolishLetters,
 }
 
 impl Default for ExperimentalConfig {
     fn default() -> ExperimentalConfig {
-        ExperimentalConfig { restart: 0, strains: 0, strain_share: 0.0 }
+        ExperimentalConfig { restart: 0, strains: 0, strain_share: 0.0, mid_polish_letters: MidPolishLetters::All }
     }
+}
+
+/// `experimental.mid_polish_letters`: the letter swaps (opt.letter_moves) the polishes between a
+/// walk's parts try. The final polish tries all of them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MidPolishLetters {
+    /// every swap, in every one
+    #[default]
+    All,
+    /// only the swaps with a letter no name uses
+    Unused,
+    /// every swap, but only in the last one
+    Last,
+    /// none
+    None,
 }
 
 /// manchego.template.yaml: every key of the project file with its default.
@@ -1756,16 +1780,18 @@ mod tests {
     #[test]
     fn queue_auto() {
         let n = Steps::Count;
-        // short fresh builds: queue 8, 2.5 times the steps; longer, endless or resumed: queue 4
-        assert_eq!(Queue::Auto.resolve(n(20_000), true), (8, n(50_000), true));
-        assert_eq!(Queue::Auto.resolve(n(50_000), true), (8, n(125_000), true));
-        assert_eq!(Queue::Auto.resolve(n(50_001), true), (4, n(50_001), false));
-        assert_eq!(Queue::Auto.resolve(Steps::Inf, true), (4, Steps::Inf, false));
-        assert_eq!(Queue::Auto.resolve(n(20_000), false), (4, n(20_000), false));
-        assert_eq!(Queue::Auto.resolve(n(0), true), (4, n(0), false));
+        // short fresh builds: queue 8, more steps a walk; longer, endless or resumed: queue 4
+        assert_eq!(Queue::Auto.resolve(n(20_000), true), (8, n(52_000), Some(20_000)));
+        assert_eq!(Queue::Auto.resolve(n(50_000), true), (8, n(107_500), Some(50_000)));
+        assert_eq!(Queue::Auto.resolve(n(2_000), true), (8, n(18_700), Some(2_000)));
+        assert_eq!(Queue::Auto.resolve(n(1), true), (8, n(10), Some(1)));
+        assert_eq!(Queue::Auto.resolve(n(50_001), true), (4, n(50_001), None));
+        assert_eq!(Queue::Auto.resolve(Steps::Inf, true), (4, Steps::Inf, None));
+        assert_eq!(Queue::Auto.resolve(n(20_000), false), (4, n(20_000), None));
+        assert_eq!(Queue::Auto.resolve(n(0), true), (4, n(0), None));
         // set: as given
-        assert_eq!(Queue::Count(8).resolve(n(20_000), true), (8, n(20_000), false));
-        assert_eq!(Queue::Count(4).resolve(n(20_000), true), (4, n(20_000), false));
+        assert_eq!(Queue::Count(8).resolve(n(20_000), true), (8, n(20_000), None));
+        assert_eq!(Queue::Count(4).resolve(n(20_000), true), (4, n(20_000), None));
         for (text, want) in [("auto", Queue::Auto), ("Auto", Queue::Auto), ("8", Queue::Count(8)), ("'4'", Queue::Count(4))] {
             assert_eq!(serde_yaml_ng::from_str::<Queue>(text).unwrap(), want, "{text}");
         }

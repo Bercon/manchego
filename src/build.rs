@@ -293,7 +293,7 @@ pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o:
         crate::search::profile::enable();
     }
     let pool_of = |threads: usize| Pool::new(threads, search_cost.clone(), o.search.remutate);
-    if o.search.auto_queue {
+    if let Some(asked) = o.search.auto_queue {
         let line = format!(
             "Search: {} at queue {}, {} steps each: builds of {} steps or fewer do better so in about the same time (--queue {}: {} walks of {} steps)",
             if o.search.walks == 1 { "1 walk".to_string() } else { format!("{} walks", o.search.walks) },
@@ -302,7 +302,7 @@ pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o:
             crate::project::Steps::Count(crate::project::AUTO_QUEUE_STEPS),
             crate::project::AUTO_QUEUE_LONG,
             (o.search.threads / crate::project::AUTO_QUEUE_LONG).max(1),
-            crate::project::Steps::Count(o.search.steps * 10 / crate::project::AUTO_QUEUE_SCALE_TENTHS)
+            crate::project::Steps::Count(asked)
         );
         if o.search.progress {
             println!("{line}");
@@ -535,6 +535,7 @@ pub fn search_options(project: &Project, resumed: bool) -> SearchOptions {
     o.restart = x.restart;
     o.strains = x.strains;
     o.strain_share = x.strain_share;
+    o.mid_letters = x.mid_polish_letters;
     o.wide_polish = s.polish.wide(s.steps);
     o.auto_polish = s.polish == crate::project::Polish::Auto && o.wide_polish;
     o.early_stop = s.early_stop;

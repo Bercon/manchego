@@ -31,7 +31,7 @@ const USAGE: &str = "usage: manchego [PROJECT] [options]
   --walks N          searches run at once; the smallest wins (default: threads / queue;
                      search.walks). The report's rebuild command is the winning walk alone
   --queue N          a walk's candidates in flight, or auto (default: 8 for builds of 50k steps
-                     or fewer, whose walks then make 2.5x the steps, else 4; search.queue)
+                     or fewer, whose walks then make more steps, else 4; search.queue)
   --threads N        worker threads (default: all; search.threads)
   --polish           the wide polish (search.polish wide): also every pair swap and relocation,
                      on the best three walks; smaller, but it adds up to a 20k search's

@@ -73,6 +73,15 @@ pub enum MoveKind {
     Letters,
 }
 
+/// The letter swaps (SearchState::letter_swaps) a polish tries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PolishLetters {
+    All,
+    /// only those with a letter no name uses
+    Unused,
+    None,
+}
+
 /// The polish's wide moves (SearchState::pair_moves): the rankings and orders it swaps pairs
 /// of, and its relocations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -346,6 +355,8 @@ pub struct SearchState {
     /// the weight of the letter moves in the search, and whether the polish makes them (0: off;
     /// manchego.yaml "opt.letter_moves")
     pub letter_moves: f64,
+    /// the letter swaps a polish of this state tries (experimental.mid_polish_letters)
+    pub polish_letters: PolishLetters,
 }
 
 fn is_swizzle_name(s: &str, lang: Lang) -> bool {
@@ -611,6 +622,7 @@ impl SearchState {
             stop_estimate: None,
             letters: Vec::new(),
             letter_moves: 0.0,
+            polish_letters: PolishLetters::All,
         };
         state.apply_field_set();
         Ok(state)
@@ -1357,6 +1369,11 @@ impl SearchState {
     /// renames every name with p's letter (Pakettic's rename). The letters a fixed name keeps
     /// (source.names, keep_short_names) stay out.
     pub(crate) fn letter_swaps(&self) -> Vec<(usize, usize)> {
+        self.letter_swaps_with(false)
+    }
+
+    /// `letter_swaps`; `unused`: only those with q a letter no name uses.
+    pub(crate) fn letter_swaps_with(&self, unused: bool) -> Vec<(usize, usize)> {
         let names = names_for(&self.module);
         let singles = single_names(names);
         let a = &self.a;
@@ -1377,7 +1394,7 @@ impl SearchState {
         let free = |k: usize| !fixed.contains(names[singles[k]].as_str());
         let mut out = Vec::new();
         for p in (0..singles.len()).filter(|&p| used[p] && free(p)) {
-            out.extend((0..singles.len()).filter(|&q| q != p && free(q) && !(used[q] && q < p)).map(|q| (p, q)));
+            out.extend((0..singles.len()).filter(|&q| q != p && free(q) && !(used[q] && (unused || q < p))).map(|q| (p, q)));
         }
         out
     }
