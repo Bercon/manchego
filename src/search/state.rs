@@ -229,13 +229,13 @@ pub struct Analysis {
     pub deps: HashMap<Id, Vec<Id>>,
     pub choices: Vec<Id>,
     pub stmt_runs: Vec<(Id, usize, usize)>,
-    /// the shaders' annotated `#reorder` groups: (block, its members' statements); the members stay
+    /// the shaders' annotated `REORDER` groups: (block, its members' statements); the members stay
     /// contiguous and trade places whole
     pub forced: Vec<(Id, Vec<Vec<Id>>)>,
     /// WGSL statements with a condition: the optional parentheses (Module::cond_parens) are a
     /// choice
     pub has_conds: bool,
-    /// the shaders' annotated `#reorder` groups of terms (Module::term_groups, still whole)
+    /// the shaders' annotated `REORDER` groups of terms (Module::term_groups, still whole)
     pub terms: Vec<Vec<Id>>,
     pub operands: Vec<Id>,
     pub comma_blocks: Vec<Id>,
@@ -2111,7 +2111,7 @@ impl Runs<'_> {
             }
             Node::Case { value: Some(v) } => self.expr(*v, acc),
             Node::Return { expr: Some(e) } => self.expr(*e, acc),
-            // a statement #alternative: whichever option prints
+            // a statement ALTERNATIVE: whichever option prints
             Node::Choice { options, .. } => {
                 for &o in options {
                     self.stmt(o, acc);
@@ -2122,7 +2122,7 @@ impl Runs<'_> {
     }
 }
 
-/// Takes the annotated `#reorder` marks (Node::Mark) out of every block; returns the groups, as
+/// Takes the annotated `REORDER` marks (Node::Mark) out of every block; returns the groups, as
 /// (block, the statements of each member), that have two or more non-empty members. The passes
 /// may have removed or inlined statements: a group that doesn't nest properly in one block is
 /// dropped.

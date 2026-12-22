@@ -49,8 +49,6 @@ Build Manchego and then the minimal example:
 cargo run --release -- examples/minimal
 ```
 
-The build is for your own CPU (`target-cpu=native` in [.cargo/config.toml](.cargo/config.toml)), so the binary may not run on other machines. To build one that will, set `RUSTFLAGS="-C target-cpu=x86-64-v2"`.
-
 This produces four main outputs to `examples/minimal/build/` (see them online: [run it](https://bercon.github.io/manchego/minimal/minimal_uncompressed.html), [its report](https://bercon.github.io/manchego/minimal/minimal_report.html)):
 * `minimal.cmd` - The final entry, double-click it on Windows and the intro opens in the default browser.
 * `minimal_uncompressed.html` - The page without Brotli compression and bootstrap. Drag'n'drop to browser.
@@ -58,21 +56,21 @@ This produces four main outputs to `examples/minimal/build/` (see them online: [
 * `data/*` - Debug pages, the intermediate files, the heat map as text, etc.
 
 How the `.cmd` file works (details in [docs/BOOTSTRAP.md](docs/BOOTSTRAP.md)):
-* double-clicking it runs its first line in cmd, which starts PowerShell,
-* PowerShell starts a local web server, opens the default browser on it, serves the `.cmd` file itself as a Brotli-compressed page
-* the command is crafted to also be a Brotli metadata, so the browser's Brotli decoder skips it,
-* then decodes the rest of the file as the web page.
+* Double-clicking it runs its first line in cmd, which starts PowerShell.
+* PowerShell listens on a local port and opens the default browser there.
+* It then sends the `.cmd` file itself, which is an HTTP response holding the Brotli-compressed page.
+* The browser decompresses the page and displays it.
 
 Optionally you can skip the bootstrapping and just get the `.html.br` file that can be served via web server or bundled launcher.
 
 The `<name>_report.html` is an interactive view into how the compression works. You can see how many **bits** each character takes after Brotli compression, pretty print the minified output, map everything back to original source code, search the Brotli dictionary, and more! This is your number one tool when trying to find out what is eating all the bytes.
 
-To configure how Manchego builds your intro, you'll need `manchego.yaml` configuration file. [manchego.template.yaml](manchego.template.yaml) has most options explained. The `minimal` example has a simpler one that's enough to get started: [examples/minimal/manchego.yaml](examples/minimal/manchego.yaml).
+To configure how Manchego builds your intro, you'll need a `manchego.yaml` configuration file. [manchego.template.yaml](manchego.template.yaml) has most options explained. The `minimal` example has a simpler one that's enough to get started: [examples/minimal/manchego.yaml](examples/minimal/manchego.yaml).
 
 Optionally, if you want basic templating of values that are used in multiple places, you can add `parameters.yaml`: Manchego replaces them in your sources at build time. See [parameters.template.yaml](parameters.template.yaml).
 
 The search takes as long as you want:
-* `--no-search`: seconds, while you work on the intro. Minimizes intro and compresses it, skips finding optimal parameter names etc.
+* `--no-search`: seconds, while you work on the intro. Minifies the intro and compresses it, but doesn't search for the best names, order and so on.
 * `--steps 20k` (the default): a good build in a minute or two.
 * `--steps 200k` and up: the last bytes, for the release.
 
@@ -90,12 +88,12 @@ The page is compressed with Brotli, which browsers decode natively. Quality 11 i
 
 `--video intro.mp4` records the built intro in Chrome or Edge and encodes it with ffmpeg. `--export DIR` writes PNG frames and a WAV instead. Resolution, fps and duration are in the project's `export:` section ([docs/SETTINGS.md](docs/SETTINGS.md#export)).
 
-The export doesn't run in real time. Each frame is rendered on a virtual clock, so the same build gives the same video every time, even when the intro is too heavy for real time. The Audio clock is rounded as Chrome rounds it, but real playback still differs: frame pacing, audio latency, and speech synthesis, which isn't recorded at all. Use the export for previews. For the release video, capture the intro running in real time using tools such as [OBS Studio](https://obsproject.com).
+The export doesn't run in real time. Each frame is rendered on a virtual clock, so the same build gives the same video every time, even when the intro is too heavy for real time. The audio clock is rounded as Chrome rounds it, but real playback still differs: frame pacing, audio latency, and speech synthesis, which isn't recorded at all. Use the export for previews. For the release video, capture the intro running in real time using tools such as [OBS Studio](https://obsproject.com).
 
 
 ## Results
 
-The original productions¹ used various different compression techniques. Manchego beats them all even with modest sub 2 minute processing time on Ryzen 9950X3D CPU. Running longer helps: on a 4 KB intro, a 20-minute search typically saves another 15–25 bytes.
+The original productions¹ used various compression techniques. Manchego beats them all, even with builds of under 2 minutes on a Ryzen 9950X3D. Running longer helps: on a 4 KB intro, a 20-minute search typically saves another 15–25 bytes.
 
 Every example is built by GitHub Actions on each change and published at **[bercon.github.io/manchego](https://bercon.github.io/manchego/)**: run the packed intros in your browser, open their reports, or download the `.cmd` files.
 
@@ -115,7 +113,7 @@ Every example is built by GitHub Actions on each change and published at **[berc
 
 ## Limits
 
-- Fragment shaders only (GLSL ES 1.00 or 3.00), with the part model above: no vertex shaders beyond the script's own one-liner. GLSL ES 3.00's `layout` takes only `location`. Not parsed: uniform blocks, arrays of structs, array sizes other than integer literals (`float a[N]` with a `const int N`; a `#define N` works), structs declared inside functions, `invariant`, `#extension`.
+- Fragment shaders only (GLSL ES 1.00 or 3.00), as an optional `common` part and one part per shader: no vertex shaders beyond the script's own one-liner. GLSL ES 3.00's `layout` takes only `location`. Not parsed: uniform blocks, arrays of structs, array sizes other than integer literals (`float a[N]` with a `const int N`; a `#define N` works), structs declared inside functions, `invariant`, `#extension`.
 - With matrices in a shader, the search swaps the operands of `*` only where it knows both aren't matrices.
 - A `for` condition keeps its operand order (`i<8`, never `8>i`): GLSL ES 1.00 allows only `index op constant` there, and Firefox rejects the swapped form ("'for' : Invalid condition") while Chrome accepts it.
 - WebGPU: extension syntax isn't parsed (directives such as `enable f16;` are kept as written, and `f16` types and `1h` literals parse), no `entryPoint` names in the script (all entry points share one generated name), no type inference (so no typed folds, and `var x = e;` without a type doesn't merge in `reuse`), no type-spelling choice (`vec3f` / `vec3<f32>` print as written), no JS or CSS reordering. The build doesn't validate the WGSL; test the page in a browser with WebGPU.

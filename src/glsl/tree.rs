@@ -90,7 +90,7 @@ pub fn statements(m: &Module, node: Id) -> Vec<Id> {
                 }
             }
             Node::Function { body, .. } => go(m, *body, out),
-            // a statement #alternative (statements never hold an expression Choice)
+            // a statement ALTERNATIVE (statements never hold an expression Choice)
             Node::Choice { options, .. } => options.iter().for_each(|&o| go(m, o, out)),
             _ => {}
         }

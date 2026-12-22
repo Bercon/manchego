@@ -2,16 +2,16 @@
 
 All of manchego's settings in one place: the keys of the project file (`manchego.yaml`), the sections of `parameters.yaml`, and the command-line options. Each entry says what the setting does, its default, what it changes in the output, and when to use it.
 
-[manchego.template.yaml](../manchego.template.yaml) and [parameters.template.yaml](../parameters.template.yaml) list the same keys with their defaults; a test checks the first against the code. `manchego --help` lists the options. The README explains the build these settings steer.
+[manchego.template.yaml](../manchego.template.yaml) and [parameters.template.yaml](../parameters.template.yaml) list the same keys with their defaults; a test checks the first against the code. `manchego --help` lists the options. [INTERNALS.md](INTERNALS.md) explains the build these settings steer.
 
 ## Contents
 
 - [How settings work](#how-settings-work)
-- [Command line](#command-line): `PROJECT`, `--<setting>`, `--steps`, `--no-search`, `--polish`, `--no-polish`, `--seed`, `--walks`, `--queue`, `--threads`, `--clean`, `--quiet`, `--verbose`, `--debug`, `--checkpoints`, `--resume`
+- [Command line](#command-line): `PROJECT`, `--<setting>`, `--steps`, `--no-search`, `--polish`, `--no-polish`, `--seed`, `--walks`, `--queue`, `--threads`, `--clean`, `--quiet`, `--verbose`, `--debug`, `--checkpoints`, `--checkpoint-every`, `--resume`
 - [Project and sources](#project-and-sources): `api`, `budget`, `parameters`, `html`, `js`, `shaders`
 - [output](#output): `dir`, `name`, `title`, `bootstrap`, `server`
 - [source](#source): `substituted_letters`, `names`, `webgl_context`, `js_pure_calls`
-- [opt](#opt): `js.*`, `html.minify`, `skip_passes`, `skip_moves`, `keep_short_names`, `short_name_release`, `group_local_names`, `local_group_moves`, `clone_names`, `literal_spellings`, `webgl_aliases`
+- [opt](#opt): `js.*`, `html.minify`, `skip_passes`, `skip_moves`, `keep_short_names`, `short_name_release`, `group_local_names`, `local_group_moves`, `clone_names`, `literal_spellings`, `letter_moves`, `webgl_aliases`
 - [brotli](#brotli): `zopfli_passes`, `zopfli_candidates`, `refine_iterations`; the experiments `splitter_rounds`, `splitter_seed`, `keep_best_pass`, `zopfli_damping`, `context_literal_costs`, `context_map_search`
 - [search](#search): `steps`, `seed`, `walks`, `queue`, `threads`, `polish`, `mildest_ascent`, `early_stop`
 - [experimental](#experimental): `restart`, `strains`, `strain_share`, `mid_polish_letters`
@@ -622,6 +622,7 @@ One token has one value. When the shaders and the script need different values, 
 | `search.threads` (`--threads`) | all | [search](#searchthreads) |
 | `search.polish` (`--polish`, `--no-polish`) | `auto` | [search](#searchpolish) |
 | `search.mildest_ascent` | `10`, `20` with the wide polish | [search](#searchmildest_ascent) |
+| `search.early_stop` | `8` | [search](#searchearly_stop) |
 | `experimental.restart`, `.strains`, `.strain_share` | off | [experimental](#experimentalrestart-experimentalstrains-experimentalstrain_share) |
 | `experimental.mid_polish_letters` | `all` | [experimental](#experimentalmid_polish_letters) |
 | `export.type`, `.fps`, `.duration`, `.width`, `.height`, `.start`, `.clock` | `intro`, `60`, audio length, `1920`, `1080`, `audio`, `chrome` | [export](#the-export-section) |

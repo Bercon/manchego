@@ -6,8 +6,7 @@ uses the INCENDIUM engine (`examples/incendium/`): the 3D fluid simulation, the 
 the ray march, all in WebGPU compute shaders. Here it runs six simulations one after another (the
 head, the left wing, the right wing, the tail, the body, then the environment over all of them),
 keeps each in its own buffer and ray marches the six together into one image.
-Original sources: https://github.com/Bercon/feenikslintu (the same files are in
-`incendium/executable_graphics/` at the top of this repository).
+Original sources: https://github.com/Bercon/feenikslintu
 
 ## Building
 

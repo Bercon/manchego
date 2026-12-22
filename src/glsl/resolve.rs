@@ -486,7 +486,7 @@ impl<'m> Resolver<'m> {
     }
 }
 
-/// A scope's mark for a name a statement #alternative in it declares (no name holds a NUL).
+/// A scope's mark for a name a statement ALTERNATIVE in it declares (no name holds a NUL).
 fn alt_key(name: &str) -> String {
     format!(" {name}")
 }

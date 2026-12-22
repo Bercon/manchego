@@ -25,7 +25,7 @@ Manchego does all of that now. Changes:
 * **The script is minified by the build** (`opt.js.minify`, Oxc) instead of Closure Compiler. It now uses the full WebGL method names and `gl.CONSTANTS`, and the build turns those into aliases and numbers. Manchego writes the alias loop at `CODE_WEBGL_ALIASES` and picks the letter index; the 2018 loop used 6. The calls are bare inside `with (gl)` as in 2018, each marked `/*@WEBGL*/.method(...)`, which the build writes as its alias or full name: about 11 bytes smaller than `gl.` in front of every call (100k-step searches, seeds 0-2: 3745, 3745, 3742 against 3750, 3757, 3758).
   * The 2018 aliases had a bug in today's Chrome: `ce`, meant for `compileShader`, now points at `clearDepth`, so no shader compiled.
 * **The shaders and uniforms are template literals** (`` `CODE_SCENE` ``, `` `S` ``, ...), so the build fills in the minified shaders and the renamed uniforms.
-* **The resolution comes from the project file** (`P_W`, `P_H`) instead of replacing every `1280` and `720` in the code.
+* **The resolution comes from `parameters.yaml`** (`P_W`, `P_H`) instead of replacing every `1280` and `720` in the code.
 * **The music starts on the first click** (`onclick = () => mMixBuf.play()`). In 2018 it started when the page opened, but browsers now block sound until the user interacts with the page.
 * **New color mapping in `post.glsl`.** Fixed original not using proper linear to gamma mapping
 

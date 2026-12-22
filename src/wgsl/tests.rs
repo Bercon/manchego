@@ -131,7 +131,7 @@ fn incendium_shaders() {
     round_trip(&fill(&common));
     for f in ["advect", "blur", "composite", "divergence", "gradient_subtract", "interpolate", "lighting", "music", "render", "restrict", "solve"] {
         let src = read(&format!("{dir}/{f}.wgsl")).unwrap();
-        // the #alternative lines declare a name twice: fine for the parser
+        // the ALTERNATIVE lines declare a name twice: fine for the parser
         round_trip(&fill(&src));
     }
 }

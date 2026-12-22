@@ -9,7 +9,7 @@ Annotations are comments of the form `/*@NAME*/` that tell Manchego something ab
 | [`/*@NAME x*/`](#name-and-keep) | script, shaders | The name just before it becomes `x`. |
 | [`/*@KEEP*/`](#name-and-keep) | script, shaders | The name just before it stays as written. |
 | [`/*@WEBGL*/`](#webgl) | script | A call on the WebGL context inside `with (context)`. |
-| [`/*@INCLUDE "file"*/`](#include) | shader files | The file's text in its place. |
+| [`/*@INCLUDE "file"*/`](#include) | script, shader files | The file's text in its place. |
 | [`/*@DEBUG*/` `/*@END_DEBUG*/`](#debug-and-drop) | script, shader files | Kept only in `data/debug.html`. |
 | [`/*@DROP*/` `/*@END_DROP*/`](#debug-and-drop) | script, shader files | Always dropped. |
 
@@ -104,7 +104,7 @@ Errors:
 - a name already in use;
 - a variable written as a shorthand property (`{device}`).
 
-`names` in the project file does the same as `/*@NAME*/` without touching the source, and a name picked in both places is an error. See [SETTINGS.md](SETTINGS.md#sourcenames).
+`source.names` in the project file does the same as `/*@NAME*/` without touching the source, and a name picked in both places is an error. See [SETTINGS.md](SETTINGS.md#sourcenames).
 
 ## WEBGL
 
@@ -124,11 +124,11 @@ The page has the call bare: `bf(34962,cB())`, or the full name where the method 
 /*@INCLUDE "scene.glsl"*/
 ```
 
-In a shader file (GLSL or WGSL), the annotation is replaced with that file's text before anything else reads the shader, so a part can be one file that pulls in the others.
+In a shader file (GLSL or WGSL) or the script, the annotation is replaced with that file's text before anything else reads the source. A shader part can then be one file that pulls in the others, and a script can keep nested code, such as an AudioWorklet's source inside a template literal, in a file of its own.
 
 - The path is in double quotes, relative to the including file.
 - Included files may include others; a file that includes itself, directly or through others, is an error.
-- A file's `DEBUG` and `DROP` blocks are dropped before its includes are read.
+- In shaders, a file's `DEBUG` and `DROP` blocks are dropped before its includes are read. In the script the includes go in first, and the blocks are resolved afterwards.
 - The included files are project files: `--clean` refuses an output folder that holds one.
 
 ## DEBUG and DROP

@@ -268,7 +268,7 @@ impl Printer {
     fn stmt(&mut self, m: &Module, s: Id) {
         match m.node(s) {
             Node::Mark { .. } => {}
-            // a statement #alternative: its active option inline (pretty: the others as comments)
+            // a statement ALTERNATIVE: its active option inline (pretty: the others as comments)
             Node::Choice { options, hidden } if is_stmt_choice(m, s) => {
                 let Node::Block { stmts, .. } = m.node(options[0]) else { unreachable!() };
                 for (k, &x) in stmts.iter().enumerate() {

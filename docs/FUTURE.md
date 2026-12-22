@@ -72,7 +72,7 @@ In order, the most promising per hour of work first:
     block appears.
   - **Names:** one name for every loop counter where scopes allow, and the same local name for
     locals with the same initializer in different functions (`vec2 uv=...` everywhere).
-  - **Terms:** a `#reorder` sum or product's terms sorted by the same rule as statements.
+  - **Terms:** a `/*@REORDER*/` sum or product's terms sorted by the same rule as statements.
   - **Page order:** shaders that share the most code next to each other, so their repeats fall
     within the short copy distances.
 
@@ -102,5 +102,5 @@ In order, the most promising per hour of work first:
   `reuse` of untyped `var`s), type-spelling choices (`vec3f` / `vec3<f32>`).
 - **GLSL:** uniform blocks, arrays of structs, non-literal array sizes, structs inside functions.
 - **A smaller bootstrap:** the cuts and ideas are in [BOOTSTRAP.md](BOOTSTRAP.md#can-we-make-it-even-smaller).
-- **highway_4k is 25 bytes bigger** at the default 20k steps than at 200k. Worth a look, and a 200k
-  run of all examples.
+- **highway_4k is 25 bytes bigger** at the default 20k steps than at 200k (measured before
+  `search.queue: auto`). Worth measuring again, with a 200k run of all examples.

@@ -13,10 +13,9 @@
 //! member of a reorder group).
 //!
 //! `block_annotations` reads the written form. It takes the name annotations (`/*@NAME x*/`,
-//! `/*@KEEP*/`) out, and turns the group annotations into an internal line form, `// #reorder`,
-//! `// #and`, `// #endreorder`, `// #alternative`, `// #or`, `// #endalternative`, each followed
-//! by a line break, which the rest of this module reads. The line form written in a source is an
-//! error, so it can't be mistaken for an annotation.
+//! `/*@KEEP*/`) out, and turns the group annotations into an internal line form
+//! (LINE_FORM and a keyword, such as `reorder`), each followed by a line break, which the rest of
+//! this module reads.
 //!
 //! In the page (HTML) a member is the text between the annotations, trimmed, and the members are
 //! joined without a separator (CSS declarations each ending in `;`). In the script the members
@@ -122,6 +121,10 @@ pub struct Annotations {
 /// Per group: a permutation of its members (an alternative prints the first).
 pub type Choices = Vec<Vec<usize>>;
 
+/// What an annotation starts with in the internal line form, before its keyword: a line comment
+/// no source has.
+const LINE_FORM: &str = "//\u{1}#";
+
 const KEYWORDS: [(&str, GroupKind, u8); 6] = [
     ("reorder", GroupKind::Reorder, 0),
     ("and", GroupKind::Reorder, 1),
@@ -152,17 +155,10 @@ const WRITTEN: [(&str, &str); 6] = [
 
 /// The annotations, written `/*@REORDER*/`, `/*@AND*/`, `/*@END_REORDER*/`,
 /// `/*@ALTERNATIVE*/`, `/*@OR*/`, `/*@END_ALTERNATIVE*/` (upper case only), become the internal
-/// line form (`// #and` and a line break), and the name annotations (`x /*@KEEP*/`,
+/// line form (LINE_FORM, the keyword and a line break), and the name annotations (`x /*@KEEP*/`,
 /// `x /*@NAME q*/`) are taken out. `/*@` followed by another upper case word is an error (a typo);
-/// other `/*@...*/` comments (`/*@__PURE__*/`) stay. The line form written in a source is an
-/// error.
+/// other `/*@...*/` comments (`/*@__PURE__*/`) stay.
 pub fn block_annotations(text: &str, file: &str) -> Result<(String, Vec<Pin>)> {
-    for (line_no, line) in text.lines().enumerate() {
-        if let Some((_, kw)) = find_line_annotation(line) {
-            let w = WRITTEN.iter().find(|w| w.1 == kw).unwrap().0;
-            return Err(format!("{file}:{}: `// #{kw}`: annotations are written /*@{w}*/", line_no + 1));
-        }
-    }
     if !text.contains("/*@") {
         return Ok((text.to_string(), Vec::new()));
     }
@@ -184,7 +180,7 @@ pub fn block_annotations(text: &str, file: &str) -> Result<(String, Vec<Pin>)> {
             if !arg.is_empty() {
                 return Err(format!("{here}: takes nothing after it"));
             }
-            out.push_str(&format!("// #{kw}\n"));
+            out.push_str(&format!("{LINE_FORM}{kw}\n"));
         } else if ["DEBUG", "END_DEBUG", "DROP", "END_DROP"].contains(&word) {
             // resolved on the text (page::resolve_blocks): the script's later, with the debug page
             if !arg.is_empty() {
@@ -456,21 +452,21 @@ pub fn js_glue(out: &mut String, s: &str) {
 /// A shader part's annotations. Inside a function, a group of whole statements (each marker
 /// after a `;`, `{` or `}`) becomes `__mark__(g, i);` statements (parse_program turns them into
 /// ast::Node::Mark: reorder group g's i-th boundary); a group of terms, each member starting with
-/// its operator (`+ a // #and`), has each term wrapped as `+__m__(g, i, a)` (parse_program
+/// its operator (`+ a /*@AND*/`), has each term wrapped as `+__m__(g, i, a)` (parse_program
 /// records them in Module::term_groups). Between declarations they are dropped (the search
 /// orders declarations itself), and so is any other group. next: the next group number.
 ///
-/// A `#alternative` of whole statements inside a function becomes `__alt__(g, i);` statements
+/// An `ALTERNATIVE` of whole statements inside a function becomes `__alt__(g, i);` statements
 /// (parse_program turns each group into a statement ast::Node::Choice); one of expressions
 /// becomes the expression form `(a /*| b */)` (expression_alternative); one between declarations
 /// must hold functions with the same header, which become one function whose body is the
 /// alternative (decl_alternatives).
 pub fn shader_marks(text: &str, file: &str, next: &mut u32) -> Result<String> {
-    if !text.contains("// #") {
+    if !text.contains(LINE_FORM) {
         return Ok(text.to_string());
     }
     let owned;
-    let text = if text.contains("// #alternative") {
+    let text = if text.contains(&format!("{LINE_FORM}alternative")) {
         owned = decl_alternatives(text, file, next)?;
         owned.as_str()
     } else {
@@ -623,8 +619,8 @@ pub fn shader_marks(text: &str, file: &str, next: &mut u32) -> Result<String> {
     Ok(out)
 }
 
-/// An alternative of expressions, written with the line comments (`a, // #or` / `b, //
-/// #endalternative`): its span (from its first comment to the end of its last's line) as
+/// An alternative of expressions, in the internal line form (`a, /*@OR*/` / `b,
+/// /*@END_ALTERNATIVE*/` as written): its span (from its first comment to the end of its last's line) as
 /// `(a /*| b */),`, the members' common trailing comma after it. marks: every annotation's
 /// (offset, end of line, group, place).
 fn expression_alternative(text: &str, marks: &[(usize, usize, u32, &String)], g: u32) -> Result<(usize, usize, String)> {
@@ -714,7 +710,7 @@ fn blank(s: &str) -> String {
     s.chars().map(|c| if c == '\n' { '\n' } else { ' ' }).collect()
 }
 
-/// The `#alternative` groups between declarations whose members are each one function, all with
+/// The `ALTERNATIVE` groups between declarations whose members are each one function, all with
 /// the same header (attributes, name, parameters and result as written): one function whose body
 /// is a statement alternative of their bodies, its boundaries already `__alt__(g, i);`. The
 /// members' other annotations stay. The line numbers stay.
@@ -791,16 +787,16 @@ fn decl_alternatives(text: &str, file: &str, next: &mut u32) -> Result<String> {
     Ok(out)
 }
 
-/// The first `// #keyword` of the line: (its offset, the keyword).
+/// The first annotation in the internal line form on the line: (its offset, the keyword).
 fn find_line_annotation(line: &str) -> Option<(usize, &'static str)> {
     let mut from = 0;
-    while let Some(k) = line[from..].find("// #") {
+    while let Some(k) = line[from..].find(LINE_FORM) {
         let at = from + k;
-        let word: String = line[at + 4..].chars().take_while(|c| c.is_ascii_alphabetic()).collect();
+        let word: String = line[at + LINE_FORM.len()..].chars().take_while(|c| c.is_ascii_alphabetic()).collect();
         if let Some(kw) = KEYWORDS.iter().find(|kw| kw.0 == word) {
             return Some((at, kw.0));
         }
-        from = at + 4;
+        from = at + LINE_FORM.len();
     }
     None
 }
@@ -1093,7 +1089,7 @@ mod tests {
     #[test]
     fn marks_and_resolves_nested_groups() {
         let mut m = Annotations::default();
-        let js = "x=0;\n// #reorder\na=1; // #and\n// #alternative\nb=t/2; // #or\nb=t*.5; // #endalternative\n// #and\nc=3; // #endreorder\ny=1;\n";
+        let js = &"x=0;\n// #reorder\na=1; // #and\n// #alternative\nb=t/2; // #or\nb=t*.5; // #endalternative\n// #and\nc=3; // #endreorder\ny=1;\n".replace("// #", LINE_FORM);
         let marked = m.mark(js, true, "s.js").unwrap();
         assert_eq!(m.groups.len(), 2);
         assert_eq!((m.groups[0].members, m.groups[1].members), (3, 2));
@@ -1106,7 +1102,7 @@ mod tests {
     #[test]
     fn page_members_join_without_separator() {
         let mut m = Annotations::default();
-        let html = "<div style=\"top:0;\n// #reorder\ncolor:#fff; // #and\nfont-size:9vh; // #endreorder\nleft:0\">";
+        let html = &"<div style=\"top:0;\n// #reorder\ncolor:#fff; // #and\nfont-size:9vh; // #endreorder\nleft:0\">".replace("// #", LINE_FORM);
         let page = m.mark(html, false, "i.html").unwrap().replace('\n', "");
         assert_eq!(m.resolve(&page, &[vec![1, 0]]).unwrap(), "<div style=\"top:0;font-size:9vh;color:#fff;left:0\">");
     }
@@ -1124,14 +1120,26 @@ mod tests {
     #[test]
     fn block_form_and_name_annotations() {
         let (text, pins) = block_annotations("/*@REORDER*/a=1; /*@AND*/b=2; /*@END_REORDER*/\nvar x /*@KEEP*/=1;var long_name/*@NAME q*/=2;/*@__PURE__*/f()", "t").unwrap();
-        assert_eq!(text, "// #reorder\na=1; // #and\nb=2; // #endreorder\n\nvar x =1;var long_name=2;/*@__PURE__*/f()");
+        assert_eq!(text.replace(LINE_FORM, "// #"), "// #reorder\na=1; // #and\nb=2; // #endreorder\n\nvar x =1;var long_name=2;/*@__PURE__*/f()");
         assert_eq!(pins, vec![Pin { name: "x".into(), to: None }, Pin { name: "long_name".into(), to: Some("q".into()) }]);
         assert!(block_annotations("/*@KEEP*/x", "t").is_err());
         assert!(block_annotations("x/*@NAME 1+*/", "t").is_err());
-        // strict: upper case only, no typos, no line form
+        // strict: upper case only, no typos
         assert!(block_annotations("/*@reorder*/a;/*@END_REORDER*/", "t").is_err());
         assert!(block_annotations("/*@END_REODER*/", "t").is_err());
-        assert!(block_annotations("a; // #and\n", "t").is_err());
+    }
+
+    #[test]
+    fn line_comments_are_not_annotations() {
+        let js = "// #reorder\na=1; // #and\nb=2; // #or\n/*@REORDER*/c=3; /*@AND*/d=4; /*@END_REORDER*/";
+        let (text, _) = block_annotations(js, "t").unwrap();
+        let mut m = Annotations::default();
+        let marked = m.mark(&text, true, "t").unwrap();
+        assert_eq!((m.groups.len(), m.groups[0].members), (1, 2));
+        assert!(marked.starts_with("// #reorder\na=1; // #and\nb=2; // #or\n"), "{marked}");
+        let glsl = "// #alternative\nfloat f(){return 1.;} // #or\nvoid main(){ // #reorder\nfloat a=f(); // #endreorder\n}\n";
+        let (text, _) = block_annotations(glsl, "t").unwrap();
+        assert_eq!(shader_marks(&text, "t", &mut 0).unwrap(), glsl);
     }
 
     #[test]

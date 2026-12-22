@@ -318,7 +318,7 @@ impl Pass {
         self.block_merging(m, b, params, true);
     }
 
-    /// merge: splice plain nested blocks (not in a statement #alternative's option, whose
+    /// merge: splice plain nested blocks (not in a statement ALTERNATIVE's option, whose
     /// declarations join the scope around it)
     fn block_merging(&mut self, m: &mut Module, b: Id, params: &HashSet<String>, merge: bool) {
         let stmts = match m.node(b) {
@@ -620,7 +620,7 @@ fn merge_nested(m: &Module, mut stmts: Vec<Id>, params: &HashSet<String>) -> Vec
                     && let Node::VarDecl { name, .. } = m.node(x) {
                         blocked.insert(name.clone());
                     }
-                // a statement #alternative's options print inline: their declarations are here too
+                // a statement ALTERNATIVE's options print inline: their declarations are here too
                 if let Node::Choice { options, .. } = m.node(x)
                     && is_stmt_choice(m, x)
                 {

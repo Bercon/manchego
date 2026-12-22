@@ -71,7 +71,7 @@ pub enum Node {
     Call { callee: Id, args: Vec<Id> },
     /// Alternative expressions; options[0] is the active one. hidden: made by the packer (print
     /// choices), the pretty print shows only the active one.
-    /// Also a statement: a statement #alternative, its options Blocks (is_stmt_choice), printed
+    /// Also a statement: a statement ALTERNATIVE, its options Blocks (is_stmt_choice), printed
     /// inline without braces (the names an option declares are its own, and the code around it
     /// may not declare them).
     Choice { options: Vec<Id>, hidden: bool },
@@ -138,7 +138,7 @@ pub struct Module {
     /// Module-scope names the script refers to as `$name` (kept by dce, renamed with the
     /// script).
     pub script_names: Vec<String>,
-    /// annotated `#reorder` groups of terms (`a + b - c`, from annotations::shader_marks): per group the
+    /// annotated `REORDER` groups of terms (`a + b - c`, from annotations::shader_marks): per group the
     /// Binary nodes of a left-leaning chain, innermost first; each member is its node's operator
     /// and right operand, and the search swaps them
     pub term_groups: Vec<Vec<Id>>,
@@ -296,12 +296,12 @@ impl Module {
     }
 }
 
-/// A statement #alternative: a Choice whose options are Blocks.
+/// A statement ALTERNATIVE: a Choice whose options are Blocks.
 pub fn is_stmt_choice(m: &Module, id: Id) -> bool {
     matches!(m.node(id), Node::Choice { options, .. } if matches!(m.node(options[0]), Node::Block { .. }))
 }
 
-/// The statements as printed: each statement #alternative replaced by its active option's
+/// The statements as printed: each statement ALTERNATIVE replaced by its active option's
 /// statements (recursively).
 pub fn flat_stmts(m: &Module, stmts: &[Id]) -> Vec<Id> {
     let mut out = Vec::with_capacity(stmts.len());
@@ -528,7 +528,7 @@ pub fn tree_eq(a: &Module, ai: Id, b: &Module, bi: Id, resolve_a: bool) -> bool 
     ca.len() == cb.len() && ca.iter().zip(&cb).all(|(&x, &y)| tree_eq(a, x, b, y, resolve_a))
 }
 
-/// resolve_a: a Block holding a statement #alternative compares as its printed statements.
+/// resolve_a: a Block holding a statement ALTERNATIVE compares as its printed statements.
 fn flat_block(a: &Module, na: &Node, resolve_a: bool) -> Option<Vec<Id>> {
     match na {
         Node::Block { stmts, .. } if resolve_a && stmts.iter().any(|&s| is_stmt_choice(a, s)) => Some(flat_stmts(a, stmts)),

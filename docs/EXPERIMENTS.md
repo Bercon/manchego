@@ -85,8 +85,8 @@ sign split of the builds with its p-value.
 
 ### Re-measured on today's search (December 2026)
 
-Fresh builds of the nine examples on seeds 0, 100 and 200 (27 per arm), against the default (8
-walks at queue 4, 20k steps: 85,528 bytes in 2,674 s):
+Fresh builds of the nine examples on seeds 0, 100 and 200 (27 per arm), against the default of the
+time (8 walks at queue 4, 20k steps: 85,528 bytes in 2,674 s):
 
 | Arm | Bytes | Smaller / same / bigger | p | Time |
 |---|---|---|---|---|
@@ -120,8 +120,9 @@ walks at queue 4, 20k steps: 85,528 bytes in 2,674 s):
   measured (−48 on the best walk at 20k, +48 at 200k, where it predicts about −130 and −20), so
   the two cross where it shows about −75: between 50k and 62.5k steps of the default.
 - **So `search.queue` is `auto` by default:** queue 8 with half the walks, each making more steps
-  than asked (2.5 times at first, refitted below), for builds of 50k steps or fewer; queue 4 above that. Checked on fresh builds
-  (the same 27, binary at the change), against `--queue 4` at the same `--steps`:
+  than asked (2.5 times at first, refitted below), for builds of 50k steps or fewer; queue 4 above
+  that. Checked at 2.5 times on fresh builds (the same 27), against `--queue 4` at the same
+  `--steps`:
 
   | Steps | Bytes | Smaller / same / bigger | p | Mean walk | Time |
   |---|---|---|---|---|---|
@@ -184,12 +185,12 @@ walks at queue 4, 20k steps: 85,528 bytes in 2,674 s):
 | **A cheaper wide polish: only the hottest share of its pair moves** (each round costs all single moves and the share of pair swaps and relocations with the hottest changed bytes, optimizer::changed_heat; from the polish benchmark's 50k and 200k checkpoints, seeds 0 and 100, the nine examples, shares 1, ¼, 1/10 and 1/20 against the quick polish) | Not kept. Of the wide polish's gain over the quick one (111 bytes at 50k, 47 at 200k over 18 builds), a quarter of the pair moves kept 92% and 72%, a tenth 72% and 34%, a twentieth 56% and 23%, for 30%, 17% and 13% of the candidates (about 0.3 ms each on 32 threads). The hottest twentieth is still 2–3 s on a 4K intro, against the target of under a second for half the gain that would let it replace the quick polish on short builds; and on mature walks the heat ranks the improving moves worse (the hottest quarter held 69% of the gain at 50k, 58% at 200k), where 12 s of the full wide polish beats spending it on steps. Kept as it is. |
 | **The experimental features on mature walks** (from the 100k checkpoints of seeds 0 and 100 and the nine examples: plain steps, kicks after 5000 steps, heat-targeted moves of 4 and copy-linked moves of 4; compared at equal time by the walks' checkpoints every 2k steps, the best walk in whole bytes) | None kept on. Over 80–115 s each, plain steps gave 57,083 bytes over 18 builds, kicks 57,094 (bigger on 8, never smaller) and heat-targeted moves 57,080 (4 smaller, 3 bigger). Copy-linked moves over 35–47 s: 57,090 against 57,094 for plain (5 smaller, 3 bigger). Within the noise or worse; on these walks the heat-targeted and linked moves cost about as much per step as plain ones. All three were then removed from the code; git history has them. |
 | **The wide polish of every walk** (8 instead of the best 3; `--steps 0 --polish` from the polish benchmark's 200k checkpoints, three seeds, the nine examples; stopped after 14 builds) | Not kept. 1 byte smaller over 14 builds (highway_4k), the rest the same, at 2.8 times the polish's time (474 s against 170). The best three walks hold the polish's winner. |
-| **Choice and comma group moves in the consistent start** (every `#alternative` with the same option texts set to the same option at once, one move per option; all comma bodies on or all off; `--steps 1` builds of the seven 4K examples) | Not kept. The start was 1 byte smaller on highway_4k and the same on the other six, though highway_4k has a group of 19 choices with the same options and virgo_1302 one of 10. The walks and the polish already set them one at a time. |
+| **Choice and comma group moves in the consistent start** (every `/*@ALTERNATIVE*/` with the same option texts set to the same option at once, one move per option; all comma bodies on or all off; `--steps 1` builds of the seven 4K examples) | Not kept. The start was 1 byte smaller on highway_4k and the same on the other six, though highway_4k has a group of 19 choices with the same options and virgo_1302 one of 10. The walks and the polish already set them one at a time. |
 | **Statement and name relocations in the wide polish** (a statement of a run to another place in it, the ones between shift; a module name's rank to another place, the names between shift; `--steps 0 --polish` from the 200k checkpoints, three seeds, the nine examples) | Not kept. The same 27 pages as without. Most statement runs are pairs (all twelve on INCENDIUM), the longest 3–6 statements, and the walks and pair swaps have already ordered them. The ~150 rank relocations per round (13 module names on INCENDIUM) shift many names at once and never improved. |
 | **The wide polish's three walks chosen after a quick polish** (every walk quick-polished first, then the best three by that wide-polished; 200k checkpoints, three seeds, the nine examples) | Not kept. 1 byte smaller over 27 builds (highway_4k), the rest the same, at 1.25 times the time. The walks' own ranking already picks the right three. |
-| **Relocations in the script's reorder groups in the polish** (a member of a `#reorder` page group or a reorder group the build found in the script, 4–12 members on five examples, to another place, the ones between shift; 200k checkpoints, three seeds, the nine examples) | Not kept. The same 27 pages. On core_critical's 50k checkpoint relocations improve in the early rounds (3–15 a round), but a swap or flip that improves more is always kept first and leaves them no gain, and once the swaps converge no relocation improves: the same polish, step by step. |
+| **Relocations in the script's reorder groups in the polish** (a member of a `/*@REORDER*/` page group or a reorder group the build found in the script, 4–12 members on five examples, to another place, the ones between shift; 200k checkpoints, three seeds, the nine examples) | Not kept. The same 27 pages. On core_critical's 50k checkpoint relocations improve in the early rounds (3–15 a round), but a swap or flip that improves more is always kept first and leaves them no gain, and once the swaps converge no relocation improves: the same polish, step by step. |
 | **Relocations in the walks** (a move in an order, the declarations, a statement run, the module names' ranking, the fields or a script reorder group, moves one item to another's place half the time instead of swapping two; three measurements: from the 50k checkpoints for 20k steps, three seeds, the seven 4K examples, the walks' best, twice with different random draws; and fresh 20k builds of the nine examples on two seeds) | Kept, a small gain. Resumed: 79,982 to 79,964 (−18; smaller on 12, bigger on 4), and again 79,976 (−6; 7 and 7). Fresh: 57,246 to 57,233 (−13; smaller on 8, bigger on 10, ±19 bytes a build either way). Together 37 bytes smaller over 60 builds (27 smaller, 21 bigger), about half a byte a build, at the same speed per step. In the polish the same relocations add nothing (above). The first measurement alone overstated it: two arms of 21 resumed builds differ by up to ~12 bytes from seed noise alone. |
-| **Pairs of choice and comma changes in the wide polish** (every two `#alternative` or comma-body changes at once, a few thousand more moves a round; 200k checkpoints, three seeds, the nine examples) | Not kept. 4 bytes smaller over 27 builds (knits_n_sips −3 and core_critical −1 on one seed, the other 25 the same) at 5% more polish time: within the noise the plan counts as no effect, though it never made a page bigger. |
+| **Pairs of choice and comma changes in the wide polish** (every two `/*@ALTERNATIVE*/` or comma-body changes at once, a few thousand more moves a round; 200k checkpoints, three seeds, the nine examples) | Not kept. 4 bytes smaller over 27 builds (knits_n_sips −3 and core_critical −1 on one seed, the other 25 the same) at 5% more polish time: within the noise the plan counts as no effect, though it never made a page bigger. |
 | **Move weights for mature walks** (from the move statistics of 5k steps resumed at the 100k checkpoints of six examples: improvements per try were 0.58% for script names, 0.53% commas, 0.49% choices, 0.34% local names, 0.15% module names, 0.08% statements and 0.025% declarations, none for the alias key, swizzle set and object keys; weights moved towards the frequent improvers: declarations 0.15 to 0.05, module names 0.35 to 0.25, statements 0.2 to 0.1, choices 0.1 to 0.2, script names 0.25 to 0.35, local names 0.25 to 0.3, commas 0.03 to 0.06, object keys 0.1 to 0.03; from the 50k checkpoints for 20k steps, three seeds, the seven 4K examples) | Not kept. 79,982 to 79,978 bytes (−4; smaller on 8, the same on 7, bigger on 6). The rarely improving kinds still find the improvements the others can't; a fixed reweighting changes nothing at this maturity. |
 | **Relocations of local name groups** (on top of the relocations in the walks: the local-name move that swaps two groups sharing a function moves one to the other's place half the time, the groups between shift their names; from the 50k checkpoints for 20k steps, three seeds, the seven 4K examples) | Not kept. 79,976 to 79,977 bytes (+1; smaller on 7, the same on 6, bigger on 8). |
 | **Two moves in a candidate** (a fifth of the walks' candidates make a second random move; on top of the relocations in the walks, from the 50k checkpoints for 20k steps, three seeds, the seven 4K examples) | Not kept. 79,976 to 79,980 bytes (+4; smaller on 8, the same on 4, bigger on 9). Like the kicks (above), a mature walk gains nothing from bigger steps. |
@@ -281,6 +282,7 @@ Measured and left out:
 - Dropping the script's top-level `var`/`let`/`const` keywords (`opt.js.drop_top_level_vars`) cost highway_4k about 15 bytes (its
   minified script's declarations are cheap after Brotli), so highway_4k keeps them.
 - The context's name in front of every WebGL call against bare calls inside `with`: the prefix costs
+  1–20 bytes, so six examples use `with`.
 - Argument flips (`min`, `max`, `dot`, `distance` arguments in either order) and halves (`x*.5` /
   `x/2.`) as choices (`opt.rewrites arg_flips,halves`): fresh 20k builds, six seeds, −59
   bytes over 54 (25/5/24, p 1.0; −76 on the first three seeds, +17 on the next three) at 5% more
@@ -288,7 +290,6 @@ Measured and left out:
 - The consistent start's statements with the most repeated first (`opt.start_rules shared_first`):
   −14 bytes over 27 fresh builds, on incendium only (2/24/1). `decl_order` never changes a
   page.
-  1–20 bytes, so six examples use `with`.
 
 ## Brotli encoder
 
@@ -416,7 +417,7 @@ Measured and left out:
   acceptances and under 0.1% of a mature one's (offline, above). On highway_4k resumed from 50k
   for 2k steps, stopping in the walks alone saved 4% of the build (10% of calls stopped), in the
   polish too 21% (53%), and caching stopped pages 28% (the cache hits back to 16%).
- from the 50k checkpoints, the median of 3, the same pages):
+- **Build settings** (2k steps from the 50k checkpoints, the median of 3, the same pages):
   mimalloc 0.955 of the time, now the default allocator; PGO 0.958, `target-cpu=native` 0.983,
   fat LTO 0.996, each against the system allocator.
 - **PGO and `target-cpu=native` on top of mimalloc** (2k steps from today's 50k checkpoints, seed 0,
