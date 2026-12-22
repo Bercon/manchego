@@ -845,7 +845,7 @@ pub fn finish_build(project: &Project, o: &Options, p: Prepared, searched: Optio
             vec![StatItem::new(format!("{} B", cmd.len()), ".cmd"), budget],
             &format!("{entry_name}, the intro: the Brotli stream behind the bootstrap; budget {} B", project.budget),
         );
-        // the TCP header's lone CR is a line break to the browser, and here
+        // a TCP header's lone CR is a line break to the browser, and here
         let line = String::from_utf8_lossy(&cmd[..header]).trim_end().replace('\r', "\n");
         let text = match server {
             compress::Bootstrap::Http => format!(
@@ -857,21 +857,31 @@ pub fn finish_build(project: &Project, o: &Options, p: Prepared, searched: Optio
                 char::from(cmd[1]),
                 header - 2,
             ),
-            tcp => format!(
-                "The .cmd's first three lines: the file is an HTTP response as well as a batch file.\n\
-                 - cmd runs the first line. `{}` is an undefined variable to cmd, which expands it to nothing; the browser reads the line as the HTTP status line.\n\
-                 - PowerShell listens on [::1]:8 with a raw TCP socket, opens the browser there and sends this very file, then ends the connection. `|% *rt`, `|% A*et` and `|% S*le` call Start, AcceptSocket and SendFile (`%%` is a `%` in a batch file).\n\
-                 - `Content-Encoding:br` is the response's one header, and the empty line ends the headers.\n\
-                 {}\n\
-                 - The browser's Brotli decoder inflates the rest: the stream without its leading empty metadata block.{}",
-                &line[..line.find("powershell").unwrap_or(0)],
-                if line.contains("&exit") {
-                    "- PowerShell looks for the command `x`, which doesn't exist: that keeps the connection open while the browser reads. `&exit` ends cmd before the second line."
+            tcp => {
+                let exits = line.contains("&exit");
+                let first = line.split("powershell").next().unwrap_or("");
+                let lines = if exits {
+                    format!("cmd runs the first line. `{first}` is an undefined variable to cmd, which expands it to nothing; the browser reads the line as the HTTP status line, and the next one, `Content-Encoding:br`, as the response's one header.")
+                } else if let Some((label, _)) = first.split_once('\n').filter(|(l, _)| l.starts_with(':')) {
+                    format!("`{label}` is the HTTP status line to the browser and a label to cmd, which skips it. `Content-Encoding:br` is the response's one header, and to cmd a command that can't exist: it prints an error and goes on.")
                 } else {
-                    "- The line break before it is a lone CR, which cmd drops: PowerShell runs `Content-Encoding:br` as a command, which doesn't exist. Looking for it keeps the connection open while the browser reads.\n- The compressed page starts with a NUL, which sends cmd to the file's last byte once PowerShell is done: one character that is no command, so no `exit` is needed."
-                },
-                if tcp == compress::Bootstrap::Tcp { "\n- Chrome and Edge only: `output.server: tcp_firefox` works in Firefox too." } else { "" },
-            ),
+                    "`http` is the HTTP status line to the browser and `Content-Encoding:br` the response's one header. The line break between them is a lone CR, which cmd drops: `httpContent-Encoding:br` is a command that can't exist, so cmd prints an error and goes on.".to_string()
+                };
+                let end = if exits {
+                    "`&exit` ends cmd before the second line."
+                } else {
+                    "The compressed page has a NUL near its start and no CR LF or LF CR further on, which ends cmd there: no `exit` is needed."
+                };
+                let browsers = if tcp == compress::Bootstrap::Tcp { "\n- Chrome and Edge only: `output.server: tcp_firefox` works in Firefox too." } else { "" };
+                format!(
+                    "The .cmd's first lines: the file is an HTTP response as well as a batch file.\n\
+                     - {lines}\n\
+                     - PowerShell listens on [::1]:8 with a raw TCP socket, opens the browser there and sends this very file, then ends the connection and waits for the browser to do the same (the `3`). `|% A*et` and `|% S*le` call AcceptSocket and SendFile (`%%` is a `%` in a batch file).\n\
+                     - An empty line ends the headers.\n\
+                     - {end}\n\
+                     - The browser's Brotli decoder inflates the rest: the stream without its leading empty metadata block.{browsers}"
+                )
+            }
         };
         let info = StatInfo {
             title: format!("The bootstrap: {header} B"),
