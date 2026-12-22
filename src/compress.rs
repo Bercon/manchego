@@ -26,27 +26,29 @@ $r.Close((gc '%~f0' -En 3),1)&exit";
 /// to nothing; Chromium takes a line starting with `http` after up to 4 other bytes as an HTTP/1.0
 /// status line. PowerShell listens on [::1]:8 with a raw socket (no admin, no URL reservation), opens
 /// the browser and sends this very file with `SendFile`, whose `Disconnect` flag (1) then sends a FIN
-/// so the browser sees the end of the response (`$a`, undefined, is null for the buffers before and
-/// after). `|% *rt`, `|% A*et` and `|% S*le` (ForEach-Object with a member's name, which may hold
-/// wildcards) call `Start`, `AcceptSocket` and `SendFile`.
+/// so the browser sees the end of the response. `|% A*et` and `|% S*le` (ForEach-Object with a
+/// member's name, which may hold wildcards) call `AcceptSocket` and `SendFile`. PowerShell works out
+/// a pipeline's arguments before it runs the pipeline, so `$l.Start()` and then `saps` have run by
+/// the time `AcceptSocket` waits. Both give null, which is what SendFile's buffers before and after
+/// the file have to be.
 ///
 /// It has no `&exit`: it needs a body whose first byte is a NUL (nul_stream), which leaves cmd only the
 /// file's last byte to run. The CR, which cmd drops and Chromium takes for a line break, puts the
 /// `Content-Encoding` header on cmd's first line as well. PowerShell runs it as one more command,
 /// after the page is sent: it doesn't exist, and looking for it keeps PowerShell and its socket
 /// around while the browser reads.
-pub const TCP: &str = "%http%powershell(\"$l=[Net.Sockets.TcpListener]::new('::1',8))|%% *rt;saps http:[::1]:8;\
-$l|%% A*et|%% S*le '%~f0'$a $a 1;\rContent-Encoding:br\n\n";
+pub const TCP: &str = "%http%powershell(\"$l=[Net.Sockets.TcpListener]::new('::1',8))|%% A*et|\
+%% S*le '%~f0'$l.Start()(saps http:[::1]:8)1;\rContent-Encoding:br\n\n";
 /// TCP for a bigger `.cmd`, and for a stream nul_stream doesn't fit: `&exit` ends cmd before line 2.
 /// `;x` is the command that doesn't exist. Without it PowerShell exits at once, with the request
 /// unread, and the reset that follows cost 7 of 105 page loads in Chrome on a busy machine.
-pub const TCP_EXIT: &str = "%http%powershell(\"$l=[Net.Sockets.TcpListener]::new('::1',8))|%% *rt;saps http:[::1]:8;\
-$l|%% A*et|%% S*le '%~f0'$a $a 1;x\"&exit\nContent-Encoding:br\n\n";
+pub const TCP_EXIT: &str = "%http%powershell(\"$l=[Net.Sockets.TcpListener]::new('::1',8))|%% A*et|\
+%% S*le '%~f0'$l.Start()(saps http:[::1]:8)1;x\"&exit\nContent-Encoding:br\n\n";
 /// TCP_EXIT for Firefox too: Firefox wants `HTTP/1.<digit>`, a space, a status code and another space
 /// (else it falls back to HTTP/0.9 and shows the file as text, or waits forever). `%HTTP/1.0 2 %` is
 /// still an undefined variable to cmd. It takes no CR for a line break, so TCP's layout is out.
-pub const TCP_FIREFOX: &str = "%HTTP/1.0 2 %powershell(\"$l=[Net.Sockets.TcpListener]::new('::1',8))|%% *rt;saps http:[::1]:8;\
-$l|%% A*et|%% S*le '%~f0'$a $a 1;x\"&exit\nContent-Encoding:br\n\n";
+pub const TCP_FIREFOX: &str = "%HTTP/1.0 2 %powershell(\"$l=[Net.Sockets.TcpListener]::new('::1',8))|%% A*et|\
+%% S*le '%~f0'$l.Start()(saps http:[::1]:8)1;x\"&exit\nContent-Encoding:br\n\n";
 
 /// The bytes of a batch file cmd reads at a time. After a line it goes back to the byte after the
 /// line break by counting what follows, up to the first NUL, from the end of what it read. In a file
@@ -57,10 +59,10 @@ const CMD_BUFFER: usize = 8191;
 /// also writes `<name>_safe.cmd` with META (or META_IF), the HttpListener bootstrap, whatever this is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Bootstrap {
-    /// TCP, Chromium only: the 142-byte header, or the 149-byte one over 8191 bytes
+    /// TCP, Chromium only: the 137-byte header, or the 144-byte one over 8191 bytes
     #[default]
     Tcp,
-    /// TCP, Chromium and Firefox: the 156-byte header
+    /// TCP, Chromium and Firefox: the 151-byte header
     TcpFirefox,
     /// HttpListener: META_EXPLORER in the metadata block, 201 bytes, any browser
     Http,
@@ -919,7 +921,7 @@ mod tests {
     /// behind its header, decoding to the page.
     #[test]
     fn bootstraps_are_their_costs() {
-        for (b, header) in [(Bootstrap::Tcp, 142), (Bootstrap::TcpFirefox, 156), (Bootstrap::Http, 201)] {
+        for (b, header) in [(Bootstrap::Tcp, 137), (Bootstrap::TcpFirefox, 151), (Bootstrap::Http, 201)] {
             for p in pages() {
                 let s = stream(&p, Mode::Generic, 0);
                 let (cmd, n) = b.write(&s).unwrap();
@@ -938,7 +940,7 @@ mod tests {
     /// 1's line break, so in a file cmd reads whole it goes on at the last byte. The others: `&exit`.
     #[test]
     fn cmd_stops_after_line_1() {
-        assert_eq!(TCP_EXIT.len(), 149);
+        assert_eq!(TCP_EXIT.len(), 144);
         for h in [TCP_EXIT, TCP_FIREFOX, META_EXPLORER] {
             assert!(h.lines().next().unwrap().ends_with("&exit"), "{h}");
         }

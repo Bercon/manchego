@@ -4,11 +4,11 @@ The intro Manchego writes is one `.cmd` file. Double-clicked, it starts PowerShe
 
 | `output.server` | Header | Browsers | How |
 |---|---|---|---|
-| **`tcp`** (default) | 142 bytes (149 when the `.cmd` is over 8191) | Chrome, Edge | The file is an HTTP response. Its first line is both cmd's command and the HTTP status line. PowerShell sends it over a raw TCP socket. |
-| `tcp_firefox` | 156 bytes | Chrome, Edge, Firefox | The same, with a status line that Firefox also accepts. |
+| **`tcp`** (default) | 137 bytes (144 when the `.cmd` is over 8191) | Chrome, Edge | The file is an HTTP response. Its first line is both cmd's command and the HTTP status line. PowerShell sends it over a raw TCP socket. |
+| `tcp_firefox` | 151 bytes | Chrome, Edge, Firefox | The same, with a status line that Firefox also accepts. |
 | `http` | 201 bytes | any | The file is a Brotli stream. The command hides in its leading metadata block. PowerShell's HttpListener serves it. |
 
-Compos usually run intros in Chrome or Edge: they are faster and support WebGPU better. So the default is the smallest header that works there. The TCP files also carry the Brotli stream without its empty metadata block, so they come out 59 bytes smaller than `http` (45 for `tcp_firefox`), give or take a byte. The search's sizes are those of the `.cmd` `output.server` picks. `<name>_safe.cmd` (`output.bootstrap: cmd_safe`) always uses the HttpListener header.
+Compos usually run intros in Chrome or Edge: they are faster and support WebGPU better. So the default is the smallest header that works there. The TCP files also carry the Brotli stream without its empty metadata block, so they come out 64 bytes smaller than `http` (50 for `tcp_firefox`), give or take a byte. The search's sizes are those of the `.cmd` `output.server` picks. `<name>_safe.cmd` (`output.bootstrap: cmd_safe`) always uses the HttpListener header.
 
 - [The TCP bootstrap](#the-tcp-bootstrap)
 - [Comparing the methods](#comparing-the-methods)
@@ -30,10 +30,10 @@ When you double-click the file:
 
 ### The layout
 
-The 142 bytes in front of the page, as **cmd** and the **browser** each see them (CR is `\r`, LF is `\n`):
+The 137 bytes in front of the page, as **cmd** and the **browser** each see them (CR is `\r`, LF is `\n`):
 
 ```
-          line 1 (120 bytes and a CR)                 line 2 (19 and an LF)      LF   the rest
+          line 1 (115 bytes and a CR)                 line 2 (19 and an LF)      LF   the rest
         ┌────────┬─────────────────────────────┬────┬─────────────────────┬────┬────┬─────────────────────────────┐
 the file│ %http% │ powershell("... S*le ... 1; │ CR │ Content-Encoding:br │ LF │ LF │ NUL, the rest of the stream │
         └────────┴─────────────────────────────┴────┴─────────────────────┴────┴────┴─────────────────────────────┘
@@ -61,7 +61,7 @@ With the first NUL one byte after line 1 (the headers' last LF is in between), t
 
 This has two conditions:
 
-- **The file is at most 8191 bytes.** In a bigger one, the end of what cmd read is in the middle of the page, and cmd runs compressed bytes. A `>` among them creates a file, as it did in a test. The build uses the [149-byte header](#over-8191-bytes) there.
+- **The file is at most 8191 bytes.** In a bigger one, the end of what cmd read is in the middle of the page, and cmd runs compressed bytes. A `>` among them creates a file, as it did in a test. The build uses the [144-byte header](#over-8191-bytes) there.
 - **The body's first byte is a NUL**, at no cost in size. The plain stream starts with these bits:
 
   | Bits | Plain stream | In the `.cmd` |
@@ -73,14 +73,14 @@ This has two conditions:
   | next 16 | MLEN − 1, the page's length | the same, rounded up to a multiple of 16 |
   | next 1 | | ISUNCOMPRESSED 0 |
 
-  Both take 21 bits, so what follows stays in place. The first 8 bits are now 0. The stream says the page is up to 15 bytes longer than it is and that another block follows, and then it just ends. Chromium shows what it has decoded and doesn't mind. The build decodes the result to check that it gives exactly the page, and if zeros in the last byte's padding would add to the page, it tries other bits there. A page it can't do this for (more than one meta-block, or over 65,521 bytes) gets the 149-byte header.
+  Both take 21 bits, so what follows stays in place. The first 8 bits are now 0. The stream says the page is up to 15 bytes longer than it is and that another block follows, and then it just ends. Chromium shows what it has decoded and doesn't mind. The build decodes the result to check that it gives exactly the page, and if zeros in the last byte's padding would add to the page, it tries other bits there. A page it can't do this for (more than one meta-block, or over 65,521 bytes) gets the 144-byte header.
 
 ### The command line
 
 `␍` is a CR; the line breaks are LFs.
 
 ```
-%http%powershell("$l=[Net.Sockets.TcpListener]::new('::1',8))|%% *rt;saps http:[::1]:8;$l|%% A*et|%% S*le '%~f0'$a $a 1;␍Content-Encoding:br
+%http%powershell("$l=[Net.Sockets.TcpListener]::new('::1',8))|%% A*et|%% S*le '%~f0'$l.Start()(saps http:[::1]:8)1;␍Content-Encoding:br
 
 <Brotli encoded data here, a NUL first>
 ```
@@ -88,8 +88,17 @@ This has two conditions:
 PowerShell gets this:
 
 ```
-($l=[Net.Sockets.TcpListener]::new('::1',8))|% *rt;saps http:[::1]:8;$l|% A*et|% S*le 'C:\path\intro.cmd'$a $a 1;Content-Encoding:br
+($l=[Net.Sockets.TcpListener]::new('::1',8))|% A*et|% S*le 'C:\path\intro.cmd'$l.Start()(saps http:[::1]:8)1;Content-Encoding:br
 ```
+
+It reads as if the listener accepted a connection before it was started. PowerShell works out every argument of a pipeline before it runs the pipeline, so the order is:
+
+1. `($l=...)`, the pipeline's input: the listener is made.
+2. `$l.Start()`, an argument: it listens.
+3. `(saps http:[::1]:8)`, the next argument: the browser opens.
+4. The pipeline runs: `AcceptSocket` waits for the browser, and `SendFile` sends the file.
+
+Neither call returns anything, so each is a null argument, and null is what `SendFile` needs for the two buffers it could send before and after the file. The calls take the place of `$a $a ` (two unset variables) and need no statements of their own.
 
 | Piece | Read by | What it does |
 |---|---|---|
@@ -98,12 +107,11 @@ PowerShell gets this:
 | `(` | PowerShell | cmd ends the program name at `(`, so no space is needed before the quote. |
 | `"` | cmd | Protects the `\|`s, and spaces and `&` in the file's path. Never closed: cmd and PowerShell take the end of the line for its end. |
 | `$l=[Net.Sockets.TcpListener]::new('::1',8))` | PowerShell | A listener on `[::1]:8`, kept in `$l`. PowerShell converts the string to an `IPAddress`. A raw socket needs no admin rights and no URL reservation, so any port works. Port 8 is one digit, unassigned, and on neither Chrome's nor Firefox's list of blocked ports. Listening on loopback only, it raises no firewall prompt. |
-| `\|%% *rt;` | cmd, then PowerShell | `%%` is a `%` in a batch file. `% name` is `ForEach-Object -MemberName`, which calls the method of that name on what comes down the pipe, and takes wildcards as long as one member matches. `*rt` is `Start`. |
-| `saps http:[::1]:8;` | PowerShell | Opens the URL in the default browser. Browsers' URL parsers add the missing `//` after a special scheme such as `http:`. |
-| `$l\|%% A*et` | PowerShell | `AcceptSocket`: waits for the browser's connection and passes its socket on. |
+| `\|%% A*et` | cmd, then PowerShell | `%%` is a `%` in a batch file. `% name` is `ForEach-Object -MemberName`, which calls the method of that name on what comes down the pipe, and takes wildcards as long as one member matches. `A*et` is `AcceptSocket`: waits for the browser's connection and passes its socket on. |
 | `\|%% S*le ` | PowerShell | `SendFile(fileName, preBuffer, postBuffer, flags)`, Windows' TransmitFile: the system reads the file and sends it, so PowerShell never loads its bytes. |
 | `'%~f0'` | cmd, then PowerShell | cmd first replaces `%~f0` with the `.cmd`'s full path. The single quotes make it a PowerShell string, spaces and all. |
-| `$a $a ` | PowerShell | Nothing to send before or after the file. `$a` is never set, so it is `$null`, 3 characters shorter than `$null`. `''` or `0` would not do: PowerShell turns them into a one-byte array, a NUL in front of the status line. The closing `'` ends the path, so the first `$a` needs no space. (With commas, all four would be one array, one argument.) |
+| `$l.Start()` | PowerShell | `preBuffer`, what to send before the file: null, nothing. Starts the listener [on the way](#the-command-line). An argument may be a method call on a variable, without parentheses around it. The closing `'` ends the path, so no space is needed in front. (With commas, all four would be one array, one argument.) |
+| `(saps http:[::1]:8)` | PowerShell | `postBuffer`, what to send after the file: null as well. Opens the URL in the default browser. Browsers' URL parsers add the missing `//` after a special scheme such as `http:`. |
 | `1;` | PowerShell | `TransmitFileOptions.Disconnect`: after the file, a FIN, the clean end of the response. Without it Windows resets the connection when PowerShell exits, and the browser's load fails. |
 | `␍` | browser | Ends the status line. cmd drops it. |
 | `Content-Encoding:br` | browser, then PowerShell | The one header. No space is needed after the colon. PowerShell runs it as a command after the page is sent, and prints that it doesn't exist. |
@@ -111,16 +119,16 @@ PowerShell gets this:
 
 ### Over 8191 bytes
 
-A bigger `.cmd` gets 149 bytes, with `&exit` and the header on a line of its own:
+A bigger `.cmd` gets 144 bytes, with `&exit` and the header on a line of its own:
 
 ```
-%http%powershell("$l=[Net.Sockets.TcpListener]::new('::1',8))|%% *rt;saps http:[::1]:8;$l|%% A*et|%% S*le '%~f0'$a $a 1;x"&exit
+%http%powershell("$l=[Net.Sockets.TcpListener]::new('::1',8))|%% A*et|%% S*le '%~f0'$l.Start()(saps http:[::1]:8)1;x"&exit
 Content-Encoding:br
 
 <Brotli encoded data here>
 ```
 
-`;x` is there for its delay alone: a command that doesn't exist, like `Content-Encoding:br` in the other header. Without it PowerShell exits as soon as the file is sent, and the browser can lose the page ([below](#comparing-the-methods)). `&exit` ends cmd before line 2. It also closes a prompt the intro was started from, which the 142-byte header doesn't.
+`;x` is there for its delay alone: a command that doesn't exist, like `Content-Encoding:br` in the other header. Without it PowerShell exits as soon as the file is sent, and the browser can lose the page ([below](#comparing-the-methods)). `&exit` ends cmd before line 2. It also closes a prompt the intro was started from, which the 137-byte header doesn't.
 
 ### Firefox: `tcp_firefox`
 
@@ -129,13 +137,13 @@ Firefox is stricter about the status line, and the `tcp` file shows up in it as 
 - It must start with `HTTP/1.` and a digit. Anything else, `%http%` included, is an HTTP/0.9 response: no status line and no headers, so the whole file is shown as text.
 - After the version it needs a space, a status code and another space (or the end of the line). With `%HTTP/1.%`, `%HTTP/1.0%` or `%HTTP/1.0 200%` + PowerShell, Firefox shows an empty page or waits forever.
 - The `%` in front is fine, and a one-digit code works: `2` is enough.
-- A CR alone is no line break to it, so the 142-byte layout doesn't work: all 9 intros tried failed to load.
+- A CR alone is no line break to it, so the 137-byte layout doesn't work: all 9 intros tried failed to load.
 
-So `tcp_firefox` is the 149-byte header with `%HTTP/1.0 2 %` for `%http%`: 156 bytes at any size. To cmd, that is still one undefined variable (a variable name may hold spaces, `/` and `.`). Chromium accepts it as well.
+So `tcp_firefox` is the 144-byte header with `%HTTP/1.0 2 %` for `%http%`: 151 bytes at any size. To cmd, that is still one undefined variable (a variable name may hold spaces, `/` and `.`). Chromium accepts it as well.
 
 ## Comparing the methods
 
-The TCP bootstrap gives up some of what HttpListener did for it, for 59 (or 45) bytes. All three work in the browsers they target. `tcp` was tested in headless Chrome and Edge 159 and `tcp_firefox` in headless Firefox 162, on Windows 11, with the browser sent to the page by the test and not by `saps`. `http` is the bootstrap Manchego shipped before.
+The TCP bootstrap gives up some of what HttpListener did for it, for 64 (or 50) bytes. All three work in the browsers they target. `tcp` was tested in headless Chrome and Edge 159 and `tcp_firefox` in headless Firefox 162, on Windows 11, with the browser sent to the page by the test and not by `saps`. `http` is the bootstrap Manchego shipped before.
 
 **What works the same:**
 
@@ -146,7 +154,7 @@ The TCP bootstrap gives up some of what HttpListener did for it, for 59 (or 45) 
 
 **Where TCP is weaker:**
 
-1. **The unread request can end in a reset.** PowerShell never reads the browser's request. When it exits with the request still unread, Windows can send a reset (RST) after the FIN, and on Windows a reset discards data that has arrived and not yet been read. The browser then tries again and finds nobody listening. This did happen: the earlier 156-byte header, which exits right after sending, lost 6 of 105 page loads in Chrome with nine browsers loading at once, and none of 45 with three. The command that doesn't exist at the end of today's headers keeps PowerShell and its socket around for some 60 to 450 ms more, and then none of 105 loads failed, for the 142-byte header, the 149-byte one, and Firefox's alike. It is a delay, not a cure: a machine slower than that can still lose the page. HttpListener reads the request, so it can't happen there. **Fix:** read the request before sending. Nothing is left unread, so there is no reset, for about 26 bytes more. It assumes the request arrives in one piece, as it does on loopback.
+1. **The unread request can end in a reset.** PowerShell never reads the browser's request. When it exits with the request still unread, Windows can send a reset (RST) after the FIN, and on Windows a reset discards data that has arrived and not yet been read. The browser then tries again and finds nobody listening. This did happen: the earlier 156-byte header, which exits right after sending, lost 6 of 105 page loads in Chrome with nine browsers loading at once, and none of 45 with three. The command that doesn't exist at the end of today's headers keeps PowerShell and its socket around for some 60 to 450 ms more, and then none of 105 loads failed, for the 142-byte header of the time, its 149-byte one, and Firefox's alike. Today's 137-byte header lost none of 242 (134 in Chrome, 108 in Edge, 6 to 18 at once on a machine busy with other work), and Firefox's 151 bytes none of 30. It is a delay, not a cure: a machine slower than that can still lose the page. On the same busy machine the earlier 149-byte header lost 2 of 79, and 4 of 223 loads of the 144-byte one timed out, all 4 in one run, for a reason that wasn't found. HttpListener reads the request, so it can't happen there. **Fix:** read the request before sending. Nothing is left unread, so there is no reset, for about 26 bytes more. It assumes the request arrives in one piece, as it does on loopback.
 2. **The first connection gets the page.** `AcceptSocket()` serves whichever connection comes first. A browser that opened a spare connection first and sent its request on another would get the page on the wrong one and wait forever. HttpListener answers only a complete request, so this can't happen there. Opening a URL from the command line hasn't triggered it in Chrome or Firefox, but nothing guarantees that. **Fix:** none that is cheap. Reading requests in a loop costs more than HttpListener's whole header.
 3. **The HTTP isn't standard.** It is `%http%…` or `%HTTP/1.0 2 %…`: a byte of junk before `HTTP`, no version or a one-digit status, then a PowerShell command as the reason phrase. There is no `Content-Length`, lines end in a bare LF (or CR), and `tcp`'s Brotli stream has no end. Chrome, Edge and Firefox accept all of it because they are lenient, not because HTTP allows it. If a browser gets stricter, the TCP files break and the `http` one doesn't. **Fix:** `%HTTP/1.0 200 %` is a regular status line apart from the `%`, for 2 bytes more than `tcp_firefox`. The `%` itself can't go: cmd needs it.
 4. **`tcp` counts on how cmd reads a file with NULs**, which isn't documented and was tested on Windows 11 alone. Where cmd did it differently, it would run bytes of the compressed page after serving it. `tcp_firefox` ends in `&exit` and doesn't depend on it.
@@ -154,7 +162,7 @@ The TCP bootstrap gives up some of what HttpListener did for it, for 59 (or 45) 
 
 | | `tcp` | `tcp_firefox` | `http` |
 |---|---|---|---|
-| Header | 142 B (149 B over 8191) | 156 B | 201 B |
+| Header | 137 B (144 B over 8191) | 151 B | 201 B |
 | Page stream | without the empty metadata block (about 1 B less), its end left open | without the empty metadata block | whole, its first byte inside the header |
 | Browsers | Chrome, Edge | Chrome, Edge, Firefox | any |
 | HTTP | lenient browsers only | lenient browsers only | standard, from http.sys |
@@ -286,30 +294,37 @@ A script of S characters fits behind a prefix P that starts with letter c when (
 
 ### The TCP header
 
-Every character cut is a byte saved: there is no length to round to. Each character of the header was checked against the alternatives below. The tests ran in Chromium against the header with `saps` left out, started from a path with spaces.
+Every character cut is a byte saved: there is no length to round to. Each character of the header was checked against the alternatives below. The tests ran in Chromium against the header with `saps` left out, or opening a stand-in for the browser, started from a path with spaces.
 
-- **Already in the 142 bytes**, each against the longer spelling:
+- **Already in the 137 bytes**, each against the longer spelling:
   - `%http%`: 6 bytes, the shortest junk that cmd drops silently and that Chromium reads as a status line;
   - a raw socket instead of HttpListener: no prefix URL, no response object and no `Content-Encoding` call, because the header is part of the file;
   - port 8 and `'::1'`, rather than `9999` and `[::1]`;
   - `saps http:[::1]:8`, without the `//`;
-  - `|%% *rt`, `|%% A*et` and `|%% S*le '%~f0'$a $a 1`, rather than `.Start()`, `.AcceptSocket()` and `.SendFile('%~f0',$a,$a,1)`: 9 bytes less, with the quotes the `|`s need counted. The patterns are the shortest that match one member: `A*t` is also `AcceptTcpClient`, `S*e` also `SendBufferSize`;
+  - `|%% A*et` and `|%% S*le '%~f0'...`, rather than `.AcceptSocket()` and `.SendFile('%~f0',...)`, with the quote the `|`s need counted. The patterns are the shortest that match one member: `A*t` is also `AcceptTcpClient`, `S*e` also `SendBufferSize`;
   - one quote, not two, and no `&exit`: a NUL as the body's first byte ends cmd, and the CR puts that NUL one byte after line 1;
   - `S*le`, which has Windows read and send the file and then end the connection, rather than reading it with `gc`, `Send` and `Shutdown`;
-  - `$a` for the two null buffers, rather than `$null`;
+  - `$l.Start()` and `(saps ...)` as the two null buffers, rather than `|%% *rt;saps ...;$l` before the pipeline and `$a $a ` in it: 5 bytes less;
   - not reading the request (see [above](#comparing-the-methods)).
 - **Shorter, at a price** (not used):
   - **Port 80**, 1 byte: `::new('::1',80)` and `saps http:[::1]` drop the `:8` from the URL for one more digit. It works, but port 80 is often taken (IIS, XAMPP, Docker), and then the intro doesn't start.
   - **`http&` instead of `%http%`**, 1 byte: Chromium reads it as the same status line. But cmd runs `http`, which prints "'http' is not recognized" in the console, or runs HTTPie's `http` where that is installed.
   - **`'%0'` instead of `'%~f0'`**, 2 bytes: wrong when the file is started from a prompt without its extension, and in a path with two spaces in a row.
-  - **`"&exit` without `;x`**, 2 bytes less than the 149-byte header: 7 of 105 page loads failed.
+  - **`'%~0'` instead of `'%~f0'`**, 1 byte: right for a double-click and for any path, but the name as it was typed, so nothing is served when the file is started from a prompt without its extension.
+  - **`"&exit` without `;x`**, 2 bytes less than the header with it: 7 of 105 page loads failed.
+- **Work, but are longer** than the 137 bytes:
+  - `$l|%% *rt` in parentheses for `$l.Start()` (138);
+  - `saps` as the pipeline's last command, `...$l.Start()1 1|saps http:[::1]:8;` (138): a command's start-up runs before the pipeline's first object, so the browser opens in time;
+  - digits for the buffers, `1 1 1` (140 with `*rt` and `saps` as statements): PowerShell makes a one-byte array of a digit. The byte in front, 1, is junk that Chromium skips. The byte after the file could be the stream's last one, when that is 0 to 9, which would save it in the file: never enough to make up for the header.
 - **Don't work:**
-  - the `Content-Encoding` header on line 2 behind the 142-byte layout, without the CR and the `;` (141 bytes): cmd then goes on 21 bytes before the end of the file and runs them. One intro of 9 got a stray file from a `>` in there;
-  - `S*le '%~f0'` alone, without the `Disconnect` flag (135 bytes): a reset (`ERR_CONNECTION_RESET`), and the load event never fires;
-  - `$a$a`, `S*le'%~f0'` and `%%A*et` without their spaces: each becomes one word;
+  - the `Content-Encoding` header on line 2 behind the 137-byte layout, without the CR and the `;` (136 bytes): cmd then goes on 21 bytes before the end of the file and runs them. One intro of 9 got a stray file from a `>` in there;
+  - `S*le '%~f0'` alone, without the buffers and the `Disconnect` flag (135 bytes, with `Start` and `saps` as statements): a reset (`ERR_CONNECTION_RESET`), and the load event never fires;
+  - `S*le'%~f0'` and `%%A*et` without their spaces: each becomes one word;
+  - `1␍Content-Encoding:br` without the `;`: one word, which is no `TransmitFileOptions`;
+  - `new-object -p @{Start=saps http:[::1]:8}Net.Sockets.TcpListener ::1,8` (138 bytes with digits for the buffers): `-Property` does call methods, and needs no `$l`, but `Start` throws on the null that `saps` gives. `-p@{` without the space is an unknown parameter;
   - `powershell"` without the `(` or a space: cmd takes the quote and the code for the program's name;
   - `powers~1`, the 8.3 name: `powershell.exe` had none on the Windows 11 tried;
-  - `''` or `0` for the buffers (PowerShell makes a one-byte array of them, a NUL sent first);
+  - `''` or `0` for the buffer in front (PowerShell makes a one-byte array of them, a NUL sent first);
   - a number for the address: `::new(127,8)` is 127.0.0.0, which Windows won't bind ("The requested address is not valid in its context"). 127.1.0.0 (`383`) binds and saves the 2 quotes, but its URL, `127.1.0`, is 2 longer than `[::1]`;
   - `::new(8)`, `::Create(8)` and `[Net.Sockets.TcpListener]8`, shorter: they listen on every interface, which brings up a firewall prompt;
   - `new-object Net.Sockets.TcpListener ::1,8`: a byte longer;
@@ -380,3 +395,5 @@ A NUL can go into the HttpListener layout's command line itself, which the TCP o
 * **Manchego** drops the HTTP server: PowerShell sends the file over a raw TCP socket, so the file itself is the HTTP response. Its first line is the batch command and the status line at once. No metadata block is needed, so neither is its length rounding, nor the stream's empty metadata block: 156 bytes for Chrome and Edge (163 with Firefox) against 201, and files about 45 bytes smaller.
 
 * **Manchego** calls the socket's methods through the pipeline, by wildcard, and has cmd stop at a NUL instead of an `exit`: 142 bytes. The command that fails at the end also keeps PowerShell from exiting before the browser has read the page, which the 156 bytes sometimes did.
+
+* **Manchego** starts the listener and opens the browser from inside `SendFile`'s arguments, in the places of its two null buffers: 137 bytes.
