@@ -417,6 +417,31 @@ pub fn improve(page: &Page, starts: &[Coding], e: Effort) -> Coding {
     best.unwrap().1
 }
 
+/// The changes `another` tries.
+const TRIES: usize = 20_000;
+
+/// The stream of a coding of the page near `from`: the first of those small changes of its parse
+/// lead to, none of more than `limit` bits, that is `wanted`. A change moves or alters every bit
+/// after it, so for what the bytes happen to be, each stream is a new draw. None if none is.
+pub fn another(page: &Page, from: &Coding, limit: u32, wanted: impl Fn(&[u8]) -> bool) -> Option<Vec<u8>> {
+    let matches = Matches::new(&page.data);
+    let mut moves = Moves { page, matches: &matches, rand: Rng::new(0xa707) };
+    let (mut m, mut w, mut edit, mut window) = (Meter::default(), Work::default(), Edit::default(), Window::default());
+    let mut now = State::new(page, from.clone(), &mut w);
+    // (the state's bits are those of the quick codes, a little more than the stream's)
+    let limit = limit.max(now.bits);
+    for _ in 0..TRIES {
+        let (changed, margin) = if moves.rand.below(WINDOWS) == 0 { (moves.window(&now, &mut window, &mut edit), MARGIN.1) } else { (moves.parse(&now.c.copies, &mut edit), MARGIN.0) };
+        if changed && now.try_edit(page, &edit, margin, &mut w, |bits| bits <= limit) {
+            let stream = m.stream(page, &now.c);
+            if wanted(&stream) {
+                return Some(stream);
+            }
+        }
+    }
+    None
+}
+
 /// One annealing of `improve`.
 struct Chain {
     round: usize,

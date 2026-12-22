@@ -790,8 +790,8 @@ pub fn finish_build(project: &Project, o: &Options, p: Prepared, searched: Optio
     // the entry: the .cmd files, or the plain .html.br
     let bootstrapped = project.bootstrap;
     let effort = crate::recode::Effort::after(searched.as_ref().map_or(0, |s| s.history.last().unwrap().0));
-    let stream = compress::compress_page(&page, searched.as_ref().and_then(|s| s.coding.as_ref()), effort)?;
     let server = project.server;
+    let stream = compress::compress_page(&page, bootstrapped.then_some(server), searched.as_ref().and_then(|s| s.coding.as_ref()), effort)?;
     let (cmd, header) = server.write(&stream)?;
     let safe_cmd = project.safe.map(|script| compress::bootstrap(&stream, script)).transpose()?;
     let (entry, entry_ext) = if bootstrapped { (cmd.clone(), ".cmd") } else { (compress::plain_stream(&stream), ".html.br") };
@@ -856,6 +856,14 @@ pub fn finish_build(project: &Project, o: &Options, p: Prepared, searched: Optio
                  - The browser's Brotli decoder skips the metadata block and inflates the page.",
                 char::from(cmd[1]),
                 header - 2,
+            ),
+            compress::Bootstrap::Safe => format!(
+                "The .cmd's one line of text, run by cmd when the file is opened. Nothing in it relies on undocumented behaviour.\n\
+                 - `set` hands the file's path to PowerShell in an environment variable, where no character of it needs quoting. `-nop` skips the user's PowerShell profile.\n\
+                 - PowerShell's HttpListener listens on http://localhost:9999/, or the next free port, and opens the default browser there.\n\
+                 - It answers the browser's request with this file without its first {header} bytes: the compressed page, sent as text/html with Content-Encoding: br.\n\
+                 - `exit/b` ends the batch file before the compressed page, and returns to the console it was started from.\n\
+                 - `output.server: tcp` takes 135 bytes instead of {header}."
             ),
             tcp => {
                 let exits = line.contains("&exit");

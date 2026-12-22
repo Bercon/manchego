@@ -168,7 +168,7 @@ Default empty: the same as `output.name`. The intro's name as people read it, wi
 
 ### `output.bootstrap`
 
-Default `cmd`. The entry. The `.cmd` is the Brotli page behind a short command, which [`output.server`](#outputserver) picks. Double-clicked it closes its console by itself. Started from a cmd prompt, a header that ends in `exit` closes that window too (`http`'s, and the TCP ones for a page the short header doesn't fit). The search's sizes are always the `.cmd`'s.
+Default `cmd`. The entry. The `.cmd` is the Brotli page behind a short command, which [`output.server`](#outputserver) picks. Double-clicked it closes its console by itself. Started from a cmd prompt, a header that ends in `exit` closes that window too (`http`'s, and the TCP ones over 8191 bytes). The search's sizes are always the `.cmd`'s.
 
 - **`cmd`**: the self-extracting `<name>.cmd`.
 - **`cmd_safe`**, **`cmd_safe_if`**: also `<name>_safe.cmd`, the same stream behind an HttpListener header (whatever `output.server` is) that ends in `exit/b` and returns to the console it was started from. `cmd_safe` is 207 bytes (`,f 2>nul&powershell(...`). `cmd_safe_if` is 213 bytes (`,if 1==1 powershell ...`); it never runs a program named `f`, and it uses `localhost` instead of the IPv6 loopback. Use one when the party's compo machine starts entries from a console. A build without it deletes an old `_safe.cmd`, which would no longer match.
@@ -178,11 +178,12 @@ Default `cmd`. The entry. The `.cmd` is the Brotli page behind a short command, 
 
 Default `tcp`. How the `.cmd` serves itself to the browser. [BOOTSTRAP.md](BOOTSTRAP.md#comparing-the-methods) explains each method and compares how robust they are.
 
-- **`tcp`**: 135 bytes, for some pages 136 or 142 (always 142 when the `.cmd` is over 8191 bytes). Chrome and Edge. The file is an HTTP response as well as a batch file, and PowerShell sends it over a raw TCP socket on `[::1]:8` with `SendFile`. The Brotli stream goes without its empty metadata block, about a byte less. The console shows an error line, which is harmless. Firefox shows the file as text.
-- **`tcp_firefox`**: 142 bytes, for some pages 149 (always when the `.cmd` is over 8191 bytes). Chrome, Edge and Firefox. The same, with a status line (`:HTTP/1.0 2`) that Firefox accepts too.
+- **`tcp`**: 135 bytes, or 142 when the `.cmd` is over 8191 bytes. Chrome and Edge. The file is an HTTP response as well as a batch file, and PowerShell sends it over a raw TCP socket on `[::1]:8` with `SendFile`. The Brotli stream goes without its empty metadata block, about a byte less. The console shows an error line, which is harmless. Firefox shows the file as text.
+- **`tcp_firefox`**: 142 bytes, or 149 when the `.cmd` is over 8191 bytes. Chrome, Edge and Firefox. The same, with a status line (`:HTTP/1.0 2`) that Firefox accepts too.
 - **`http`**: 201 bytes, any browser. HttpListener on `http://[::1]:9999/` serves the file, with the command hidden in the Brotli stream's leading metadata block. The HTTP is standard, the server reads the request, and it answers only a complete one. About 65 bytes more than `tcp`.
+- **`safe`**: 317 bytes, any browser. For a file that should keep working for years, or on any machine: [nothing in it](BOOTSTRAP.md#the-safe-bootstrap) relies on undocumented behaviour or on browsers being lenient. HttpListener serves the page on `http://localhost:9999/`, or the next free port if that is taken, with its type and character set. Folders with an apostrophe or square brackets in their path work too, and it returns to the console it was started from. 182 bytes more than `tcp`.
 
-Compos usually run intros in Chrome or Edge, which are faster and support WebGPU better. Pick `tcp_firefox` when the intro must also run in Firefox, and `http` when the compo machine's browser is unknown or the bytes don't matter.
+Compos usually run intros in Chrome or Edge, which are faster and support WebGPU better. Pick `tcp_firefox` when the intro must also run in Firefox, `http` when the compo machine's browser is unknown, and `safe` when the bytes don't matter.
 
 ## source
 

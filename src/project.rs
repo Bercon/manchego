@@ -706,7 +706,8 @@ pub struct OutputConfig {
     /// a compo that takes the compressed page as the entry
     pub bootstrap: String,
     /// how the .cmd serves itself (compress::Bootstrap): tcp (Chromium), tcp_firefox (Chromium and
-    /// Firefox) or http (HttpListener, the Brotli metadata block bootstrap)
+    /// Firefox), http (HttpListener, the Brotli metadata block bootstrap) or safe (HttpListener,
+    /// nothing undocumented)
     pub server: String,
 }
 
@@ -1131,7 +1132,7 @@ impl Project {
             x => return Err(format!("output.bootstrap '{x}': cmd, cmd_safe, cmd_safe_if or none")),
         };
         let server = crate::compress::Bootstrap::parse(&cfg.output.server)
-            .ok_or_else(|| format!("output.server '{}': tcp, tcp_firefox or http", cfg.output.server))?;
+            .ok_or_else(|| format!("output.server '{}': tcp, tcp_firefox, http or safe", cfg.output.server))?;
         if cfg.budget == 0 {
             return Err("budget: more than 0 bytes".into());
         }

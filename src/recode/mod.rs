@@ -20,7 +20,7 @@ mod state;
 
 pub use follow::{Coded, Follower};
 pub use read::read;
-pub use search::{improve, Effort};
+pub use search::{another, improve, Effort};
 
 use brotli::enc::histogram::{Context, ContextType};
 use codes::{Bits, Code, Tables};

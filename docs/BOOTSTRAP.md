@@ -4,15 +4,17 @@ The intro Manchego writes is one `.cmd` file. Double-clicked, it starts PowerShe
 
 | `output.server` | Header | Browsers | How |
 |---|---|---|---|
-| **`tcp`** (default) | 135 bytes ([136 or 142](#when-the-page-doesnt-fit) for some pages) | Chrome, Edge | The file is an HTTP response as well as a batch file. PowerShell sends it over a raw TCP socket. |
-| `tcp_firefox` | 142 bytes ([149](#when-the-page-doesnt-fit) for some pages) | Chrome, Edge, Firefox | The same, with a status line that Firefox also accepts. |
+| **`tcp`** (default) | 135 bytes ([142](#when-the-page-doesnt-fit) over 8191 bytes) | Chrome, Edge | The file is an HTTP response as well as a batch file. PowerShell sends it over a raw TCP socket. |
+| `tcp_firefox` | 142 bytes ([149](#when-the-page-doesnt-fit) over 8191 bytes) | Chrome, Edge, Firefox | The same, with a status line that Firefox also accepts. |
 | `http` | 201 bytes | any | The file is a Brotli stream. The command hides in its leading metadata block. PowerShell's HttpListener serves it. |
+| `safe` | 317 bytes | any | One plain batch line in front of the Brotli stream. PowerShell's HttpListener serves what follows the line. [Nothing in it is undocumented](#the-safe-bootstrap). |
 
 Compos usually run intros in Chrome or Edge: they are faster and support WebGPU better. So the default is the smallest header that works there. The TCP files also carry the Brotli stream without its empty metadata block, so they come out about 65 bytes smaller than `http` (58 for `tcp_firefox`). The search's sizes are those of the `.cmd` `output.server` picks. `<name>_safe.cmd` (`output.bootstrap: cmd_safe`) always uses the HttpListener header.
 
 - [The TCP bootstrap](#the-tcp-bootstrap)
 - [Comparing the methods](#comparing-the-methods)
 - [The HttpListener bootstrap](#the-httplistener-bootstrap)
+- [The safe bootstrap](#the-safe-bootstrap)
 - [What the page must look like](#what-the-page-must-look-like)
 - [Can we make it even smaller?](#can-we-make-it-even-smaller)
 - [History](#history)
@@ -78,10 +80,16 @@ In the `.cmd`, the headers' last LF and the page's first byte, a CR, are the fir
 So no NUL is in what cmd reads until it is done with the command, and then the NUL sends it to the end of the file. This has three conditions:
 
 - **The file is at most 8191 bytes.** In a bigger one, a read ends in the middle of the page, and cmd goes on there. A `>` among the compressed bytes creates a file, as it did in a test.
-- **No CR LF or LF CR further on in the page.** It would end the last read early, and cmd would go on right behind it. Any two bytes of a compressed page may be such a pair: about 1 page of 4 KB in 8 has one.
+- **No CR LF or LF CR further on in the page.** It would end the last read early, and cmd would go on right behind it. Any two bytes of a compressed page may be such a pair: about 1 page of 4 KB in 8 has one, until the build [writes it differently](#keeping-line-break-pairs-out).
 - **The page starts with a CR and a NUL.**
 
-The build checks all three for every file, and a page that fails one gets [another header](#when-the-page-doesnt-fit). With an `echo` in PowerShell's place, cmd got through 622 built files (the examples and 600 random pages of up to 6 KB) without running a part of the page, but for the one byte that is expected with the 136-byte header below.
+The build checks all three for every file, and a page that fails one gets [another header](#when-the-page-doesnt-fit). With an `echo` in PowerShell's place, cmd got through 84 built files (the ten examples and 32 pages that had a pair, each for `tcp` and `tcp_firefox`) without running a part of the page.
+
+### Keeping line break pairs out
+
+A page can be written as very many Brotli streams of the same size, and which bytes come out is chance. So where the page's stream has a pair, the build looks for one that hasn't (`recode::another`): it makes small changes to the copies the stream is made of, as the search for the smallest stream does, and takes the first result that has no pair and makes the `.cmd` no bigger. A change moves or alters every bit after it, so each is a new draw, with odds of about 7 in 8.
+
+Of 210 test pages of over 6 KB before compression, 32 had a pair. All 32 got another stream, none of them bigger than the first. If there were none as small, one up to 6 bytes bigger would do, which is still smaller than with the 142-byte header.
 
 ### The page's first bytes
 
@@ -143,25 +151,14 @@ Neither call returns anything, so each is a null argument, and null is what `Sen
 
 ### When the page doesn't fit
 
-The build compresses the page in a few dozen ways (encoder modes and block sizes) and keeps the one that gives the smallest `.cmd`. So where one stream has a line break pair, another as long may not: all ten examples get the 135 bytes. Otherwise the header is the first of these that works:
+All ten examples get the 135 bytes. A page doesn't fit when the `.cmd` would be over 8191 bytes, when it is within 512 bytes of 64 KB before compression, or in the unlikely case that no stream without a line break pair is found. Its header then has an `&exit`:
 
 | Header | When | `tcp` | `tcp_firefox` |
 |---|---|---|---|
 | the usual | at most 8191 bytes, no pair | 135 | 142 |
-| on one line | the same, with the page starting 3 bits earlier: its bytes are others, so mostly without a pair | 136 | |
 | with `&exit` | always | 142 | 149 |
 
-**On one line, 136 bytes.** A CR and `&` in place of the LF:
-
-```
-http␍Content-Encoding:br␍&powershell("$l=[Net.Sockets.TcpListener]::new('::1',8))|%% A*et|%% S*le '%~f0'$l.Start()(saps http:[::1]:8)3
-
-<Brotli encoded data here, a NUL first>
-```
-
-The page starts with a NUL here, for which WBITS stays 0 and MLEN − 1 is a multiple of 16: 21 bits, as many as the plain stream's. That NUL is one byte after line 1 and there is no pair, so cmd goes on at the file's last byte. It runs that as a command, prints that it isn't one, and reaches the end of the file. All 256 byte values were tried in code pages 437, 932, 1252 and 65001: none left a file behind or kept cmd waiting.
-
-**With `&exit`, 142 bytes**, for any page of any size:
+The 142 bytes, for any page of any size:
 
 ```
 %http%powershell("$l=[Net.Sockets.TcpListener]::new('::1',8))|%% A*et|%% S*le '%~f0'$l.Start()(saps http:[::1]:8)3"&exit
@@ -195,7 +192,7 @@ To cmd, a line that starts with `:` is a label, which it skips. `Content-Encodin
 
 ## Comparing the methods
 
-The TCP bootstrap gives up some of what HttpListener did for it, for 65 (or 58) bytes. All three work in the browsers they target. `tcp` was tested in headless Chrome and Edge 159 and `tcp_firefox` in those and in headless Firefox 162, on Windows 11, with the browser sent to the page by the test and not by `saps`. `http` is the bootstrap Manchego shipped before.
+The TCP bootstrap gives up some of what HttpListener did for it, for 65 (or 58) bytes. All of them work in the browsers they target. `tcp` was tested in headless Chrome and Edge 159 and `tcp_firefox` in those and in headless Firefox 162, on Windows 11, with the browser sent to the page by the test and not by `saps`. A real double-click was tried by hand for one intro: the `tcp` file with Chrome as the default browser and the `tcp_firefox` file with Firefox. `http` is the bootstrap Manchego shipped before.
 
 **What works the same:**
 
@@ -210,11 +207,11 @@ The TCP bootstrap gives up some of what HttpListener did for it, for 65 (or 58) 
 2. **The first connection gets the page.** `AcceptSocket()` serves whichever connection comes first. A browser that opened a spare connection first and sent its request on another would get the page on the wrong one and wait forever. HttpListener answers only a complete request, so this can't happen there. Opening a URL from the command line hasn't triggered it in Chrome or Firefox, but nothing guarantees that. **Fix:** none that is cheap. Reading requests in a loop costs more than HttpListener's whole header.
 3. **The HTTP isn't standard.** The status line is `http` or `:HTTP/1.0 2`: no version and no code, or a byte of junk in front and a one-digit code. A PowerShell command sits among the headers, there is no `Content-Length`, lines end in a bare LF (or CR), and the Brotli stream has no end. Chrome, Edge and Firefox accept all of it because they are lenient, not because HTTP allows it. If a browser gets stricter, the TCP files break and the `http` one doesn't. **Fix:** `:HTTP/1.0 200 ` is a regular status line apart from the `:`, for 3 bytes more than `tcp_firefox`.
 4. **They count on [how cmd reads a file](#leaving-cmd-without-exit)**, which isn't documented and was tested on Windows 11 alone. Where cmd did it differently, it might not reach the command, or run bytes of the compressed page after serving it. The headers with `&exit` don't depend on it.
-5. **An apostrophe in the path** (`it's`) ends the PowerShell string too early, and nothing is served. This holds for `http` too.
+5. **An apostrophe in the path** (`it's`) ends the PowerShell string too early, and nothing is served. This holds for `http` too, but not for [`safe`](#the-safe-bootstrap).
 
 | | `tcp` | `tcp_firefox` | `http` |
 |---|---|---|---|
-| Header | 135 B (136 or 142 B for some pages) | 142 B (149 B for some pages) | 201 B |
+| Header | 135 B (142 B over 8191 bytes) | 142 B (149 B over 8191 bytes) | 201 B |
 | Page stream | without the empty metadata block (about 1 B less), its end left open | the same | whole, its first byte inside the header |
 | Browsers | Chrome, Edge | Chrome, Edge, Firefox | any |
 | HTTP | lenient browsers only | lenient browsers only | standard, from http.sys |
@@ -224,7 +221,7 @@ The TCP bootstrap gives up some of what HttpListener did for it, for 65 (or 58) 
 | Console | prints an error | prints an error | silent |
 | Started from a prompt | returns to it (closes it with `&exit`) | returns to it (closes it with `&exit`) | closes it |
 
-Use `http` where the compo machine's browser is unknown, or where the extra bytes don't matter.
+Use `http` where the compo machine's browser is unknown. Use [`safe`](#the-safe-bootstrap) where the extra bytes don't matter, or for a file that should still run in years.
 
 ## The HttpListener bootstrap
 
@@ -337,10 +334,34 @@ Other silent prefixes are `if 1==1 ` (`i`), `call ` (`c`), `color&` (`c`) and `e
 
 A script of S characters fits behind a prefix P that starts with letter c when (len(P) − 1) + S + 1 ≤ 2 × c + 1. With the free-letter prefix `X 2>nul&`, every 2 characters cut from the script save 2 bytes. Starting with `powershell` puts `p` in byte 1, which fixes the header at 227 bytes however short the script is.
 
+## The safe bootstrap
+
+`output.server: safe`, 317 bytes: 182 more than `tcp`. The other headers save bytes on tricks: a file that is a batch file and something else at once, HTTP that browsers only put up with, cmd's undocumented way of reading a file. A Windows or browser update may end any of them. This one is for a file that should keep working, and it uses only what Microsoft documents and what the HTTP, Brotli and MIME standards say.
+
+```
+set "f=%~f0"&powershell -nop "do{$h=[Net.HttpListener]@{};$h.Prefixes.Add(($u='http://localhost:'+(9999+$i++)+'/'));$h.Start()}until($?);start $u;$r=$h.GetContext().Response;$r.ContentType='text/html;charset=utf-8';$r.AddHeader('Content-Encoding','br');$r.Close((gc -lit $env:f -En Byte|select -Skip 317),1)"&exit/b
+<Brotli encoded data here>
+```
+
+It is one batch line, ended by a CR LF, that serves the file from byte 317 on and leaves. cmd never gets to the page. The page is a complete Brotli stream, the one in `<name>.html.br`, and http.sys writes the HTTP around it. Chrome, Edge and Firefox all ask for `br` on `localhost` themselves (`Accept-Encoding`), so they get only what they asked for.
+
+A header with only documented features takes 229 bytes. The other 88 are for machines that aren't like the one it was made on:
+
+| Part | Bytes | Without it |
+|---|---|---|
+| `do{...}until($?)` and a port that counts up from 9999 | 24 | when another program has the port, the browser shows that program's page |
+| `set "f=%~f0"`, `-lit $env:f` | 18 | nothing is served from a folder with an apostrophe or square brackets in its path (`it's`, `demo [2026]`) |
+| `$r.ContentType='text/html;charset=utf-8'` | 41 | the browser guesses the type, and the character set of a page with letters outside ASCII |
+| `-nop` | 5 | the user's PowerShell profile runs first, and may be slow or print something |
+
+**Tested** on Windows 11 without admin rights: 90 of 90 loads whole in Chrome and Edge 159 and Firefox 162, with the browser sent there by the test. A client in the browser's place also got the page exactly from folders with apostrophes, brackets, `&`, `%`, `!`, `$` and Japanese letters in their names, started from another folder, with port 9999 taken on `0.0.0.0`, `127.0.0.1`, `::1` or `::`, from three intros started at once, with a request 2 seconds late, and for a page of 60 KB. A console it is started from goes on afterwards. Not tested: a real double-click and Windows 10.
+
+**What it still needs**: Windows PowerShell 5 that may run scripts from the command line (a locked-down company PC may not allow it), and a default browser. It answers one request, like the others, so reloading the page fails.
+
 ## What the page must look like
 
 - **It fits the 64 KB window.** The HttpListener layout needs WBITS 16, and Manchego compresses every page with it. Manchego stops with an error on a bigger page.
-- **It starts with an HTML tag the browser recognizes.** The response carries no `Content-Type`, so the browser sniffs the type from the first bytes. The [MIME sniffing standard](https://mimesniff.spec.whatwg.org/#identifying-a-resource-with-an-unknown-mime-type) lists the tags that make a page HTML: `<!DOCTYPE HTML`, `<HTML`, `<HEAD`, `<SCRIPT`, `<IFRAME`, `<H1`, `<DIV`, `<FONT`, `<TABLE`, `<A`, `<STYLE`, `<TITLE`, `<B`, `<BODY`, `<BR`, `<P` and `<!--`. Each must be followed by a space or `>`, case is ignored, and leading whitespace is allowed.
+- **It starts with an HTML tag the browser recognizes.** The response carries no `Content-Type` (but for `safe`), so the browser sniffs the type from the first bytes. The [MIME sniffing standard](https://mimesniff.spec.whatwg.org/#identifying-a-resource-with-an-unknown-mime-type) lists the tags that make a page HTML: `<!DOCTYPE HTML`, `<HTML`, `<HEAD`, `<SCRIPT`, `<IFRAME`, `<H1`, `<DIV`, `<FONT`, `<TABLE`, `<A`, `<STYLE`, `<TITLE`, `<B`, `<BODY`, `<BR`, `<P` and `<!--`. Each must be followed by a space or `>`, case is ignored, and leading whitespace is allowed.
 - **`<html>` is a good start.** `<html>\n`, with the line break, is a word in Brotli's built-in dictionary.
 
 ## Can we make it even smaller?
@@ -368,6 +389,7 @@ Every character cut is a byte saved: there is no length to round to. Each charac
   - **`S*le(ls)`**, 3 bytes: the intro must be alone in its folder.
 - **A byte more, but silent**: `:http␍Content-Encoding:br`, LF, the command (136 bytes). Line 1 is a label, so cmd prints no error. Fetched whole by a raw client, not tried in a browser.
 - **Work, but aren't shorter** than the 135 bytes:
+  - a CR and `&` in place of the LF after `br` (136), with the page starting with a NUL alone: its bytes are 3 bits off those of the 135-byte file, so it was the header for pages with a line break pair, until the build kept those out. cmd runs the file's last byte as a command, which did no harm with any of the 256 values;
   - `%http%powershell(...)1;␍Content-Encoding:br` (137, the header before this one), and `%http␍Content-Encoding:br␍&powershell(...)3` (137);
   - `%http%powershell(...)3` with the header on line 2 (136): cmd then goes on 21 bytes before the end of the file and runs them. One intro of 9 got a stray file from a `>` in there;
   - `383` for the address and `127.1.0` in the URL (135): saves the 2 quotes, but its URL is 2 longer than `[::1]`. No address and URL together are shorter;
@@ -492,4 +514,6 @@ Ideas not yet tried:
 
 * **Manchego** starts the listener and opens the browser from inside `SendFile`'s arguments, in the places of its two null buffers: 137 bytes.
 
-* **Manchego** puts the HTTP header first, in a word cmd can't run, has cmd stop at a CR and a NUL that start the page, and lets `SendFile` itself wait for the browser: 135 bytes, and 142 with Firefox instead of 151. It no longer loses the page in a slow browser. The build checks the page for the CR LF and LF CR pairs that make cmd run a part of it, which the 142 and the 137 bytes didn't know about.
+* **Manchego** puts the HTTP header first, in a word cmd can't run, has cmd stop at a CR and a NUL that start the page, and lets `SendFile` itself wait for the browser: 135 bytes, and 142 with Firefox instead of 151. It no longer loses the page in a slow browser. The build keeps the CR LF and LF CR pairs out of the page that make cmd run a part of it, which the 142 and the 137 bytes didn't know about.
+
+* **Manchego** adds a header with no tricks in it, for files that should last: 317 bytes.
