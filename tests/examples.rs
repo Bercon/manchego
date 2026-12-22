@@ -79,6 +79,23 @@ macro_rules! examples {
 
 examples!(core_critical, feenikslintu, fluid_dynamics_101, highway_4k, incendium, knits_n_sips, kornell_box, minimal, newton_protocol, virgo_1302);
 
+/// `output.bootstrap: cmd_safe`: the entry as without it, and beside it the same page as
+/// `output.server: safe` builds, whichever server the entry has.
+#[test]
+fn minimal_safe_cmd() {
+    let build = |bootstrap: &str, server: &str| {
+        let overrides = [("output.bootstrap", bootstrap), ("output.server", server)].map(|(k, v)| (k.to_string(), v.to_string()));
+        build(&Project::load_with(&root().join("examples/minimal/manchego.yaml"), &overrides).unwrap(), &no_search()).unwrap()
+    };
+    let safe = build("cmd", "safe");
+    assert!(safe.entry.starts_with(b"set \"f=%~f0\"&powershell ") && safe.safe_cmd.is_none());
+    for server in ["tcp", "tcp_firefox", "http"] {
+        let both = build("cmd_safe", server);
+        assert!(both.entry == build("cmd", server).entry, "{server}");
+        assert!(both.page == safe.page && both.safe_cmd.unwrap() == safe.entry, "{server}");
+    }
+}
+
 /// The search, the polish and the compression: deterministic for a seed
 /// at a fixed step count.
 #[test]

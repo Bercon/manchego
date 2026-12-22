@@ -701,8 +701,8 @@ pub struct OutputConfig {
     pub name: String,
     /// the intro's name as people read it, for the report (empty: the name)
     pub title: String,
-    /// cmd: the self-extracting <name>.cmd; cmd_safe / cmd_safe_if: also <name>_safe.cmd, which
-    /// returns to the console it was started from; none: the Brotli stream as <name>.html.br, for
+    /// cmd: the self-extracting <name>.cmd; cmd_safe: also <name>_safe.cmd, with server: safe's
+    /// header (cmd_safe_if: with an older, smaller one); none: the Brotli stream as <name>.html.br, for
     /// a compo that takes the compressed page as the entry
     pub bootstrap: String,
     /// how the .cmd serves itself (compress::Bootstrap): tcp (Chromium), tcp_firefox (Chromium and
@@ -897,7 +897,7 @@ pub struct Project {
     pub title: String,
     /// the entry: <name>.cmd behind the bootstrap (true), or the bare stream as <name>.html.br
     pub bootstrap: bool,
-    /// also <name>_safe.cmd, with this header (compress::META or META_IF)
+    /// also <name>_safe.cmd, with this header (compress::SAFE or META_IF)
     pub safe: Option<&'static str>,
     /// how the .cmd serves itself; the search's sizes are its .cmd's
     pub server: crate::compress::Bootstrap,
@@ -1126,7 +1126,7 @@ impl Project {
         }
         let (bootstrap, safe) = match cfg.output.bootstrap.as_str() {
             "cmd" => (true, None),
-            "cmd_safe" => (true, Some(crate::compress::META)),
+            "cmd_safe" => (true, Some(crate::compress::SAFE)),
             "cmd_safe_if" => (true, Some(crate::compress::META_IF)),
             "none" => (false, None),
             x => return Err(format!("output.bootstrap '{x}': cmd, cmd_safe, cmd_safe_if or none")),

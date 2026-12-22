@@ -9,7 +9,7 @@ The intro Manchego writes is one `.cmd` file. Double-clicked, it starts PowerShe
 | `http` | 201 bytes | any | The file is a Brotli stream. The command hides in its leading metadata block. PowerShell's HttpListener serves it. |
 | `safe` | 317 bytes | any | One plain batch line in front of the Brotli stream. PowerShell's HttpListener serves what follows the line. [Nothing in it is undocumented](#the-safe-bootstrap). |
 
-Compos usually run intros in Chrome or Edge: they are faster and support WebGPU better. So the default is the smallest header that works there. The TCP files also carry the Brotli stream without its empty metadata block, so they come out about 65 bytes smaller than `http` (58 for `tcp_firefox`). The search's sizes are those of the `.cmd` `output.server` picks. `<name>_safe.cmd` (`output.bootstrap: cmd_safe`) always uses the HttpListener header.
+Compos usually run intros in Chrome or Edge: they are faster and support WebGPU better. So the default is the smallest header that works there. The TCP files also carry the Brotli stream without its empty metadata block, so they come out about 65 bytes smaller than `http` (58 for `tcp_firefox`). The search's sizes are those of the `.cmd` `output.server` picks. `output.bootstrap: cmd_safe` also writes `<name>_safe.cmd`, a backup with the header of `safe`, whichever one the entry has.
 
 - [The TCP bootstrap](#the-tcp-bootstrap)
 - [Comparing the methods](#comparing-the-methods)
@@ -357,6 +357,8 @@ A header with only documented features takes 229 bytes. The other 88 are for mac
 **Tested** on Windows 11 without admin rights: 90 of 90 loads whole in Chrome and Edge 159 and Firefox 162, with the browser sent there by the test. A client in the browser's place also got the page exactly from folders with apostrophes, brackets, `&`, `%`, `!`, `$` and Japanese letters in their names, started from another folder, with port 9999 taken on `0.0.0.0`, `127.0.0.1`, `::1` or `::`, from three intros started at once, with a request 2 seconds late, and for a page of 60 KB. A console it is started from goes on afterwards. Not tested: a real double-click and Windows 10.
 
 **What it still needs**: Windows PowerShell 5 that may run scripts from the command line (a locked-down company PC may not allow it), and a default browser. It answers one request, like the others, so reloading the page fails.
+
+`output.bootstrap: cmd_safe` gives both: the entry with `output.server`'s header, and `<name>_safe.cmd` with this one.
 
 ## What the page must look like
 

@@ -3,7 +3,8 @@
 //! HTTP response, its headers and cmd's command in the same few lines, served raw over TCP. The
 //! older one (Bootstrap::Http): the command hidden in the stream's leading metadata block, the
 //! empty block (byte 0x0C) becomes ',' + c + 2 * c + 1 bytes of command line, served by
-//! HttpListener. Bootstrap::Safe is one plain batch line with nothing undocumented in it. The layouts, the scripts' history and the cuts in them: docs/BOOTSTRAP.md.
+//! HttpListener. Bootstrap::Safe is one plain batch line with nothing undocumented in it. The
+//! layouts, the scripts' history and the cuts in them: docs/BOOTSTRAP.md.
 
 use crate::glsl::parse::Result;
 use crate::recode;
@@ -11,9 +12,11 @@ use brotli::enc::backward_references::BrotliEncoderMode;
 use brotli::enc::BrotliEncoderParams;
 use std::io::Write;
 
-pub const META: &str = ",f 2>nul&powershell($h=[Net.HttpListener]@{}).Prefixes.Add(($u='http://[::1]:9999/'));\
+/// The command line of `<name>_launch.cmd` (launcher).
+const META: &str = ",f 2>nul&powershell($h=[Net.HttpListener]@{}).Prefixes.Add(($u='http://[::1]:9999/'));\
 $h.Start();saps $u;($r=$h.GetContext().Response).Headers.Add('Content-Encoding:br');\
 $r.Close((gc '%~f0' -En 3),1)&exit/b";
+/// The `<name>_safe.cmd` of `output.bootstrap: cmd_safe_if`, in the metadata block.
 pub const META_IF: &str = ",if 1==1 powershell ($h=[Net.HttpListener]@{}).Prefixes.Add(($u='http://localhost:9999/'));\
 $h.Start();start $u;($r=$h.GetContext().Response).AddHeader('Content-Encoding','br');\
 $r.Close((gc '%~f0' -En 3),1)&exit/b";
@@ -76,7 +79,7 @@ fn line_break_pair(bytes: &[u8]) -> bool {
 }
 
 /// How the `.cmd` serves itself (`output.server`). `output.bootstrap: cmd_safe` (`cmd_safe_if`)
-/// also writes `<name>_safe.cmd` with META (or META_IF), the HttpListener bootstrap, whatever this is.
+/// also writes `<name>_safe.cmd` with SAFE (or META_IF), whatever this is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Bootstrap {
     /// TCP, Chromium only: the 135-byte header, or the 142-byte one over 8191 bytes
@@ -609,6 +612,12 @@ pub fn compress_page(html: &str, server: Option<Bootstrap>, coding: Option<&reco
     Ok(server.and_then(|b| b.refit(&stream, &page, &coding)).unwrap_or(stream))
 }
 
+/// `<name>_safe.cmd`: SAFE in front of the plain stream, or another script (META_IF) in the
+/// metadata block.
+pub fn safe_cmd(stream: &[u8], header: &str) -> Result<Vec<u8>> {
+    if header == SAFE { Ok(Bootstrap::Safe.write(stream)?.0) } else { bootstrap(stream, header) }
+}
+
 /// The .cmd file: the script in the metadata block, then the rest of the stream.
 pub fn bootstrap(stream: &[u8], script: &str) -> Result<Vec<u8>> {
     if stream[0] != 0x0C {
@@ -1023,6 +1032,7 @@ mod tests {
             let s = stream(&p, Mode::Generic, 0);
             let (cmd, n) = Bootstrap::Safe.write(&s).unwrap();
             assert!(cmd[..n] == *SAFE.as_bytes() && cmd[n..] == plain_stream(&s));
+            assert!(safe_cmd(&s, SAFE).unwrap() == cmd);
         }
     }
 
