@@ -168,19 +168,19 @@ Default empty: the same as `output.name`. The intro's name as people read it, wi
 
 ### `output.bootstrap`
 
-Default `cmd`. The entry. The `.cmd` is the Brotli page behind a one-line command, which [`output.server`](#outputserver) picks. Its command ends in `exit`: double-clicked that is all that's needed, but started from a cmd prompt it closes that window too. The search's sizes are always the `.cmd`'s.
+Default `cmd`. The entry. The `.cmd` is the Brotli page behind a one-line command, which [`output.server`](#outputserver) picks. Double-clicked it closes its console by itself. Started from a cmd prompt, most headers end in `exit` and close that window too (`tcp`'s 142-byte one doesn't). The search's sizes are always the `.cmd`'s.
 
 - **`cmd`**: the self-extracting `<name>.cmd`.
 - **`cmd_safe`**, **`cmd_safe_if`**: also `<name>_safe.cmd`, the same stream behind an HttpListener header (whatever `output.server` is) that ends in `exit/b` and returns to the console it was started from. `cmd_safe` is 207 bytes (`,f 2>nul&powershell(...`). `cmd_safe_if` is 213 bytes (`,if 1==1 powershell ...`); it never runs a program named `f`, and it uses `localhost` instead of the IPv6 loopback. Use one when the party's compo machine starts entries from a console. A build without it deletes an old `_safe.cmd`, which would no longer match.
-- **`none`**: the entry is `<name>.html.br`, the Brotli stream with no command line. Its empty leading metadata block is left out and the rest moved 7 bits down, which saves the last byte 7 times in 8 (the build decodes it to check). Use it when the compo's rules allow the compressed page itself as the entry, served with `Content-Encoding: br`: it is about 156 bytes smaller than the `.cmd`. The budget is checked against it, and a build deletes the other kind of entry left from an earlier one. Beside it the build writes `<name>_launch.cmd`, which serves the `.br` the way the `.cmd` serves itself, with `Content-Type: text/html` added, so it runs without a web server; it is not part of the entry or the budget. The search's sizes stay the `.cmd`'s, which differ from the `.br`'s by a constant (give or take that last byte).
+- **`none`**: the entry is `<name>.html.br`, the Brotli stream with no command line. Its empty leading metadata block is left out and the rest moved 7 bits down, which saves the last byte 7 times in 8 (the build decodes it to check). Use it when the compo's rules allow the compressed page itself as the entry, served with `Content-Encoding: br`: it is about 142 bytes smaller than the `.cmd`. The budget is checked against it, and a build deletes the other kind of entry left from an earlier one. Beside it the build writes `<name>_launch.cmd`, which serves the `.br` the way the `.cmd` serves itself, with `Content-Type: text/html` added, so it runs without a web server; it is not part of the entry or the budget. The search's sizes stay the `.cmd`'s, which differ from the `.br`'s by a constant (give or take that last byte).
 
 ### `output.server`
 
 Default `tcp`. How the `.cmd` serves itself to the browser. [BOOTSTRAP.md](BOOTSTRAP.md#comparing-the-methods) explains each method and compares how robust they are.
 
-- **`tcp`**: 156 bytes, Chrome and Edge. The file is an HTTP response: its first line is both cmd's command and the status line, and PowerShell sends the file over a raw TCP socket on `[::1]:8` with `SendFile`. The Brotli stream goes without its empty metadata block, about a byte less. Firefox shows the file as text.
-- **`tcp_firefox`**: 163 bytes, Chrome, Edge and Firefox. The same, with a status line (`%HTTP/1.0 2 %`) that Firefox accepts too.
-- **`http`**: 201 bytes, any browser. HttpListener on `http://[::1]:9999/` serves the file, with the command hidden in the Brotli stream's leading metadata block. The HTTP is standard, the server reads the request, and it answers only a complete one. About 45 bytes more than `tcp`.
+- **`tcp`**: 142 bytes, or 149 when the `.cmd` is over 8191 bytes. Chrome and Edge. The file is an HTTP response: its first line is both cmd's command and the status line, and PowerShell sends the file over a raw TCP socket on `[::1]:8` with `SendFile`. The Brotli stream goes without its empty metadata block, about a byte less. Firefox shows the file as text.
+- **`tcp_firefox`**: 156 bytes, Chrome, Edge and Firefox. The 149-byte header at any size, with a status line (`%HTTP/1.0 2 %`) that Firefox accepts too.
+- **`http`**: 201 bytes, any browser. HttpListener on `http://[::1]:9999/` serves the file, with the command hidden in the Brotli stream's leading metadata block. The HTTP is standard, the server reads the request, and it answers only a complete one. About 59 bytes more than `tcp`.
 
 Compos usually run intros in Chrome or Edge, which are faster and support WebGPU better. Pick `tcp_firefox` when the intro must also run in Firefox, and `http` when the compo machine's browser is unknown or the bytes don't matter.
 

@@ -51,10 +51,10 @@ output:
     bootstrap: "cmd"
 
     # How the .cmd serves itself: tcp, a raw TCP socket on [::1]:8 that sends the file as an HTTP
-    # response (156 bytes; Chrome and Edge); tcp_firefox, the same with a status line Firefox
-    # takes too (163 bytes); http, HttpListener on [::1]:9999 with the command hidden in a Brotli
-    # metadata block (201 bytes; any browser, the most standard HTTP). The search's sizes are
-    # this .cmd's. docs/BOOTSTRAP.md compares them.
+    # response (142 bytes, 149 for a .cmd over 8191; Chrome and Edge); tcp_firefox, the same with
+    # a status line Firefox takes too (156 bytes); http, HttpListener on [::1]:9999 with the command
+    # hidden in a Brotli metadata block (201 bytes; any browser, the most standard HTTP). The
+    # search's sizes are this .cmd's. docs/BOOTSTRAP.md compares them.
     server: "tcp"
 
 # What the build may assume about the intro's code: getting one wrong breaks the intro.

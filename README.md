@@ -118,7 +118,7 @@ Every example is built by GitHub Actions on each change and published at **[berc
 - A `for` condition keeps its operand order (`i<8`, never `8>i`): GLSL ES 1.00 allows only `index op constant` there, and Firefox rejects the swapped form ("'for' : Invalid condition") while Chrome accepts it.
 - WebGPU: extension syntax isn't parsed (directives such as `enable f16;` are kept as written, and `f16` types and `1h` literals parse), no `entryPoint` names in the script (all entry points share one generated name), no type inference (so no typed folds, and `var x = e;` without a type doesn't merge in `reuse`), no type-spelling choice (`vec3f` / `vec3<f32>` print as written), no JS or CSS reordering. The build doesn't validate the WGSL; test the page in a browser with WebGPU.
 - The `.cmd` bootstrap is for Windows (cmd and PowerShell). `<name>_uncompressed.html` is the plain page for other platforms.
-- The default `.cmd` (`output.server: tcp`) runs in Chrome and Edge. `tcp_firefox` adds Firefox for 7 bytes, and `http` works in any browser ([BOOTSTRAP.md](docs/BOOTSTRAP.md#comparing-the-methods)).
+- The default `.cmd` (`output.server: tcp`) runs in Chrome and Edge. `tcp_firefox` adds Firefox for 14 bytes, and `http` works in any browser ([BOOTSTRAP.md](docs/BOOTSTRAP.md#comparing-the-methods)).
 
 
 ## Documentation

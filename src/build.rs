@@ -792,7 +792,7 @@ pub fn finish_build(project: &Project, o: &Options, p: Prepared, searched: Optio
     let effort = crate::recode::Effort::after(searched.as_ref().map_or(0, |s| s.history.last().unwrap().0));
     let stream = compress::compress_page(&page, searched.as_ref().and_then(|s| s.coding.as_ref()), effort)?;
     let server = project.server;
-    let cmd = server.write(&stream)?;
+    let (cmd, header) = server.write(&stream)?;
     let safe_cmd = project.safe.map(|script| compress::bootstrap(&stream, script)).transpose()?;
     let (entry, entry_ext) = if bootstrapped { (cmd.clone(), ".cmd") } else { (compress::plain_stream(&stream), ".html.br") };
 
@@ -841,13 +841,12 @@ pub fn finish_build(project: &Project, o: &Options, p: Prepared, searched: Optio
     let budget = StatItem::new(format!("{} B", left.abs()), if left >= 0 { "under budget" } else { "over budget" }).tone(if left >= 0 { "good" } else { "bad" });
     let entry_name = format!("{}{entry_ext}", project.name);
     if bootstrapped {
-        // the bootstrap's bytes: in front of the compressed page (Http's replaces the stream's first byte)
-        let header = server.header_len();
         rep.stat_box(
             vec![StatItem::new(format!("{} B", cmd.len()), ".cmd"), budget],
             &format!("{entry_name}, the intro: the Brotli stream behind the bootstrap; budget {} B", project.budget),
         );
-        let line = String::from_utf8_lossy(&cmd[..header]).trim_end().to_string();
+        // the TCP header's lone CR is a line break to the browser, and here
+        let line = String::from_utf8_lossy(&cmd[..header]).trim_end().replace('\r', "\n");
         let text = match server {
             compress::Bootstrap::Http => format!(
                 "The .cmd's first line, run by cmd when the file is opened.\n\
@@ -861,11 +860,17 @@ pub fn finish_build(project: &Project, o: &Options, p: Prepared, searched: Optio
             tcp => format!(
                 "The .cmd's first three lines: the file is an HTTP response as well as a batch file.\n\
                  - cmd runs the first line. `{}` is an undefined variable to cmd, which expands it to nothing; the browser reads the line as the HTTP status line.\n\
-                 - PowerShell listens on [::1]:8 with a raw TCP socket, opens the browser there and sends this very file, then ends the connection.\n\
-                 - `&exit` ends cmd before the second line, `Content-Encoding:br`, the response's one header. The empty line ends the headers.\n\
+                 - PowerShell listens on [::1]:8 with a raw TCP socket, opens the browser there and sends this very file, then ends the connection. `|% *rt`, `|% A*et` and `|% S*le` call Start, AcceptSocket and SendFile (`%%` is a `%` in a batch file).\n\
+                 - `Content-Encoding:br` is the response's one header, and the empty line ends the headers.\n\
+                 {}\n\
                  - The browser's Brotli decoder inflates the rest: the stream without its leading empty metadata block.{}",
                 &line[..line.find("powershell").unwrap_or(0)],
-                if tcp == compress::Bootstrap::Tcp { "\n- Chrome and Edge only: Firefox needs `HTTP/1.0 2 ` there, 7 bytes more." } else { "" },
+                if line.contains("&exit") {
+                    "- PowerShell looks for the command `x`, which doesn't exist: that keeps the connection open while the browser reads. `&exit` ends cmd before the second line."
+                } else {
+                    "- The line break before it is a lone CR, which cmd drops: PowerShell runs `Content-Encoding:br` as a command, which doesn't exist. Looking for it keeps the connection open while the browser reads.\n- The compressed page starts with a NUL, which sends cmd to the file's last byte once PowerShell is done: one character that is no command, so no `exit` is needed."
+                },
+                if tcp == compress::Bootstrap::Tcp { "\n- Chrome and Edge only: `output.server: tcp_firefox` works in Firefox too." } else { "" },
             ),
         };
         let info = StatInfo {
