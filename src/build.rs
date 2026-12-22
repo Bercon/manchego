@@ -793,7 +793,7 @@ pub fn finish_build(project: &Project, o: &Options, p: Prepared, searched: Optio
     let server = project.server;
     let stream = compress::compress_page(&page, bootstrapped.then_some(server), searched.as_ref().and_then(|s| s.coding.as_ref()), effort)?;
     let (cmd, header) = server.write(&stream)?;
-    let safe_cmd = project.safe.map(|header| compress::safe_cmd(&stream, header)).transpose()?;
+    let safe_cmd = if project.safe { Some(compress::Bootstrap::Safe.write(&stream)?.0) } else { None };
     let (entry, entry_ext) = if bootstrapped { (cmd.clone(), ".cmd") } else { (compress::plain_stream(&stream), ".html.br") };
 
     // <name>_report.html

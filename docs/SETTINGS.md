@@ -152,7 +152,7 @@ All parts are minified as one program: a function in `common` is kept once and g
 Default `build`. The output folder. The build writes these files:
 - `<name>.cmd` (or `<name>.html.br`);
 - `<name>_uncompressed.html` and `<name>_report.html`;
-- `<name>_safe.cmd` with `bootstrap: cmd_safe` or `cmd_safe_if`;
+- `<name>_safe.cmd` with `bootstrap: cmd_safe`;
 - `<name>_launch.cmd` beside a `<name>.html.br`;
 - `data/`, which it rewrites whole (emptied first, not deleted, so an Explorer window open on it stays open).
 
@@ -172,7 +172,6 @@ Default `cmd`. The entry. The `.cmd` is the Brotli page behind a short command, 
 
 - **`cmd`**: the self-extracting `<name>.cmd`.
 - **`cmd_safe`**: also `<name>_safe.cmd`, a backup of the same page behind the 317-byte header of [`output.server: safe`](#outputserver), whatever `output.server` is. It works in any browser, from any folder and with port 9999 taken, and it returns to the console it was started from. It is 182 bytes bigger than the `tcp` entry, so the build warns if it is over the budget. A build without it deletes an old `_safe.cmd`, which would no longer match.
-- **`cmd_safe_if`**: the same with an older header, 213 bytes (`,if 1==1 powershell ...`), which needs port 9999 free and a path without an apostrophe or square brackets.
 - **`none`**: the entry is `<name>.html.br`, the Brotli stream with no command line. Its empty leading metadata block is left out and the rest moved 7 bits down, which saves the last byte 7 times in 8 (the build decodes it to check). Use it when the compo's rules allow the compressed page itself as the entry, served with `Content-Encoding: br`: it is about 135 bytes smaller than the `.cmd`. The budget is checked against it, and a build deletes the other kind of entry left from an earlier one. Beside it the build writes `<name>_launch.cmd`, which serves the `.br` the way the `.cmd` serves itself, with `Content-Type: text/html` added, so it runs without a web server; it is not part of the entry or the budget. The search's sizes stay the `.cmd`'s, which differ from the `.br`'s by a constant (give or take that last byte).
 
 ### `output.server`

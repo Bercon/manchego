@@ -12,13 +12,9 @@ use brotli::enc::backward_references::BrotliEncoderMode;
 use brotli::enc::BrotliEncoderParams;
 use std::io::Write;
 
-/// The command line of `<name>_launch.cmd` (launcher).
-const META: &str = ",f 2>nul&powershell($h=[Net.HttpListener]@{}).Prefixes.Add(($u='http://[::1]:9999/'));\
+/// The command line `<name>_launch.cmd` is made of (launcher).
+const LAUNCH: &str = "powershell($h=[Net.HttpListener]@{}).Prefixes.Add(($u='http://[::1]:9999/'));\
 $h.Start();saps $u;($r=$h.GetContext().Response).Headers.Add('Content-Encoding:br');\
-$r.Close((gc '%~f0' -En 3),1)&exit/b";
-/// The `<name>_safe.cmd` of `output.bootstrap: cmd_safe_if`, in the metadata block.
-pub const META_IF: &str = ",if 1==1 powershell ($h=[Net.HttpListener]@{}).Prefixes.Add(($u='http://localhost:9999/'));\
-$h.Start();start $u;($r=$h.GetContext().Response).AddHeader('Content-Encoding','br');\
 $r.Close((gc '%~f0' -En 3),1)&exit/b";
 pub const META_EXPLORER: &str = ",cd.&powershell($h=[Net.HttpListener]@{}).Prefixes.Add(($u='http://[::1]:9999/'));\
 $h.Start();saps $u;($r=$h.GetContext().Response).Headers.Add('Content-Encoding:br');\
@@ -78,8 +74,8 @@ fn line_break_pair(bytes: &[u8]) -> bool {
     bytes.windows(2).any(|w| w == b"\r\n" || w == b"\n\r")
 }
 
-/// How the `.cmd` serves itself (`output.server`). `output.bootstrap: cmd_safe` (`cmd_safe_if`)
-/// also writes `<name>_safe.cmd` with SAFE (or META_IF), whatever this is.
+/// How the `.cmd` serves itself (`output.server`). `output.bootstrap: cmd_safe` also writes
+/// `<name>_safe.cmd`, which is Safe's, whatever this is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Bootstrap {
     /// TCP, Chromium only: the 135-byte header, or the 142-byte one over 8191 bytes
@@ -612,14 +608,8 @@ pub fn compress_page(html: &str, server: Option<Bootstrap>, coding: Option<&reco
     Ok(server.and_then(|b| b.refit(&stream, &page, &coding)).unwrap_or(stream))
 }
 
-/// `<name>_safe.cmd`: SAFE in front of the plain stream, or another script (META_IF) in the
-/// metadata block.
-pub fn safe_cmd(stream: &[u8], header: &str) -> Result<Vec<u8>> {
-    if header == SAFE { Ok(Bootstrap::Safe.write(stream)?.0) } else { bootstrap(stream, header) }
-}
-
 /// The .cmd file: the script in the metadata block, then the rest of the stream.
-pub fn bootstrap(stream: &[u8], script: &str) -> Result<Vec<u8>> {
+fn bootstrap(stream: &[u8], script: &str) -> Result<Vec<u8>> {
     if stream[0] != 0x0C {
         return Err("meta bootstrap: the stream doesn't start with WBITS 16 and an empty metadata block".into());
     }
@@ -752,17 +742,16 @@ fn decode_open(stream: &[u8]) -> Option<Vec<u8>> {
     Some(w.into_inner().unwrap_or_else(|v| v))
 }
 
-/// `<name>_launch.cmd`, written beside a `<name>.html.br`: META's command line as a plain batch
-/// file that serves the `.br` next to it (not itself) with Content-Encoding: br and Content-Type: text/html, so the stream can
-/// be watched without a web server. Not part of the entry and not counted against the budget.
+/// `<name>_launch.cmd`, written beside a `<name>.html.br`: LAUNCH as a plain batch file that
+/// serves the `.br` next to it (not itself) with Content-Encoding: br and Content-Type: text/html, so
+/// the stream can be watched without a web server. Not part of the entry and not counted against the budget.
 pub fn launcher(br_name: &str) -> String {
     let file = format!("%~dp0{}", br_name.replace('\'', "''"));
-    let line = META.strip_prefix(",f 2>nul&").expect("META starts with its prefix");
-    let line = line.replace("'%~f0'", &format!("'{file}'"));
+    let line = LAUNCH.replace("'%~f0'", &format!("'{file}'"));
     // the .cmd leaves the type to the browser's sniffing; a launcher has bytes to spare
     let line = line.replace("Headers.Add('Content-Encoding:br');", "Headers.Add('Content-Encoding:br');$r.ContentType='text/html';");
-    assert!(line.contains("ContentType"), "META sets Content-Encoding");
-    assert!(line.contains(&file), "META reads '%~f0'");
+    assert!(line.contains("ContentType"), "LAUNCH sets Content-Encoding");
+    assert!(line.contains(&file), "LAUNCH reads '%~f0'");
     format!("@echo off
 rem Serves {br_name} on http://[::1]:9999/ with Content-Encoding: br and opens the browser there.
 {line}
@@ -1032,7 +1021,6 @@ mod tests {
             let s = stream(&p, Mode::Generic, 0);
             let (cmd, n) = Bootstrap::Safe.write(&s).unwrap();
             assert!(cmd[..n] == *SAFE.as_bytes() && cmd[n..] == plain_stream(&s));
-            assert!(safe_cmd(&s, SAFE).unwrap() == cmd);
         }
     }
 

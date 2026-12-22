@@ -702,8 +702,8 @@ pub struct OutputConfig {
     /// the intro's name as people read it, for the report (empty: the name)
     pub title: String,
     /// cmd: the self-extracting <name>.cmd; cmd_safe: also <name>_safe.cmd, with server: safe's
-    /// header (cmd_safe_if: with an older, smaller one); none: the Brotli stream as <name>.html.br, for
-    /// a compo that takes the compressed page as the entry
+    /// header; none: the Brotli stream as <name>.html.br, for a compo that takes the compressed
+    /// page as the entry
     pub bootstrap: String,
     /// how the .cmd serves itself (compress::Bootstrap): tcp (Chromium), tcp_firefox (Chromium and
     /// Firefox), http (HttpListener, the Brotli metadata block bootstrap) or safe (HttpListener,
@@ -897,8 +897,8 @@ pub struct Project {
     pub title: String,
     /// the entry: <name>.cmd behind the bootstrap (true), or the bare stream as <name>.html.br
     pub bootstrap: bool,
-    /// also <name>_safe.cmd, with this header (compress::SAFE or META_IF)
-    pub safe: Option<&'static str>,
+    /// also <name>_safe.cmd, the page behind Bootstrap::Safe's header
+    pub safe: bool,
     /// how the .cmd serves itself; the search's sizes are its .cmd's
     pub server: crate::compress::Bootstrap,
     pub search: SearchConfig,
@@ -1125,11 +1125,10 @@ impl Project {
             return Err(format!("output.name '{}': a file name", cfg.output.name));
         }
         let (bootstrap, safe) = match cfg.output.bootstrap.as_str() {
-            "cmd" => (true, None),
-            "cmd_safe" => (true, Some(crate::compress::SAFE)),
-            "cmd_safe_if" => (true, Some(crate::compress::META_IF)),
-            "none" => (false, None),
-            x => return Err(format!("output.bootstrap '{x}': cmd, cmd_safe, cmd_safe_if or none")),
+            "cmd" => (true, false),
+            "cmd_safe" => (true, true),
+            "none" => (false, false),
+            x => return Err(format!("output.bootstrap '{x}': cmd, cmd_safe or none")),
         };
         let server = crate::compress::Bootstrap::parse(&cfg.output.server)
             .ok_or_else(|| format!("output.server '{}': tcp, tcp_firefox, http or safe", cfg.output.server))?;

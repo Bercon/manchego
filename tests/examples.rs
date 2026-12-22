@@ -101,7 +101,7 @@ fn minimal_safe_cmd() {
 #[test]
 fn minimal_search() {
     let mut o = brotli_search(60, 4);
-    let safe = [("output.bootstrap", "cmd_safe_if")];
+    let safe = [("output.bootstrap", "cmd_safe")];
     check_with("minimal", "minimal_search", &o, &safe);
     // the cost cache gives exactly Brotli's sizes: the same search without it
     o.cost_cache = false;

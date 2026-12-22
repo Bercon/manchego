@@ -45,9 +45,9 @@ output:
 
     # The entry: cmd, the self-extracting <name>.cmd (the Brotli page behind a one-line Windows
     # bootstrap); cmd_safe, also <name>_safe.cmd, a backup of the same page behind server: safe's
-    # header (317 bytes), which returns to the console it was started from; cmd_safe_if, the same
-    # with an older header (213 bytes); none, the Brotli stream alone as <name>.html.br, for a
-    # compo that takes the compressed page as the entry and serves it with Content-Encoding: br.
+    # header (317 bytes), which returns to the console it was started from; none, the Brotli
+    # stream alone as <name>.html.br, for a compo that takes the compressed page as the entry and
+    # serves it with Content-Encoding: br.
     bootstrap: "cmd"
 
     # How the .cmd serves itself: tcp, a raw TCP socket on [::1]:8 that sends the file as an HTTP

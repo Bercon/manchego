@@ -36,7 +36,7 @@ When you double-click the file:
 The 135 bytes in front of the page, as **cmd** and the **browser** each see them (CR is `\r`, LF is `\n`):
 
 ```
-          line 1 (24 bytes and an LF)         line 2 (108 and an LF)             LF   the page
+          line 1 (24 bytes and an LF)            line 2 (108 and an LF)          LF     the page
         ┌──────┬────┬─────────────────────┬────┬────────────────────────────┬────┬────┬─────────────────────────────┐
 the file│ http │ CR │ Content-Encoding:br │ LF │ powershell("... S*le ... 3 │ LF │ LF │ CR, NUL, the rest of the br │
         └──────┴────┴─────────────────────┴────┴────────────────────────────┴────┴────┴─────────────────────────────┘
@@ -253,7 +253,7 @@ Manchego compresses with a 64 KB window and asks the encoder to flush before the
 
 `,` is `0x2C` and the encoder's `0x0C` differs from it only in bit 5. With MSKIPBYTES 0 the encoder's block has no length bytes and is empty. Setting bit 5 turns it into a block whose length is the next 8 bits.
 
-So MSKIPLEN, the number of bytes the decoder skips, is 2 × byte1 + 1. With `c` (99) that is 199 bytes: bytes 2 to 200. The command line fills them exactly: none of the three headers needs any space padding (the build would pad with spaces if a script came out shorter). The last of those bytes, byte 200, is a line break. cmd reads a batch file one line at a time, so the line break ends the command line, and cmd runs `...&exit` as a complete command. Without it, the line would run on into the compressed bytes.
+So MSKIPLEN, the number of bytes the decoder skips, is 2 × byte1 + 1. With `c` (99) that is 199 bytes: bytes 2 to 200. The command line fills them exactly, so it needs no space padding (the build would pad with spaces if a script came out shorter). The last of those bytes, byte 200, is a line break. cmd reads a batch file one line at a time, so the line break ends the command line, and cmd runs `...&exit` as a complete command. Without it, the line would run on into the compressed bytes.
 
 The same 201 bytes, as cmd and Brotli each see them:
 
