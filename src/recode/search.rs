@@ -3,7 +3,7 @@
 
 use super::follow::DICTIONARY;
 use super::state::{Edit, State, Window, Work};
-use super::{Blocks, Coding, Copy, Meter, Page, Word};
+use super::{Blocks, Care, Coding, Copy, Meter, Page, Word};
 use crate::rng::Rng;
 use crate::search::optimizer::par_map;
 
@@ -426,7 +426,7 @@ const TRIES: usize = 20_000;
 pub fn another(page: &Page, from: &Coding, limit: u32, wanted: impl Fn(&[u8]) -> bool) -> Option<Vec<u8>> {
     let matches = Matches::new(&page.data);
     let mut moves = Moves { page, matches: &matches, rand: Rng::new(0xa707) };
-    let (mut m, mut w, mut edit, mut window) = (Meter::default(), Work::default(), Edit::default(), Window::default());
+    let (mut m, mut w, mut edit, mut window) = (Meter::best(), Work::default(), Edit::default(), Window::default());
     let mut now = State::new(page, from.clone(), &mut w);
     // (the state's bits are those of the quick codes, a little more than the stream's)
     let limit = limit.max(now.bits);
@@ -449,7 +449,7 @@ struct Chain {
     from: Coding,
 }
 
-/// The smallest coding one annealing meets, and its exact bits.
+/// The smallest coding one annealing meets, and its bits with codes chosen closely.
 fn anneal(page: &Page, matches: &Matches, chain: &Chain, steps: usize) -> (u32, Coding) {
     let mut m = Meter::default();
     let mut w = Work::default();
@@ -485,6 +485,6 @@ fn anneal(page: &Page, matches: &Matches, chain: &Chain, steps: usize) -> (u32, 
             (best, least) = (now.c.clone(), now.bits);
         }
     }
-    m.exact = true;
+    m.care = Care::Close;
     (m.bits(page, &best), best)
 }

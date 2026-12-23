@@ -1,6 +1,9 @@
 //! Brotli's prefix codes (RFC 7932, 3.2-3.5): the lengths of a code from its symbols' counts, the
 //! bits its description takes, and the description itself.
 
+use super::finest::{finest, skipped};
+use std::collections::HashMap;
+
 /// The most symbols an alphabet here has (insert-and-copy lengths: 704).
 pub const MAX: usize = 704;
 
@@ -148,7 +151,7 @@ pub fn codes(lengths: &[u8]) -> Vec<u16> {
 /// The order the code length code's own lengths are sent in.
 pub const LENGTH_ORDER: [usize; 18] = [1, 2, 3, 4, 0, 5, 17, 6, 16, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 /// The fixed code those lengths (0-5) are sent in: (bits, value).
-const LENGTH_CODE: [(u32, u64); 6] = [(2, 0), (4, 7), (3, 3), (2, 2), (2, 1), (4, 15)];
+pub const LENGTH_CODE: [(u32, u64); 6] = [(2, 0), (4, 7), (3, 3), (2, 2), (2, 1), (4, 15)];
 
 /// The smallest n with 2^n >= size: the bits of a symbol in a simple code.
 pub fn symbol_bits(alphabet: usize) -> u32 {
@@ -185,7 +188,7 @@ fn repeat(tokens: &mut Vec<(u8, u8)>, symbol: u8, n: usize) {
 }
 
 /// How many repeat symbols a run of `n` takes.
-fn repeats(symbol: u8, n: usize) -> u32 {
+pub fn repeats(symbol: u8, n: usize) -> u32 {
     let bits = if symbol == 16 { 2 } else { 3 };
     let (mut left, mut k) = (n - 3, 1);
     while left >> bits != 0 {
@@ -365,11 +368,9 @@ pub struct Code {
 }
 
 impl Code {
-    pub fn new(lengths: &[u8], alphabet: usize) -> Code {
-        let mut form = Form::None;
-        describe(lengths, alphabet, &mut Runs::default(), Some(&mut form));
+    fn new(lengths: Vec<u8>, form: Form, alphabet: usize) -> Code {
         let single = lengths.iter().filter(|&&l| l != 0).count() <= 1;
-        Code { lengths: lengths.to_vec(), codes: codes(lengths), form, single, alphabet }
+        Code { codes: codes(&lengths), lengths, form, single, alphabet }
     }
     pub fn put(&self, out: &mut Bits, symbol: usize) {
         if !self.single {
@@ -415,10 +416,24 @@ impl Code {
     }
 }
 
+/// How well a code is chosen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Care {
+    /// as the search needs it: a few microseconds
+    #[default]
+    Quick,
+    /// a few milliseconds
+    Close,
+    /// as written: up to a tenth of a second
+    Best,
+}
+
 /// Buffers `Tables` reuses.
 #[derive(Default)]
 pub struct Tables {
     runs: Runs,
+    /// the best codes met, by alphabet and counts
+    known: HashMap<(usize, Vec<u32>), (Code, u32)>,
 }
 
 fn symbols_bits(real: &[u32], lengths: &[u8]) -> u32 {
@@ -435,9 +450,9 @@ impl Tables {
         if used <= 1 { d } else { d + symbols_bits(real, lengths) }
     }
 
-    /// `best`'s bits, or `quick`'s.
-    pub fn bits(&mut self, real: &[u32], alphabet: usize, exact: bool) -> u32 {
-        if exact { self.best(real, alphabet).1 } else { self.quick(real, alphabet).0 }
+    /// The bits of a code for `real`, description and symbols.
+    pub fn bits(&mut self, real: &[u32], alphabet: usize, care: Care) -> u32 {
+        if care == Care::Quick { self.quick(real, alphabet).0 } else { self.code(real, alphabet, care).1 }
     }
 
     /// A quick good code for `real` (the smaller of the plain Huffman code and one from smoothed
@@ -470,85 +485,46 @@ impl Tables {
         out
     }
 
-    /// A code for `real` whose description and symbols together are small: from the better of the
-    /// two of `quick`, one symbol's count at a time (a neighbour's, double, half, one more or
-    /// less, zero), then runs of 2 to 10 symbols given one count, whatever shortens the exact
-    /// total, until nothing does. Returns the lengths and the total bits.
-    pub fn best(&mut self, real: &[u32], alphabet: usize) -> (Vec<u8>, u32) {
-        let len = real.len();
-        let mut lengths = [0u8; MAX];
-        let mut c = [0u32; MAX];
-        c[..len].copy_from_slice(real);
-        let mut best = self.total(real, real, alphabet, &mut lengths);
-        let used = real.iter().filter(|&&x| x != 0).count();
-        if used > 2 {
-            let mut d = c;
-            smooth(&mut d[..len]);
-            let t = self.total(real, &d[..len], alphabet, &mut lengths);
-            if t < best {
-                (best, c) = (t, d);
+    /// A code for `real`, and its bits: `quick`'s, or the one of lengths and description chosen
+    /// together.
+    pub fn code(&mut self, real: &[u32], alphabet: usize, care: Care) -> (Code, u32) {
+        if care != Care::Best {
+            return self.chosen(real, alphabet, care);
+        }
+        let key = (alphabet, real.to_vec());
+        if let Some(x) = self.known.get(&key) {
+            return x.clone();
+        }
+        let x = self.chosen(real, alphabet, care);
+        if self.known.len() >= 1 << 10 {
+            self.known.clear();
+        }
+        self.known.insert(key, x.clone());
+        x
+    }
+
+    fn chosen(&mut self, real: &[u32], alphabet: usize, care: Care) -> (Code, u32) {
+        let (bits, smoothed) = self.quick(real, alphabet);
+        let lengths = Tables::lengths_of(real, smoothed);
+        let mut form = Form::None;
+        describe(&lengths, alphabet, &mut self.runs, Some(&mut form));
+        if care != Care::Quick && real.iter().filter(|&&x| x != 0).count() > 2 {
+            let mut uses = [1; 18];
+            if let Form::Complex(_, _, tokens) = &form {
+                uses = [0; 18];
+                for t in tokens {
+                    uses[t.0 as usize] += 1;
+                }
             }
-            loop {
-                let before = best;
-                for i in 0..len {
-                    let was = c[i];
-                    let near = |k: usize| if k < len { c[k] } else { 0 };
-                    let (left, right) = (near(i.wrapping_sub(1)), near(i + 1));
-                    // far from any used symbol nothing changes
-                    if was == 0 && left == 0 && right == 0 {
-                        continue;
-                    }
-                    let mut keep = was;
-                    for v in [left, right, was * 2, was / 2, was + 1, was.saturating_sub(1), 0, 1] {
-                        if v == was || (v == 0 && real[i] != 0) {
-                            continue;
-                        }
-                        c[i] = v;
-                        let t = self.total(real, &c[..len], alphabet, &mut lengths);
-                        if t < best {
-                            (best, keep) = (t, v);
-                        }
-                    }
-                    c[i] = keep;
+            if let Some(f) = finest(real, &uses, bits, care == Care::Best) {
+                let mut tokens = Vec::new();
+                for &(s, n) in &f.steps {
+                    if s < 16 { tokens.push((s, 0)) } else { repeat(&mut tokens, s, n as usize) }
                 }
-                for run in 2..=10usize {
-                    for i in 0..len.saturating_sub(run) {
-                        if c[i..i + run].iter().all(|&v| v == c[i]) || real[i..i + run].iter().all(|&v| v == 0) {
-                            continue;
-                        }
-                        let old = c;
-                        let mut won = old;
-                        let sum: u32 = c[i..i + run].iter().sum();
-                        let most = *c[i..i + run].iter().max().unwrap();
-                        for v in [c[i], c[i + run - 1], sum / run as u32, sum.div_ceil(run as u32), most] {
-                            for fill in [false, true] {
-                                let mut d = old;
-                                for k in i..i + run {
-                                    if real[k] != 0 {
-                                        d[k] = v.max(1);
-                                    } else if fill {
-                                        d[k] = v;
-                                    }
-                                }
-                                if d == old {
-                                    continue;
-                                }
-                                let t = self.total(real, &d[..len], alphabet, &mut lengths);
-                                if t < best {
-                                    (best, won) = (t, d);
-                                }
-                            }
-                        }
-                        c = won;
-                    }
-                }
-                if best == before {
-                    break;
-                }
+                return (Code::new(f.lengths, Form::Complex(f.said, skipped(&f.said), tokens), alphabet), f.bits);
             }
         }
-        huffman(&c[..len], 15, &mut lengths);
-        (lengths[..len].to_vec(), best)
+        (Code::new(lengths, form, alphabet), bits)
     }
 }
 

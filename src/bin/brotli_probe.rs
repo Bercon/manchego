@@ -289,7 +289,7 @@ fn recode(args: &[String]) {
         let page = recode::Page::new(&data);
         let mut m = recode::Meter::default();
         let quick = i64::from(m.bits(&page, &coding));
-        m.exact = true;
+        m.care = recode::Care::Best;
         let exact = i64::from(m.bits(&page, &coding));
         let again = m.stream(&page, &coding);
         let t = std::time::Instant::now();

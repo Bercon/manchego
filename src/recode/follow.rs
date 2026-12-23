@@ -388,7 +388,7 @@ impl Coded {
     /// The bits of the smallest codes for it, and its stream.
     pub fn stream(&self) -> (u32, Vec<u8>) {
         let page = Page::with_modes(self.data.clone(), &self.coding.modes);
-        let mut m = Meter { exact: true, ..Meter::default() };
+        let mut m = Meter::best();
         (m.bits(&page, &self.coding), m.stream(&page, &self.coding))
     }
 

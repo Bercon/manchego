@@ -82,7 +82,7 @@ pub fn trace(page: &[u8], data: &[u8]) -> Trace {
 /// form ours have.
 pub fn heat(data: &[u8], stream: &[u8]) -> Option<Heat> {
     let coding = recode::read(stream, data)?;
-    let costs = recode::Meter::default().costs(&recode::Page::new(data), &coding);
+    let costs = recode::Meter::best().costs(&recode::Page::new(data), &coding);
     let mut bits: Vec<f32> = costs.literals.iter().map(|&b| f32::from(b)).collect();
     let mut kind = vec![Kind::Literal; data.len()];
     let refs = coding

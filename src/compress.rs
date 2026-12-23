@@ -609,7 +609,7 @@ pub fn compress_page(html: &str, server: Option<Bootstrap>, coding: Option<&reco
     };
     let Some(coding) = coding.filter(|_| data.len() <= recode::LONGEST) else { return Ok(stream) };
     let coding = recode::improve(&page, &[coding], effort);
-    let better = recode::Meter::default().stream(&page, &coding);
+    let better = recode::Meter::best().stream(&page, &coding);
     let mut decoded = Vec::new();
     let right = brotli::BrotliDecompress(&mut &better[..], &mut decoded).is_ok() && decoded == data;
     if !right {
@@ -1088,7 +1088,7 @@ mod tests {
         let pairs = crate::search::optimizer::par_map(&pages, threads, |data| {
             let page = recode::Page::new(data);
             let coding = recode::read(&stream(data, Mode::Generic, 0), data).unwrap();
-            let first = recode::Meter::default().stream(&page, &coding);
+            let first = recode::Meter::best().stream(&page, &coding);
             let mut pairs = 0;
             for b in [Bootstrap::Tcp, Bootstrap::TcpFirefox] {
                 let short = b.tcp().unwrap().0;

@@ -3,7 +3,7 @@
 use super::codes::{Tables, MAX};
 use super::search::Matches;
 use super::{
-    command_symbol, copy_code, insert_code, distance_alphabet, distance_extra, distance_symbol, long_distance_symbol, map_form, map_key, number_bits, sent_map, split_bits, Coding, Copy, Histogram, Page, Seen, Split, Word, COPY, COPY_CODES, HEADER, INSERT, MARKS,
+    command_symbol, copy_code, insert_code, distance_alphabet, distance_extra, distance_symbol, long_distance_symbol, map_form, map_key, number_bits, sent_map, split_bits, Care, Coding, Copy, Histogram, Page, Seen, Split, Word, COPY, COPY_CODES, HEADER, INSERT, MARKS,
 };
 
 /// The copies `from..to` of a parse made way for `new`.
@@ -786,7 +786,7 @@ impl State {
     }
 
     fn measure_split(&self, kind: usize, w: &mut Work) -> u32 {
-        if self.in_block[kind].len() == 1 { number_bits(1) } else { split_bits(&mut w.tables, &self.split(kind), false) }
+        if self.in_block[kind].len() == 1 { number_bits(1) } else { split_bits(&mut w.tables, &self.split(kind), Care::Quick) }
     }
 
     /// The bits of the literal (0) or the distance (1) map, and its clusters in use.
@@ -797,7 +797,7 @@ impl State {
         let mut out = Vec::new();
         sent_map(map, &split.types, per, &used, &mut self.used[k], &mut out);
         let trees = self.used[k].len();
-        self.map_bits[k] = number_bits(trees) + if trees > 1 { w.seen.get(map_key(&out, trees, false), || map_form(&mut w.tables, &out, trees, false).0) } else { 0 };
+        self.map_bits[k] = number_bits(trees) + if trees > 1 { w.seen.get(map_key(&out, trees, Care::Quick), || map_form(&mut w.tables, &out, trees, Care::Quick).0) } else { 0 };
     }
 
     fn total(&self) -> u32 {

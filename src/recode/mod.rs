@@ -3,6 +3,7 @@
 //! each change measured by the stream's exact bits (docs/BROTLI.md).
 //!
 //!   codes    prefix codes: lengths, the exact size of a description, the description
+//!   finest   the smallest code for a histogram, its description counted
 //!   read     a stream's choices, as a `Coding`
 //!   mod      a `Coding`'s exact size and its stream
 //!   state    a `Coding` with its symbols counted: what a change of the parse costs
@@ -13,6 +14,7 @@
 //! and all of the page within the window (`LONGEST`).
 
 pub mod codes;
+mod finest;
 mod follow;
 mod read;
 mod search;
@@ -23,6 +25,7 @@ pub use read::read;
 pub use search::{another, improve, Effort};
 
 use brotli::enc::histogram::{Context, ContextType};
+pub use codes::Care;
 use codes::{Bits, Code, Tables};
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -423,10 +426,13 @@ fn move_to_front(map: &[u8]) -> Vec<u8> {
         .collect()
 }
 
+/// A context map's bits over its quickly chosen code's least for its form to be measured with care.
+const FORMS: u32 = 20;
+
 /// How a context map of `trees` clusters is sent: the bits, whether move-to-front, the zero runs.
-fn map_form(tables: &mut Tables, map: &[u8], trees: usize, exact: bool) -> (u32, bool, u32) {
+fn map_form(tables: &mut Tables, map: &[u8], trees: usize, care: Care) -> (u32, bool, u32) {
     let mtf = move_to_front(map);
-    let mut best = (u32::MAX, false, 0);
+    let mut forms = Vec::new();
     for (front, m) in [(true, mtf.as_slice()), (false, map)] {
         let longest = m.split(|&v| v != 0).map(<[u8]>::len).max().unwrap_or(0) as u32;
         for most in 0..=if longest == 0 { 0 } else { longest.ilog2() } {
@@ -436,13 +442,19 @@ fn map_form(tables: &mut Tables, map: &[u8], trees: usize, exact: bool) -> (u32,
             for s in &symbols {
                 counts[s.0] += 1;
             }
-            let bits = 1 + if most > 0 { 4 } else { 0 } + tables.bits(&counts, alphabet, exact) + symbols.iter().map(|s| s.2).sum::<u32>() + 1;
-            if bits < best.0 {
-                best = (bits, front, most);
-            }
+            let rest = 1 + if most > 0 { 4 } else { 0 } + symbols.iter().map(|s| s.2).sum::<u32>() + 1;
+            forms.push((rest + tables.bits(&counts, alphabet, Care::Quick), front, most, rest, counts));
         }
     }
-    best
+    let least = forms.iter().map(|f| f.0).min().unwrap();
+    if care != Care::Quick {
+        for f in &mut forms {
+            f.0 = if f.0 <= least + FORMS { f.3 + tables.bits(&f.4, f.4.len(), care) } else { u32::MAX };
+        }
+    }
+    // (the first of the least)
+    let f = forms.iter().min_by_key(|f| f.0).unwrap();
+    (f.0, f.1, f.2)
 }
 
 /// The symbols of a coding, counted.
@@ -497,11 +509,11 @@ impl std::hash::Hasher for Same {
 }
 
 /// What `Seen` knows a context map's size by.
-fn map_key(map: &[u8], trees: usize, exact: bool) -> u64 {
-    map.iter().fold(trees as u64, |h, &v| (h ^ u64::from(v)).wrapping_mul(0x100_0000_01b3).rotate_left(23)) ^ u64::from(exact) << 63
+fn map_key(map: &[u8], trees: usize, care: Care) -> u64 {
+    map.iter().fold(trees as u64, |h, &v| (h ^ u64::from(v)).wrapping_mul(0x100_0000_01b3).rotate_left(23)) ^ (care as u64) << 62
 }
 
-fn split_bits(tables: &mut Tables, s: &Split, exact: bool) -> u32 {
+fn split_bits(tables: &mut Tables, s: &Split, care: Care) -> u32 {
     let n = s.types.len();
     let mut bits = number_bits(n);
     if n > 1 {
@@ -515,7 +527,7 @@ fn split_bits(tables: &mut Tables, s: &Split, exact: bool) -> u32 {
         for &x in &lengths {
             l[x] += 1;
         }
-        bits += tables.bits(&t, n + 2, exact) + tables.bits(&l, 26, exact) + extra;
+        bits += tables.bits(&t, n + 2, care) + tables.bits(&l, 26, care) + extra;
     }
     bits
 }
@@ -534,8 +546,7 @@ pub struct Meter {
     counted: Counted,
     tables: Tables,
     seen: Seen,
-    /// the codes by the slow search (`Tables::best`), not the quick one
-    pub exact: bool,
+    pub care: Care,
 }
 
 /// The type at each place of a page, walked forwards.
@@ -576,6 +587,11 @@ fn sent_map(map: &[u8], types: &[u8], per: usize, used: &[bool], trees: &mut Vec
 }
 
 impl Meter {
+    /// One with the best codes, as the written file has them.
+    pub fn best() -> Meter {
+        Meter { care: Care::Best, ..Meter::default() }
+    }
+
     /// Counts the symbols of `c`.
     fn count(&mut self, page: &Page, c: &Coding) {
         let n = &mut self.counted;
@@ -664,22 +680,22 @@ impl Meter {
     /// The exact bits of the stream `c` gives.
     pub fn bits(&mut self, page: &Page, c: &Coding) -> u32 {
         self.count(page, c);
-        let (n, tables, seen, exact) = (&self.counted, &mut self.tables, &mut self.seen, self.exact);
+        let (n, tables, seen, care) = (&self.counted, &mut self.tables, &mut self.seen, self.care);
         let mut bits = HEADER + n.extra + 2 + 4 + 2 * n.literal_split.types.len() as u32;
         for s in [&n.literal_split, &n.command_split, &n.distance_split] {
-            bits += split_bits(tables, s, exact);
+            bits += split_bits(tables, s, care);
         }
         for (map, trees) in [(&n.literal_map, &n.literal_trees), (&n.distance_map, &n.distance_trees)] {
             bits += number_bits(trees.len());
             if trees.len() > 1 {
-                bits += seen.get(map_key(map, trees.len(), exact), || map_form(tables, map, trees.len(), exact).0);
+                bits += seen.get(map_key(map, trees.len(), care), || map_form(tables, map, trees.len(), care).0);
             }
         }
         let alphabet = distance_alphabet(c.postfix, c.direct);
         for (kind, trees, h, alphabet) in [(0, &n.literal_trees, &n.literals, 256), (1, &n.command_split.types, &n.commands, 704), (2, &n.distance_trees, &n.distances, alphabet)] {
             for &t in trees {
                 let h = &h[t as usize];
-                bits += seen.get(h.key(kind, alphabet) ^ u64::from(exact) << 63, || tables.bits(&h.counts, alphabet, exact));
+                bits += seen.get(h.key(kind, alphabet) ^ (care as u64) << 62, || tables.bits(&h.counts, alphabet, care));
             }
         }
         bits
@@ -688,9 +704,9 @@ impl Meter {
     /// The bits of the symbols of `c`'s stream.
     pub fn costs(&mut self, page: &Page, c: &Coding) -> Costs {
         self.count(page, c);
-        let (n, tables) = (&self.counted, &mut self.tables);
+        let (n, tables, care) = (&self.counted, &mut self.tables, self.care);
         let alphabet = distance_alphabet(c.postfix, c.direct);
-        let mut lengths = |h: &[Histogram], alphabet: usize| h.iter().map(|h| tables.best(&h.counts, alphabet).0).collect::<Vec<_>>();
+        let mut lengths = |h: &[Histogram], alphabet: usize| h.iter().map(|h| tables.code(&h.counts, alphabet, care).0.lengths).collect::<Vec<_>>();
         let (literals, commands, distances) = (lengths(&n.literals, 256), lengths(&n.commands, 704), lengths(&n.distances, alphabet));
         let mut out = Costs { literals: vec![0; page.data.len()], copies: Vec::with_capacity(c.copies.len()) };
         let mut at = [&c.literal_blocks, &c.command_blocks, &c.distance_blocks].map(|blocks| Walker { blocks, k: 0 });
@@ -722,10 +738,10 @@ impl Meter {
         out
     }
 
-    /// The stream `c` gives, with the slow search's codes.
+    /// The stream `c` gives.
     pub fn stream(&mut self, page: &Page, c: &Coding) -> Vec<u8> {
         self.count(page, c);
-        let n = &self.counted;
+        let (n, care) = (&self.counted, self.care);
         let mut out = Bits::default();
         // the window, the empty metadata block's header, to the next byte
         out.put(0x0c, 8);
@@ -759,8 +775,8 @@ impl Meter {
                 for &x in &lengths {
                     l[x] += 1;
                 }
-                let t = Code::new(&tables.best(&t, many + 2).0, many + 2);
-                let l = Code::new(&tables.best(&l, 26).0, 26);
+                let t = tables.code(&t, many + 2, care).0;
+                let l = tables.code(&l, 26, care).0;
                 t.write(&mut out);
                 l.write(&mut out);
                 l.put(&mut out, lengths[0]);
@@ -793,7 +809,7 @@ impl Meter {
         for (map, trees) in [(&n.literal_map, &n.literal_trees), (&n.distance_map, &n.distance_trees)] {
             put_number(&mut out, trees.len());
             if trees.len() > 1 {
-                let (_, front, most) = map_form(tables, map, trees.len(), true);
+                let (_, front, most) = map_form(tables, map, trees.len(), care);
                 out.put(u64::from(most > 0), 1);
                 if most > 0 {
                     out.put(u64::from(most) - 1, 4);
@@ -804,7 +820,7 @@ impl Meter {
                 for s in &symbols {
                     counts[s.0] += 1;
                 }
-                let code = Code::new(&tables.best(&counts, alphabet).0, alphabet);
+                let code = tables.code(&counts, alphabet, care).0;
                 code.write(&mut out);
                 for &(s, extra, bits) in &symbols {
                     code.put(&mut out, s);
@@ -818,7 +834,7 @@ impl Meter {
             trees
                 .iter()
                 .map(|&t| {
-                    let code = Code::new(&tables.best(&h[t as usize].counts, alphabet).0, alphabet);
+                    let code = tables.code(&h[t as usize].counts, alphabet, care).0;
                     code.write(&mut out);
                     code
                 })
@@ -899,7 +915,7 @@ mod tests {
             for mode in compress::MODES {
                 let stream = compress::stream(&data, mode, 0);
                 let c = read(&stream, &data).unwrap();
-                let mut m = Meter { exact: true, ..Meter::default() };
+                let mut m = Meter::best();
                 let bits = m.bits(&page, &c);
                 let again = m.stream(&page, &c);
                 assert!(decoded(&again) == data);
@@ -921,7 +937,7 @@ mod tests {
         let effort = Effort { chains: 4, steps: 4_000 };
         let better = improve(&page, std::slice::from_ref(&c), effort);
         assert!(better == improve(&page, std::slice::from_ref(&c), effort));
-        let mut m = Meter { exact: true, ..Meter::default() };
+        let mut m = Meter::best();
         assert!(m.bits(&page, &better) < m.bits(&page, &c));
         assert!(decoded(&m.stream(&page, &better)) == *data);
     }
@@ -956,7 +972,7 @@ mod tests {
         c.distance_blocks = vec![(0, 0), (half, 1)];
         c.distance_map = vec![0, 1, 1, 2, 2, 0, 1, 1];
         (c.postfix, c.direct) = (1, 4);
-        let mut m = Meter { exact: true, ..Meter::default() };
+        let mut m = Meter::best();
         let stream = m.stream(&page, &c);
         assert_eq!(stream.len(), m.bits(&page, &c).div_ceil(8) as usize);
         assert!(decoded(&stream) == *data);
@@ -994,7 +1010,9 @@ mod tests {
                 assert!(next.data == d);
                 let page = Page::new(&d);
                 assert_eq!(next.bits, Meter::default().bits(&page, &next.coding), "turn {turn}");
-                assert!(decoded(&Meter::default().stream(&page, &next.coding)) == d, "turn {turn}");
+                let stream = Meter::default().stream(&page, &next.coding);
+                assert_eq!(stream.len(), next.bits.div_ceil(8) as usize, "turn {turn}");
+                assert!(decoded(&stream) == d, "turn {turn}");
                 now = next;
             }
         }
