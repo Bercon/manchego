@@ -380,6 +380,8 @@ pub struct SearchState {
     /// the page this state was last costed as with its coding (coded::CodedCost), which the pages of the
     /// states made from it are coded from
     pub coded: Option<Arc<crate::recode::Coded>>,
+    /// the page this state was last costed as with its size as a ZIP .cmd's (PageCost::order)
+    pub packed: Option<Arc<crate::ppmd::Packed>>,
     /// the shaders' one-letter names permuted (opt.letter_moves): the k-th one-letter short name
     /// prints as the letters[k]-th (single_names); empty: as listed
     pub letters: Vec<u8>,
@@ -658,6 +660,7 @@ impl SearchState {
             group_moves: 0.0,
             page_key: None,
             coded: None,
+            packed: None,
             polish_moves: (0.0, 0.0),
             stop_estimate: None,
             letters: Vec::new(),

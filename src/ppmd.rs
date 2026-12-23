@@ -7,7 +7,7 @@
 //! The model follows libarchive's archive_ppmd8.c (Dmitry Shkarin's PPMd var.I, Igor Pavlov's C
 //! version, both public domain) step by step: every count and every rounding is part of the format.
 //! Only the memory is other: the format's model has a fixed arena and starts over when that is
-//! full. Here nothing is ever freed, and `encode` asks for an arena big enough for all of it.
+//! full. `encode` asks for an arena big enough for all of it.
 
 const MAX_FREQ: u32 = 124;
 const PERIOD_BITS: u32 = 7;
@@ -15,26 +15,66 @@ const EXP_ESCAPE: [u8; 16] = [25, 14, 9, 7, 5, 5, 4, 4, 4, 3, 3, 3, 2, 2, 2, 2];
 const INIT_BIN_ESC: [u32; 8] = [0x3CDD, 0x1F3F, 0x59BF, 0x48F3, 0x64A1, 0x5ABC, 0x6632, 0x6051];
 /// The orders the format has.
 pub const ORDERS: std::ops::RangeInclusive<usize> = 2..=16;
-/// A successor below it is a place in the text (0: none), else a context.
-const CONTEXTS: u32 = 1 << 24;
 const NONE: u32 = u32::MAX;
+/// A symbol's place with it: the one symbol of the context of that number, kept in the context
+/// itself; without: a place in `symbols`.
+const ONE: u32 = 1 << 31;
 
-#[derive(Clone, Copy, Default)]
-struct Symbol {
-    symbol: u8,
-    freq: u8,
-    successor: u32,
+/// The numbers in the model: two bytes for the pages of intros, whose models then fit the caches,
+/// four for any page.
+pub trait Number: Copy + Default + Eq {
+    /// a successor from here on is a context, below it a place in the text (0: none)
+    const CONTEXTS: u32;
+    /// the contexts there may be, and the pairs of symbols
+    const MOST: u32;
+    fn of(n: u32) -> Self;
+    fn get(self) -> u32;
 }
 
-/// A context: the symbols seen after the same few bytes, `last` + 1 of them from `stats` on, and
-/// the context a byte shorter.
+impl Number for u16 {
+    const CONTEXTS: u32 = 1 << 14;
+    const MOST: u32 = (1 << 16) - (1 << 14) - 64;
+    #[inline]
+    fn of(n: u32) -> u16 {
+        n as u16
+    }
+    #[inline]
+    fn get(self) -> u32 {
+        self.into()
+    }
+}
+
+impl Number for u32 {
+    const CONTEXTS: u32 = 1 << 24;
+    const MOST: u32 = 1 << 30;
+    #[inline]
+    fn of(n: u32) -> u32 {
+        n
+    }
+    #[inline]
+    fn get(self) -> u32 {
+        self
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Symbol<N> {
+    symbol: u8,
+    freq: u8,
+    successor: N,
+}
+
+/// A context: the symbols seen after the same few bytes, `last` + 1 of them, and the context a
+/// byte shorter (0: none, as it is the one without a shorter). `total` and `stats`: the
+/// frequencies' sum with the escape's and the pair of `symbols` they start at; of a context with
+/// one symbol that itself, its frequency in the high byte, and its successor.
 #[derive(Clone, Copy)]
-struct Context {
+struct Context<N> {
     last: u8,
     flags: u8,
     total: u16,
-    stats: u32,
-    suffix: u32,
+    stats: N,
+    suffix: N,
 }
 
 /// The estimate of an escape's frequency.
@@ -47,6 +87,8 @@ struct Escape {
 
 /// Takes the model's intervals: `start` and `size` out of `total`.
 trait Coder {
+    /// whether it reads `start`: the sum of what comes before is work
+    const STARTS: bool;
     fn code(&mut self, start: u32, size: u32, total: u32);
     /// out of 1 << 14
     fn code_binary(&mut self, start: u32, size: u32);
@@ -65,6 +107,7 @@ impl Bits<'_> {
 }
 
 impl Coder for Bits<'_> {
+    const STARTS: bool = false;
     #[inline]
     fn code(&mut self, _: u32, size: u32, total: u32) {
         self.bits += f64::from(self.log(total) - self.log(size));
@@ -99,6 +142,7 @@ impl Range {
 }
 
 impl Coder for Range {
+    const STARTS: bool = true;
     fn code(&mut self, start: u32, size: u32, total: u32) {
         self.range /= total;
         self.low = self.low.wrapping_add(start * self.range);
@@ -174,10 +218,18 @@ fn tables() -> &'static Tables {
 }
 
 /// The model. Kept from page to page for its memory (`start` clears it).
-pub struct Model {
+pub struct Model<N> {
     text: Vec<u8>,
-    symbols: Vec<Symbol>,
-    contexts: Vec<Context>,
+    /// blocks of 2, 4, 8... symbols, the first 256 the shortest context's
+    symbols: Vec<Symbol<N>>,
+    /// the blocks not in use any more, by the logarithm of their size: the pair the last one starts
+    /// at (0: none), and in its first successor the one before it
+    free: [N; 9],
+    contexts: Vec<Context<N>>,
+    /// each byte's place in the shortest context, which has all of them, and the sum of their
+    /// frequencies: most of what there is to look through
+    places: [u8; 256],
+    sum: u32,
     escapes: [[Escape; 32]; 24],
     binary: [[u16; 64]; 25],
     /// the context the next byte is looked for in, and the longest one
@@ -198,12 +250,15 @@ pub struct Model {
     units: usize,
 }
 
-impl Default for Model {
-    fn default() -> Model {
+impl<N: Number> Default for Model<N> {
+    fn default() -> Model<N> {
         Model {
             text: Vec::new(),
             symbols: Vec::new(),
+            free: [N::default(); 9],
             contexts: Vec::new(),
+            places: [0; 256],
+            sum: 0,
             escapes: [[Escape::default(); 32]; 24],
             binary: [[0; 64]; 25],
             min: 0,
@@ -222,16 +277,30 @@ impl Default for Model {
     }
 }
 
-impl Model {
+impl<N: Number> Model<N> {
+    /// Becomes a copy of `m`, in the memory it has.
+    fn copy(&mut self, m: &Model<N>) {
+        self.text.clone_from(&m.text);
+        self.symbols.clone_from(&m.symbols);
+        self.contexts.clone_from(&m.contexts);
+        (self.free, self.escapes, self.binary, self.masked) = (m.free, m.escapes, m.binary, m.masked);
+        (self.min, self.max, self.found, self.order, self.order_fall) = (m.min, m.max, m.found, m.order, m.order_fall);
+        (self.init_esc, self.prev_success, self.run_length, self.init_run) = (m.init_esc, m.prev_success, m.run_length, m.init_run);
+        (self.mark, self.units, self.places, self.sum) = (m.mark, m.units, m.places, m.sum);
+    }
+
     fn start(&mut self, order: usize) {
         let t = tables();
         self.text.clear();
         // (place 0 is no place)
         self.text.push(0);
         self.symbols.clear();
-        self.symbols.extend((0..=255).map(|symbol| Symbol { symbol, freq: 1, successor: 0 }));
+        self.symbols.extend((0..=255).map(|symbol| Symbol { symbol, freq: 1, successor: N::of(0) }));
+        self.free = [N::of(0); 9];
         self.contexts.clear();
-        self.contexts.push(Context { last: 255, flags: 0, total: 257, stats: 0, suffix: NONE });
+        self.contexts.push(Context { last: 255, flags: 0, total: 257, stats: N::of(0), suffix: N::of(0) });
+        self.places = std::array::from_fn(|i| i as u8);
+        self.sum = 256;
         self.escapes = t.escapes;
         self.binary = t.binary;
         (self.min, self.max, self.found) = (0, 0, 0);
@@ -246,37 +315,102 @@ impl Model {
         self.units = 129;
     }
 
+    /// Whether the numbers may not do for another byte.
     #[inline]
-    fn ctx(&self, c: u32) -> &Context {
+    fn full(&self) -> bool {
+        self.contexts.len() as u32 > N::MOST || self.symbols.len() as u32 / 2 > N::MOST || self.text.len() as u32 + 2 > N::CONTEXTS
+    }
+
+    #[inline]
+    fn ctx(&self, c: u32) -> &Context<N> {
         &self.contexts[c as usize]
     }
 
+    /// The context a byte shorter, or NONE.
     #[inline]
-    fn sym(&mut self, s: u32) -> &mut Symbol {
-        &mut self.symbols[s as usize]
+    fn up(&self, c: u32) -> u32 {
+        if c == 0 { NONE } else { self.ctx(c).suffix.get() }
     }
 
-    /// The place of a symbol the context has.
+    #[inline]
+    fn sym(&self, s: u32) -> Symbol<N> {
+        if s & ONE == 0 {
+            return self.symbols[s as usize];
+        }
+        let c = self.ctx(s & !ONE);
+        Symbol { symbol: c.total as u8, freq: (c.total >> 8) as u8, successor: c.stats }
+    }
+
+    #[inline]
+    fn set_successor(&mut self, s: u32, to: u32) {
+        if s & ONE == 0 {
+            self.symbols[s as usize].successor = N::of(to);
+        } else {
+            self.contexts[(s & !ONE) as usize].stats = N::of(to);
+        }
+    }
+
+    /// More for the one symbol of a context.
+    #[inline]
+    fn add_to_one(&mut self, c: u32, freq: bool) {
+        self.contexts[c as usize].total += u16::from(freq) << 8;
+    }
+
+    /// The place of a symbol that a context of several has.
     #[inline]
     fn find(&self, c: u32, symbol: u8) -> u32 {
-        let mut s = self.ctx(c).stats;
-        while self.symbols[s as usize].symbol != symbol {
-            s += 1;
+        if c == 0 {
+            return self.places[usize::from(symbol)].into();
         }
-        s
+        let c = self.ctx(c);
+        let first = c.stats.get() as usize * 2;
+        let all = &self.symbols[first..first + usize::from(c.last) + 1];
+        (first + all.iter().position(|s| s.symbol == symbol).expect("a symbol of the longer context")) as u32
+    }
+
+    /// More for a symbol of a context of several.
+    #[inline]
+    fn add(&mut self, c: u32, s: u32, freq: u8) {
+        self.symbols[s as usize].freq += freq;
+        self.contexts[c as usize].total += u16::from(freq);
+        if c == 0 {
+            self.sum += u32::from(freq);
+        }
+    }
+
+    /// The symbol at `s` of context `c` trades places with the one before it.
+    #[inline]
+    fn forward(&mut self, c: u32, s: usize) {
+        self.symbols.swap(s, s - 1);
+        if c == 0 {
+            self.places.swap(self.symbols[s].symbol.into(), self.symbols[s - 1].symbol.into());
+        }
+    }
+
+    /// A block for `size` symbols, a power of two.
+    fn block(&mut self, size: usize) -> usize {
+        let k = size.trailing_zeros() as usize;
+        let at = self.free[k].get() as usize * 2;
+        if at != 0 {
+            self.free[k] = self.symbols[at].successor;
+            return at;
+        }
+        let at = self.symbols.len();
+        self.symbols.resize(at + size, Symbol::default());
+        at
     }
 
     /// Codes a byte, or with None the end of the page: escapes out of every context.
-    fn code(&mut self, symbol: Option<u8>, coder: &mut impl Coder) {
+    fn code<C: Coder>(&mut self, symbol: Option<u8>, coder: &mut C) {
         let c = *self.ctx(self.min);
         self.mark += 1;
         if c.last != 0 {
-            let (first, n) = (c.stats as usize, usize::from(c.last) + 1);
+            let (first, n) = (c.stats.get() as usize * 2, usize::from(c.last) + 1);
             let total = u32::from(c.total);
             let stats = &self.symbols[first..first + n];
             if Some(stats[0].symbol) == symbol {
                 coder.code(0, stats[0].freq.into(), total);
-                self.found = c.stats;
+                self.found = first as u32;
                 self.update_first();
                 return;
             }
@@ -296,9 +430,10 @@ impl Model {
                 self.masked[usize::from(s.symbol)] = self.mark;
             }
         } else {
-            let s = self.symbols[c.stats as usize];
+            let one = self.min | ONE;
+            let s = self.sym(one);
             let class = usize::from(tables().class[usize::from(s.freq) - 1]);
-            let many = match self.ctx(c.suffix).last {
+            let many = match self.ctx(c.suffix.get()).last {
                 0 => 0,
                 1 => 2,
                 2..=10 => 4,
@@ -311,8 +446,8 @@ impl Model {
             if Some(s.symbol) == symbol {
                 *p = (prob + (1 << PERIOD_BITS) - mean) as u16;
                 coder.code_binary(0, prob);
-                self.found = c.stats;
-                self.sym(c.stats).freq += u8::from(s.freq < 196);
+                self.found = one;
+                self.add_to_one(self.min, s.freq < 196);
                 self.prev_success = 1;
                 self.run_length += 1;
                 self.next_context();
@@ -325,10 +460,11 @@ impl Model {
             self.prev_success = 0;
         }
         loop {
-            let masked = self.ctx(self.min).last;
+            let longer = self.min;
+            let masked = self.ctx(longer).last;
             loop {
                 self.order_fall += 1;
-                let up = self.ctx(self.min).suffix;
+                let up = self.up(self.min);
                 if up == NONE {
                     return;
                 }
@@ -344,15 +480,32 @@ impl Model {
             if c.last != 255 {
                 let n = u32::from(c.last);
                 let i = usize::from(tables().class[n as usize + 2]) - 3;
-                let j = usize::from(u32::from(c.total) > 11 * (n + 1)) + 2 * usize::from(2 * n < u32::from(self.ctx(c.suffix).last) + u32::from(masked)) + usize::from(c.flags);
+                let j = usize::from(u32::from(c.total) > 11 * (n + 1)) + 2 * usize::from(2 * n < u32::from(self.ctx(c.suffix.get()).last) + u32::from(masked)) + usize::from(c.flags);
                 let e = &mut self.escapes[i][j];
                 let r = e.sum >> e.shift;
                 e.sum = e.sum.wrapping_sub(r);
                 escape = u32::from(r.max(1));
                 slot = Some((i, j));
             }
-            let first = c.stats as usize;
+            let first = c.stats.get() as usize * 2;
             let (mut sum, mut found) = (0, None);
+            if !C::STARTS && self.min == 0 {
+                // all the bytes but the longer context's
+                let place = |s: u8| usize::from(self.places[usize::from(s)]);
+                let freq = |s: u8| u32::from(self.symbols[place(s)].freq);
+                let l = self.ctx(longer);
+                let at = l.stats.get() as usize * 2;
+                sum = self.sum - if l.last == 0 { freq(l.total as u8) } else { self.symbols[at..at + usize::from(l.last) + 1].iter().map(|s| freq(s.symbol)).sum() };
+                if let Some(s) = symbol {
+                    coder.code(0, freq(s), sum + escape);
+                    self.found = place(s) as u32;
+                    self.add_to_found();
+                    self.run_length = self.init_run;
+                    self.update_model();
+                    self.min = self.max;
+                    return;
+                }
+            }
             for (i, s) in self.symbols[first..first + usize::from(c.last) + 1].iter().enumerate() {
                 if self.masked[usize::from(s.symbol)] == self.mark {
                     continue;
@@ -395,11 +548,8 @@ impl Model {
 
     /// 4 more for the symbol found, its context rescaled when that is too many.
     fn add_to_found(&mut self) {
-        self.contexts[self.min as usize].total += 4;
-        let found = self.found;
-        let s = self.sym(found);
-        s.freq += 4;
-        if u32::from(s.freq) > MAX_FREQ {
+        self.add(self.min, self.found, 4);
+        if u32::from(self.symbols[self.found as usize].freq) > MAX_FREQ {
             self.rescale();
         }
     }
@@ -414,10 +564,9 @@ impl Model {
 
     fn update_other(&mut self) {
         let f = self.found as usize;
-        self.symbols[f].freq += 4;
-        self.contexts[self.min as usize].total += 4;
+        self.add(self.min, self.found, 4);
         if self.symbols[f].freq > self.symbols[f - 1].freq {
-            self.symbols.swap(f, f - 1);
+            self.forward(self.min, f);
             self.found -= 1;
             if u32::from(self.symbols[f - 1].freq) > MAX_FREQ {
                 self.rescale();
@@ -427,9 +576,9 @@ impl Model {
     }
 
     fn next_context(&mut self) {
-        let next = self.symbols[self.found as usize].successor;
-        if self.order_fall == 0 && next >= CONTEXTS {
-            self.max = next - CONTEXTS;
+        let next = self.sym(self.found).successor.get();
+        if self.order_fall == 0 && next >= N::CONTEXTS {
+            self.max = next - N::CONTEXTS;
         } else {
             self.update_model();
         }
@@ -438,7 +587,7 @@ impl Model {
 
     fn rescale(&mut self) {
         let c = *self.ctx(self.min);
-        let first = c.stats as usize;
+        let first = c.stats.get() as usize * 2;
         let n = usize::from(c.last) + 1;
         let adder = u32::from(self.order_fall != 0);
         let stats = &mut self.symbols[first..first + n];
@@ -460,6 +609,13 @@ impl Model {
             }
             stats[k] = s;
         }
+        if self.min == 0 {
+            for (i, s) in stats.iter().enumerate() {
+                self.places[usize::from(s.symbol)] = i as u8;
+            }
+            self.sum = sum;
+        }
+        // (never in the shortest context: order_fall isn't 0 there)
         let gone = stats.iter().rev().take_while(|s| s.freq == 0).count();
         let mut flags = c.flags;
         if gone > 0 {
@@ -469,10 +625,12 @@ impl Model {
             let ctx = &mut self.contexts[self.min as usize];
             ctx.last = (left - 1) as u8;
             if left == 1 {
-                let f = (2 * u32::from(stats[0].freq) + escape - 1) / escape;
-                stats[0].freq = f.min(MAX_FREQ / 3) as u8;
+                let s = stats[0];
+                let f = (2 * u32::from(s.freq) + escape - 1) / escape;
+                ctx.total = u16::from(s.symbol) | (f.min(MAX_FREQ / 3) as u16) << 8;
+                ctx.stats = s.successor;
                 ctx.flags = (flags & 0x10) + high;
-                self.found = c.stats;
+                self.found = self.min | ONE;
                 return;
             }
             flags = (flags & !0x08) | high;
@@ -480,41 +638,39 @@ impl Model {
         let ctx = &mut self.contexts[self.min as usize];
         ctx.total = (sum + escape - (escape >> 1)) as u16;
         ctx.flags = flags | 0x04;
-        self.found = c.stats;
+        self.found = first as u32;
     }
 
     /// The contexts for what follows the symbol found, in `c` and the shorter ones without any yet.
     /// `s1`: the symbol's place in the first shorter one, if known.
     fn create_successors(&mut self, skip: bool, mut s1: Option<u32>, mut c: u32) -> u32 {
-        let found = self.symbols[self.found as usize];
-        let branch = found.successor;
+        let found = self.sym(self.found);
+        let branch = found.successor.get();
         let mut places = [0u32; 17];
         let mut n = 0;
         if !skip {
             places[0] = self.found;
             n = 1;
         }
-        while self.ctx(c).suffix != NONE {
-            c = self.ctx(c).suffix;
+        while c != 0 {
+            c = self.ctx(c).suffix.get();
             let s = if let Some(s) = s1.take() {
                 s
             } else if self.ctx(c).last != 0 {
                 let s = self.find(c, found.symbol);
                 if u32::from(self.symbols[s as usize].freq) < MAX_FREQ - 9 {
-                    self.sym(s).freq += 1;
-                    self.contexts[c as usize].total += 1;
+                    self.add(c, s, 1);
                 }
                 s
             } else {
-                let s = self.ctx(c).stats;
-                let single = self.ctx(self.ctx(c).suffix).last == 0;
-                let f = &mut self.sym(s).freq;
-                *f += u8::from(single && *f < 24);
-                s
+                // (a context of one symbol has a shorter one)
+                let single = self.ctx(self.ctx(c).suffix.get()).last == 0;
+                self.add_to_one(c, single && self.ctx(c).total >> 8 < 24);
+                c | ONE
             };
-            let successor = self.symbols[s as usize].successor;
+            let successor = self.sym(s).successor.get();
             if successor != branch {
-                c = successor - CONTEXTS;
+                c = successor - N::CONTEXTS;
                 if n == 0 {
                     return c;
                 }
@@ -527,19 +683,17 @@ impl Model {
         let flags = 0x10 * u8::from(found.symbol >= 0x40) + 0x08 * u8::from(symbol >= 0x40);
         let ctx = *self.ctx(c);
         let freq = if ctx.last == 0 {
-            self.symbols[ctx.stats as usize].freq
+            (ctx.total >> 8) as u8
         } else {
             let cf = u32::from(self.symbols[self.find(c, symbol) as usize].freq) - 1;
             let s0 = u32::from(ctx.total) - u32::from(ctx.last) - cf;
             (1 + if 2 * cf <= s0 { u32::from(5 * cf > s0) } else { (cf + 2 * s0 - 3) / s0 }) as u8
         };
         for &place in places[..n].iter().rev() {
-            let stats = self.symbols.len() as u32;
-            self.symbols.push(Symbol { symbol, freq, successor: branch + 1 });
             let new = self.contexts.len() as u32;
-            self.contexts.push(Context { last: 0, flags, total: 0, stats, suffix: c });
+            self.contexts.push(Context { last: 0, flags, total: u16::from(symbol) | u16::from(freq) << 8, stats: N::of(branch + 1), suffix: N::of(c) });
             self.units += 1;
-            self.sym(place).successor = CONTEXTS + new;
+            self.set_successor(place, N::CONTEXTS + new);
             c = new;
         }
         c
@@ -550,127 +704,126 @@ impl Model {
     fn reduce_order(&mut self, mut s1: Option<u32>, mut c: u32) -> u32 {
         let c1 = c;
         let branch = self.text.len() as u32;
-        let (found, symbol) = (self.found, self.symbols[self.found as usize].symbol);
-        self.sym(found).successor = branch;
+        let (found, symbol) = (self.found, self.sym(self.found).symbol);
+        self.set_successor(found, branch);
         self.order_fall += 1;
         let s = loop {
-            let s;
-            if let Some(known) = s1.take() {
-                c = self.ctx(c).suffix;
-                s = known;
-            } else {
-                if self.ctx(c).suffix == NONE {
-                    return c;
-                }
-                c = self.ctx(c).suffix;
-                if self.ctx(c).last != 0 {
-                    s = self.find(c, symbol);
-                    if u32::from(self.symbols[s as usize].freq) < MAX_FREQ - 9 {
-                        self.sym(s).freq += 2;
-                        self.contexts[c as usize].total += 2;
-                    }
-                } else {
-                    s = self.ctx(c).stats;
-                    let f = &mut self.sym(s).freq;
-                    *f += u8::from(*f < 32);
-                }
+            if c == 0 {
+                return c;
             }
-            if self.symbols[s as usize].successor != 0 {
+            c = self.ctx(c).suffix.get();
+            let s = if let Some(known) = s1.take() {
+                known
+            } else if self.ctx(c).last != 0 {
+                let s = self.find(c, symbol);
+                if u32::from(self.symbols[s as usize].freq) < MAX_FREQ - 9 {
+                    self.add(c, s, 2);
+                }
+                s
+            } else {
+                self.add_to_one(c, self.ctx(c).total >> 8 < 32);
+                c | ONE
+            };
+            if self.sym(s).successor.get() != 0 {
                 break s;
             }
-            self.sym(s).successor = branch;
+            self.set_successor(s, branch);
             self.order_fall += 1;
         };
-        if self.symbols[s as usize].successor <= branch {
+        if self.sym(s).successor.get() <= branch {
             self.found = s;
             let next = self.create_successors(false, None, c);
-            self.sym(s).successor = CONTEXTS + next;
+            self.set_successor(s, N::CONTEXTS + next);
             self.found = found;
         }
-        let next = self.symbols[s as usize].successor;
+        let next = self.sym(s).successor.get();
         if self.order_fall == 1 && c1 == self.max {
-            self.sym(found).successor = next;
+            self.set_successor(found, next);
             self.text.pop();
         }
-        next - CONTEXTS
+        next - N::CONTEXTS
     }
 
     /// The model after a byte: the symbol found counts in the next shorter context as well, and the
     /// longer contexts that didn't have it get it.
     fn update_model(&mut self) {
-        let found = self.symbols[self.found as usize];
+        let found = self.sym(self.found);
         let freq = u32::from(found.freq);
-        let min = *self.ctx(self.min);
         let mut s = None;
-        if freq < MAX_FREQ / 4 && min.suffix != NONE {
-            let c = *self.ctx(min.suffix);
+        if freq < MAX_FREQ / 4 && self.min != 0 {
+            let up = self.ctx(self.min).suffix.get();
+            let c = *self.ctx(up);
             if c.last == 0 {
-                let f = &mut self.sym(c.stats).freq;
-                *f += u8::from(*f < 32);
-                s = Some(c.stats);
+                self.add_to_one(up, c.total >> 8 < 32);
+                s = Some(up | ONE);
             } else {
-                let mut at = self.find(min.suffix, found.symbol) as usize;
-                if at != c.stats as usize && self.symbols[at].freq >= self.symbols[at - 1].freq {
-                    self.symbols.swap(at, at - 1);
+                let mut at = self.find(up, found.symbol) as usize;
+                if at != c.stats.get() as usize * 2 && self.symbols[at].freq >= self.symbols[at - 1].freq {
+                    self.forward(up, at);
                     at -= 1;
                 }
                 if u32::from(self.symbols[at].freq) < MAX_FREQ - 9 {
-                    self.symbols[at].freq += 2;
-                    self.contexts[min.suffix as usize].total += 2;
+                    self.add(up, at as u32, 2);
                 }
                 s = Some(at as u32);
             }
         }
         let mut c = self.max;
-        if self.order_fall == 0 && found.successor != 0 {
+        let known = found.successor.get();
+        if self.order_fall == 0 && known != 0 {
             let next = self.create_successors(true, s, self.min);
-            let f = self.found;
-            self.sym(f).successor = CONTEXTS + next;
+            self.set_successor(self.found, N::CONTEXTS + next);
             self.max = next;
             return;
         }
         self.text.push(found.symbol);
         let mut successor = self.text.len() as u32;
-        let next = if found.successor == 0 {
+        let next = if known == 0 {
             self.reduce_order(s, self.min)
-        } else if found.successor < CONTEXTS {
+        } else if known < N::CONTEXTS {
             self.create_successors(false, s, self.min)
         } else {
-            found.successor - CONTEXTS
+            known - N::CONTEXTS
         };
         self.order_fall -= 1;
         if self.order_fall == 0 {
-            successor = CONTEXTS + next;
+            successor = N::CONTEXTS + next;
             if self.max != self.min {
                 self.text.pop();
             }
         }
-        // (a context of one symbol keeps that in the place of its total)
-        let one = self.symbols[min.stats as usize];
-        let total = if min.last == 0 { u32::from(one.symbol) | u32::from(one.freq) << 8 } else { self.ctx(self.min).total.into() };
+        // (of a context of one symbol the format takes that for its total too)
+        let min = *self.ctx(self.min);
         let ns = u32::from(min.last);
-        let s0 = total.wrapping_sub(ns).wrapping_sub(freq);
+        let s0 = u32::from(min.total).wrapping_sub(ns).wrapping_sub(freq);
         let flag = 0x08 * u8::from(found.symbol >= 0x40);
         while c != self.min {
             let mut x = *self.ctx(c);
             let n = usize::from(x.last) + 1;
-            // room for one more: the symbols move when their number is a power of two
-            if n.is_power_of_two() {
-                let from = x.stats as usize;
-                x.stats = self.symbols.len() as u32;
-                self.symbols.extend_from_within(from..from + n);
-                self.symbols.resize(x.stats as usize + 2 * n, Symbol::default());
-            }
-            if n > 1 {
+            let mut at = x.stats.get() as usize * 2;
+            if n == 1 {
+                self.units += 1;
+                at = self.block(2);
+                let old = x.total >> 8;
+                let f = if u32::from(old) < MAX_FREQ / 4 - 1 { old << 1 } else { (MAX_FREQ - 4) as u16 };
+                self.symbols[at] = Symbol { symbol: x.total as u8, freq: f as u8, successor: x.stats };
+                x.stats = N::of(at as u32 / 2);
+                x.total = f + self.init_esc as u16 + u16::from(ns > 2);
+            } else {
+                // room for one more
+                if n.is_power_of_two() {
+                    let from = at;
+                    at = self.block(2 * n);
+                    self.symbols.copy_within(from..from + n, at);
+                    let k = n.trailing_zeros() as usize;
+                    self.symbols[from].successor = self.free[k];
+                    self.free[k] = N::of(from as u32 / 2);
+                    x.stats = N::of(at as u32 / 2);
+                }
                 if n % 2 == 0 && block_units(n / 2) != block_units(n / 2 + 1) {
                     self.units += block_units(n / 2 + 1);
                 }
                 x.total = x.total.wrapping_add(u16::from(3 * (n as u32 - 1) + 1 < ns));
-            } else {
-                self.units += 1;
-                let f = &mut self.sym(x.stats).freq;
-                *f = if u32::from(*f) < MAX_FREQ / 4 - 1 { *f << 1 } else { (MAX_FREQ - 4) as u8 };
-                x.total = u16::from(*f) + self.init_esc as u16 + u16::from(ns > 2);
             }
             let mut cf = 2 * freq * (u32::from(x.total) + 6);
             let sf = s0.wrapping_add(x.total.into());
@@ -681,11 +834,11 @@ impl Model {
                 cf = 4 + u32::from(cf > 9u32.wrapping_mul(sf)) + u32::from(cf > 12u32.wrapping_mul(sf)) + u32::from(cf > 15u32.wrapping_mul(sf));
                 x.total = x.total.wrapping_add(cf as u16);
             }
-            *self.sym(x.stats + n as u32) = Symbol { symbol: found.symbol, freq: cf as u8, successor };
+            self.symbols[at + n] = Symbol { symbol: found.symbol, freq: cf as u8, successor: N::of(successor) };
             x.flags |= flag;
             x.last = n as u8;
             self.contexts[c as usize] = x;
-            c = x.suffix;
+            c = x.suffix.get();
         }
         self.max = next;
         self.min = next;
@@ -704,8 +857,164 @@ impl Model {
 
 /// The bits of `data` at this order, with this thread's model.
 pub fn bits(data: &[u8], order: usize) -> f64 {
-    std::thread_local!(static MODEL: std::cell::RefCell<Model> = std::cell::RefCell::default());
+    std::thread_local!(static MODEL: std::cell::RefCell<Model<u32>> = std::cell::RefCell::default());
     MODEL.with_borrow_mut(|m| m.bits(data, order))
+}
+
+/// A page's size, kept for the sizes of the pages made from it (Packer).
+#[derive(Debug)]
+pub struct Packed {
+    data: Vec<u8>,
+    order: usize,
+    pub bits: f64,
+    /// the bits up to every STEP-th byte, counted from the page's end
+    to_end: Vec<f64>,
+}
+
+const STEP: usize = 32;
+/// The copies of the model a page keeps, evenly spread.
+const COPIES: usize = 16;
+
+/// The sizes of a page's many variants, each a change or a few from it: a variant takes the model
+/// as it was before its first change, from the last of the page's copies there, and stops after its
+/// last change when it is too big. About two fifths of the work of the whole page.
+#[derive(Default)]
+pub struct Packer {
+    narrow: Variants<u16>,
+    wide: Variants<u32>,
+}
+
+#[derive(Default)]
+struct Variants<N: Number> {
+    model: Model<N>,
+    /// the bits up to each byte of the page being coded
+    bits: Vec<f64>,
+    base: Base<N>,
+    /// the last variant's page, which becomes the base when another variant has it
+    seen: Option<std::sync::Arc<Packed>>,
+}
+
+/// The page whose copies of the model are kept: `copies[..n]`, each with its place.
+#[derive(Default)]
+struct Base<N: Number> {
+    data: Vec<u8>,
+    order: usize,
+    bits: Vec<f64>,
+    copies: Vec<(usize, Model<N>)>,
+    n: usize,
+}
+
+fn common_start(a: &[u8], b: &[u8]) -> usize {
+    let n = a.len().min(b.len());
+    let blocks = a.chunks_exact(64).zip(b.chunks_exact(64)).take_while(|(x, y)| x == y).count() * 64;
+    blocks + a[blocks..n].iter().zip(&b[blocks..n]).take_while(|(x, y)| x == y).count()
+}
+
+impl Packer {
+    /// The bits of `data`, or an estimate of them where they pass `limit`. `parent`: the page it is
+    /// a variant of. The result depends on these alone, not on what was packed before.
+    pub fn pack(&mut self, data: Vec<u8>, order: usize, parent: Option<&std::sync::Arc<Packed>>, limit: f64) -> Result<Packed, f64> {
+        let sized = self.narrow.pack(&data, order, parent, limit);
+        let sized = sized.unwrap_or_else(|| self.wide.pack(&data, order, parent, limit).expect("a page under 16 MB"));
+        sized.map(|(bits, to_end)| Packed { data, order, bits, to_end })
+    }
+}
+
+impl<N: Number> Variants<N> {
+    /// Sets the model to a place before `data`'s first difference from the base, and gives the place.
+    fn resume(&mut self, data: &[u8], order: usize) -> usize {
+        let same = if self.base.order == order { common_start(&self.base.data, data) } else { 0 };
+        self.bits.clear();
+        let from = match self.base.copies[..self.base.n].iter().rev().find(|c| c.0 <= same) {
+            Some((at, model)) if self.base.order == order => {
+                self.model.copy(model);
+                self.bits.extend_from_slice(&self.base.bits[..=*at]);
+                *at
+            }
+            _ => {
+                self.model.start(order);
+                self.bits.push(0.0);
+                0
+            }
+        };
+        self.bits.reserve(data.len() + 1 - from);
+        from
+    }
+
+    /// Makes a page the base; false if it is too big for the numbers.
+    fn rebase(&mut self, data: &[u8], order: usize) -> bool {
+        let from = self.resume(data, order);
+        let b = &mut self.base;
+        b.n = b.copies[..b.n].iter().take_while(|c| from > 0 && c.0 <= from).count();
+        let every = (data.len() / COPIES).max(STEP);
+        let mut coder = Bits { log2: &tables().log2, bits: self.bits[from] };
+        for (i, &c) in data.iter().enumerate().skip(from) {
+            if i > from && i % every == 0 {
+                if b.copies.len() == b.n {
+                    b.copies.push((0, Model::default()));
+                }
+                b.copies[b.n].0 = i;
+                b.copies[b.n].1.copy(&self.model);
+                b.n += 1;
+            }
+            if self.model.full() {
+                (b.n, b.order) = (0, 0);
+                b.data.clear();
+                return false;
+            }
+            self.model.code(Some(c), &mut coder);
+            self.bits.push(coder.bits);
+        }
+        std::mem::swap(&mut b.bits, &mut self.bits);
+        b.data.clear();
+        b.data.extend_from_slice(data);
+        b.order = order;
+        true
+    }
+
+    /// Packer::pack's bits, and those to_end; None: a page too big for the numbers.
+    #[allow(clippy::type_complexity)]
+    fn pack(&mut self, data: &[u8], order: usize, parent: Option<&std::sync::Arc<Packed>>, limit: f64) -> Option<Result<(f64, Vec<f64>), f64>> {
+        if data.len() as u32 + 8 > N::CONTEXTS {
+            return None;
+        }
+        let parent = parent.filter(|p| p.order == order);
+        if let Some(p) = parent.filter(|p| self.base.order != order || self.base.data != p.data) {
+            // (a base costs more than a page, so one variant alone does without)
+            if self.seen.as_ref().is_some_and(|s| std::sync::Arc::ptr_eq(s, p)) {
+                if !self.rebase(&p.data, order) {
+                    self.seen = None;
+                    return None;
+                }
+            } else {
+                self.seen = Some(p.clone());
+            }
+        }
+        let from = self.resume(data, order);
+        let n = data.len();
+        // from here on the page is the parent's end
+        let changed = parent.map_or(n, |p| {
+            let most = n.min(p.data.len()) - common_start(&p.data, data);
+            n - data.iter().rev().zip(p.data.iter().rev()).take(most).take_while(|(a, b)| a == b).count()
+        });
+        let mut coder = Bits { log2: &tables().log2, bits: self.bits[from] };
+        for (i, &c) in data.iter().enumerate().skip(from) {
+            if i >= changed + STEP && (n - i) % STEP == 0 {
+                let p = parent.expect("a common end");
+                let estimate = p.bits + coder.bits - p.to_end[(n - i) / STEP];
+                if estimate > limit {
+                    return Some(Err(estimate));
+                }
+            }
+            if self.model.full() {
+                return None;
+            }
+            self.model.code(Some(c), &mut coder);
+            self.bits.push(coder.bits);
+        }
+        let to_end = (0..=n / STEP).map(|k| self.bits[n - k * STEP]).collect();
+        Some(Ok((coder.bits, to_end)))
+    }
 }
 
 /// The order with the fewest bits for `data`.
@@ -721,7 +1030,7 @@ pub fn best_order(data: &[u8]) -> usize {
 /// decodes to the end with zeros after it: `wanted` picks among those (the whole data), and the
 /// first is taken if it wants none.
 pub fn encode(data: &[u8], order: usize, wanted: impl Fn(&[u8]) -> bool) -> Vec<u8> {
-    let mut model = Model::default();
+    let mut model = Model::<u32>::default();
     model.start(order);
     let mut coder = Range { low: 0, range: u32::MAX, out: vec![0, 0] };
     for &b in data {
@@ -791,13 +1100,58 @@ mod tests {
     #[test]
     #[ignore = "a timing, not a check"]
     fn ppmd_timing() {
-        for p in test_pages() {
+        fn time<N: Number>(p: &[u8]) -> f64 {
+            let mut m = Model::<N>::default();
             let t = std::time::Instant::now();
-            for _ in 0..200 {
-                std::hint::black_box(bits(&p, 10));
+            for _ in 0..300 {
+                std::hint::black_box(m.bits(p, 10));
             }
-            println!("{} bytes: {:.3} ms", p.len(), t.elapsed().as_secs_f64() * 5.0);
+            t.elapsed().as_secs_f64() / 0.3
         }
+        for p in test_pages() {
+            println!("{} bytes: {:.3} ms, {:.3} with the wide numbers", p.len(), time::<u16>(&p), time::<u32>(&p));
+        }
+    }
+
+    /// A variant's size is the same from its page's copies of the model as from its start, and one
+    /// that stops would have passed the limit, but for a few.
+    #[test]
+    fn variants_cost_the_same() {
+        let mut rand = crate::rng::Rng::new(1);
+        let (mut stops, mut wrong) = (0, 0);
+        for page in test_pages() {
+            let order = 2 + rand.below(15);
+            let mut p = Packer::default();
+            let mut now = std::sync::Arc::new(p.pack(page.clone(), order, None, f64::INFINITY).unwrap());
+            for turn in 0..120 {
+                let mut d = now.data.clone();
+                for _ in 0..1 + rand.below(3) {
+                    let (i, n) = (rand.below(d.len()), rand.below(12));
+                    let j = (i + n).min(d.len());
+                    let from = rand.below(d.len() - 12);
+                    let new = d[from..from + rand.below(12)].to_vec();
+                    d.splice(i..j, new);
+                }
+                let whole = bits(&d, order);
+                let limit = now.bits + 20.0;
+                match Packer::default().pack(d.clone(), order, Some(&now), limit) {
+                    Ok(x) => assert_eq!(x.bits, whole),
+                    Err(e) => {
+                        assert!(e > limit);
+                        stops += 1;
+                        wrong += usize::from(whole <= limit - 8.0);
+                    }
+                }
+                let again = Packer::default().pack(d.clone(), order, Some(&now), limit).map(|x| x.bits);
+                assert_eq!(p.pack(d.clone(), order, Some(&now), limit).map(|x| x.bits), again);
+                if turn % 5 == 4 {
+                    now = std::sync::Arc::new(p.pack(d, order, Some(&now), f64::INFINITY).unwrap());
+                    assert_eq!(now.bits, whole);
+                }
+            }
+        }
+        // (the edits here are wild; of the moves of a search under 1% are wrong at its margin, 8 bits)
+        assert!(stops > 300 && wrong * 8 < stops, "{wrong} of {stops} stops were wrong");
     }
 
     /// Windows' own tar unpacks every order's stream to the page.

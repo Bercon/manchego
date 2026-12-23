@@ -791,7 +791,7 @@ pub fn cost_of_bits(bits: usize) -> usize {
 /// up to bytes.
 pub fn bits_cost(data: &[u8], modes: &[Mode]) -> usize {
     if bootstrap_in_use() == Bootstrap::Zip {
-        return crate::zip::bits_cost(data, 0);
+        return crate::zip::bits_cost(data);
     }
     let bits = modes.iter().map(|&m| stream_bits(&stream(data, m, 0))).min().unwrap();
     bootstrap_in_use().bits(bits)
@@ -820,7 +820,7 @@ pub fn cost(html: &str, modes: &[Mode]) -> usize {
 pub fn bytes_cost(data: &[u8], modes: &[Mode]) -> usize {
     let b = bootstrap_in_use();
     if b == Bootstrap::Zip {
-        return crate::zip::bits_cost(data, 0).div_ceil(8);
+        return crate::zip::bits_cost(data).div_ceil(8);
     }
     modes.iter().map(|&m| b.bits(stream_bits(&stream(data, m, 0))).div_ceil(8)).min().unwrap()
 }

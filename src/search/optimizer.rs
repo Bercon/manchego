@@ -335,8 +335,19 @@ pub fn run(state: SearchState, pool: &Pool, o: &Options) -> Run {
     let mut stats = [(0usize, 0f64, 0usize, 0usize); MoveKind::COUNT];
     let init = Arc::new(state);
     q.put(&init, false, None);
+    // annealing: how far above the current cost each candidate may be at temperature 1, drawn as it
+    // is queued, for the early stop
+    let mut chance = Rng::new(o.seed ^ 0xacce97);
+    let mut slack: VecDeque<f64> = VecDeque::new();
+    let mut draw = |slack: &mut VecDeque<f64>| {
+        if o.heat.is_some() {
+            slack.push_back(-chance.f64().max(1e-300).ln());
+        }
+    };
+    let temperature = |g: usize| o.heat.map(|(hot, cold)| hot * (cold / hot).powf(g as f64 / o.steps.max(1) as f64));
     for _ in 0..o.queue_length {
         q.put(&init, true, None);
+        draw(&mut slack);
     }
     let (first, cost, _) = q.get();
     let first = Arc::new(*first);
@@ -344,7 +355,6 @@ pub fn run(state: SearchState, pool: &Pool, o: &Options) -> Run {
     let mut best_cost = cost;
     let mut current = first;
     let mut rule = Rule::new(o, cost);
-    let mut chance = Rng::new(o.seed ^ 0xacce97);
     let mut tick = 0;
     let mut history = vec![(0, cost, cost)];
     let mut times = vec![began.elapsed().as_secs_f64()];
@@ -367,12 +377,9 @@ pub fn run(state: SearchState, pool: &Pool, o: &Options) -> Run {
             st.2 += ((cand_cost as f64) < new) as usize;
             st.3 += (cand_cost as f64 == new) as usize;
         }
-        let accepted = match o.heat {
+        let accepted = match temperature(g) {
             None => rule.accepts(cand_cost as f64),
-            Some((hot, cold)) => {
-                let t = hot * (cold / hot).powf(g as f64 / o.steps.max(1) as f64);
-                cand_cost as f64 <= rule.current - t * chance.f64().max(1e-300).ln()
-            }
+            Some(t) => cand_cost as f64 <= rule.current + t * slack.pop_front().unwrap(),
         };
         if accepted {
             current = cand.clone();
@@ -387,7 +394,12 @@ pub fn run(state: SearchState, pool: &Pool, o: &Options) -> Run {
         }
         // the early stop: a candidate costing more than both DLAS's max and the current cost is
         // rejected, so its Brotli call may stop once it is predicted that far plus the margin
-        q.put(&current, true, Some(rule.cost_max.max(rule.current) as usize));
+        draw(&mut slack);
+        let most = match temperature(g) {
+            None => rule.cost_max.max(rule.current),
+            Some(t) => rule.current + t * slack.back().unwrap(),
+        };
+        q.put(&current, true, Some(most as usize));
         let cur = rule.current as usize;
         if improved || g % 50 == 49 {
             history.push((g + 1, best_cost, cur));

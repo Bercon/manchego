@@ -183,11 +183,7 @@ impl PageCost {
     /// Costs a ZIP .cmd's pages at the best order for this state's from now on: a fifteenth of the time.
     pub fn tune_order(&self, state: &SearchState) {
         let order = crate::ppmd::best_order(&self.page(&mut state.clone()));
-        if self.order.swap(order, Ordering::Relaxed) != order {
-            if let Some(c) = &self.cache {
-                c.shards.iter().for_each(|s| s.lock().unwrap().clear());
-            }
-        }
+        self.order.store(order, Ordering::Relaxed);
     }
 
     pub fn new(templates: Vec<PageTemplate>, script: Option<Arc<ScriptNames>>) -> PageCost {
@@ -225,13 +221,35 @@ impl PageCost {
 }
 
 impl PageCost {
+    /// The cost of a ZIP .cmd's page, from the packed page of the state it was made from.
+    fn packed_cost(&self, state: &mut SearchState, data: Vec<u8>, order: usize, bound: f64) -> usize {
+        std::thread_local!(static PACKER: std::cell::RefCell<crate::ppmd::Packer> = std::cell::RefCell::default());
+        let parent = state.packed.take();
+        match PACKER.with_borrow_mut(|p| p.pack(data, order, parent.as_ref(), bound - crate::zip::FIXED)) {
+            Ok(packed) => {
+                let cost = crate::zip::cost_of_bits(packed.bits);
+                state.packed = Some(Arc::new(packed));
+                state.stop_estimate = Some((cost as f64, cost));
+                cost
+            }
+            Err(_) => {
+                state.stop_estimate = None;
+                STOPPED
+            }
+        }
+    }
+
     fn cost_of(&self, state: &mut SearchState, data: Vec<u8>, key: PageKey) -> usize {
         let parent = state.page_key.replace(key);
         let bound = STOP_BOUND.with(Cell::get);
+        let order = self.order.load(Ordering::Relaxed);
+        if order != 0 {
+            return time(Step::Brotli, || self.packed_cost(state, data, order, bound));
+        }
         let zip = compress::bootstrap_in_use() == compress::Bootstrap::Zip;
         let brotli = || match (self.bits, &self.modes[..]) {
             _ if zip => {
-                let bits = time(Step::Brotli, || crate::zip::bits_cost(&data, self.order.load(Ordering::Relaxed)));
+                let bits = time(Step::Brotli, || crate::zip::bits_cost(&data));
                 (if self.bits { bits } else { bits.div_ceil(8) }, f64::NAN)
             }
             // the search's cost: with the early stop's first-pass estimate, and its bound

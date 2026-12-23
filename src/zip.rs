@@ -70,11 +70,18 @@ pub fn cmd(page: &[u8]) -> Result<(Vec<u8>, usize)> {
     Ok((least(ppmd::ORDERS.map(|o| any(page, o)).collect()).ok_or("zip: no order")?, HEADER_ANY))
 }
 
-/// The cost of a page in bits, its `.cmd`'s with the short header; order 0: the best one.
-pub fn bits_cost(page: &[u8], order: usize) -> usize {
-    let bits = if order == 0 { ppmd::ORDERS.map(|o| ppmd::bits(page, o)).fold(f64::INFINITY, f64::min) } else { ppmd::bits(page, order) };
-    ((HEADER as f64 + AROUND) * 8.0 + bits) as usize
+/// The cost of a page in bits at its best order, its `.cmd`'s with the short header.
+pub fn bits_cost(page: &[u8]) -> usize {
+    cost_of_bits(ppmd::ORDERS.map(|o| ppmd::bits(page, o)).fold(f64::INFINITY, f64::min))
 }
+
+/// The cost of a page of this many bits (ppmd::Packed).
+pub fn cost_of_bits(bits: f64) -> usize {
+    (bits + FIXED) as usize
+}
+
+/// The bits of a cost besides the page's own.
+pub const FIXED: f64 = (HEADER as f64 + AROUND) * 8.0;
 
 #[cfg(test)]
 mod tests {
@@ -103,7 +110,7 @@ mod tests {
                 assert_eq!(header, if ends_line(p) { HEADER } else { HEADER_ANY });
                 assert_eq!(line, if header == HEADER { 28 } else { 26 }, "{:?}", &file[..header]);
                 assert!(file[header - 4..].starts_with(b".htm"));
-                let over = file.len() as f64 - (header - HEADER) as f64 - bits_cost(p, 0) as f64 / 8.0;
+                let over = file.len() as f64 - (header - HEADER) as f64 - bits_cost(p) as f64 / 8.0;
                 assert!((-1.5..2.5).contains(&over), "{over}");
                 if header == HEADER {
                     assert!(!file[file.len() - 5..].iter().any(|b| b"&|<>\r\n%".contains(b)));
