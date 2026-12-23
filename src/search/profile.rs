@@ -21,7 +21,7 @@ pub enum Step {
     Key,
     /// the cache lookup (hits and misses) and the insert after a miss, not the Brotli between
     Cache,
-    /// Brotli (misses only)
+    /// the page compressed: Brotli (misses only), or PPMd for a ZIP
     Brotli,
     /// the parent's coding carried over to the page (search::coded)
     Follow,
@@ -64,7 +64,9 @@ pub fn report(candidates: u64) -> Vec<String> {
     }
     let total: u64 = NANOS.iter().map(|n| n.load(Ordering::Relaxed)).sum();
     let mut out = vec![format!("Cost profile ({candidates} candidates; ms summed over the threads):"), format!("  {:<20} {:>9} {:>9} {:>11} {:>6}", "step", "calls", "ms/call", "ms/candid.", "share")];
+    let zip = crate::compress::bootstrap_in_use() == crate::compress::Bootstrap::Zip;
     for (k, name) in NAMES.iter().enumerate() {
+        let name = if zip && *name == "Brotli" { "PPMd" } else { name };
         let (n, c) = (NANOS[k].load(Ordering::Relaxed) as f64, CALLS[k].load(Ordering::Relaxed));
         out.push(format!(
             "  {name:<20} {c:>9} {:>9.3} {:>11.3} {:>5.1}%",

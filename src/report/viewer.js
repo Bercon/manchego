@@ -3,7 +3,7 @@
 // the source files.
 //
 // The window holds 1 to 3 panes side by side, each showing a document: the page (pretty or raw,
-// coloured by syntax or by the Brotli heat) or a project file. A selection is a set of page byte
+// coloured by syntax or by the heat, the bits the packer spends) or a project file. A selection is a set of page byte
 // ranges, shared by every pane: each highlights its part of it and scrolls there. The links (page
 // token -> a file's token, report/map.rs) carry it to the files and back; a pane set to follow the
 // selection shows the file it leads to.
@@ -42,6 +42,9 @@ const PAGE = D.page;
 const [b2c, c2b] = charMaps(PAGE);
 const BYTES = c2b[PAGE.length];
 const text = (s, e) => PAGE.slice(b2c[s], b2c[e]);
+// text <-> its UTF-8 bytes as a string of byte characters
+const toBytes = (s) => Array.from(new TextEncoder().encode(s), (b) => String.fromCharCode(b)).join('');
+const fromBytes = (b) => new TextDecoder().decode(Uint8Array.from(b, (c) => c.charCodeAt(0)));
 
 const KINDS = D.kinds;
 const TOKENS = [];
@@ -192,7 +195,8 @@ const LAYER_KINDS = {
     tip(l, st, seg) {
       // drawn: the spans the render found; not drawn (the tooltip shows every layer): those that
       // overlap the segment
-      const c = seg.cover?.[l.id] ?? l.spans.flatMap((x, i) => (x[0] < seg.e && x[1] > seg.s ? [i] : []));
+      // (a span without a label says nothing here)
+      const c = (seg.cover?.[l.id] ?? l.spans.flatMap((x, i) => (x[0] < seg.e && x[1] > seg.s ? [i] : []))).filter((i) => l.spans[i][2]);
       if (!c.length) return [];
       const items = c.slice(0, 12).map((i) => `<li>${esc(l.spans[i][2])}</li>`).join('');
       const more = c.length > 12 ? `<li class="t-muted">and ${c.length - 12} more</li>` : '';
@@ -242,6 +246,49 @@ const LAYER_KINDS = {
         + `<div class="ramp-l"><span>${l.min.toFixed(2)}</span><span>${esc(l.unit)}</span><span>${l.max.toFixed(2)}</span></div>`;
     },
   },
+
+  // PPMd's prediction of each byte. found: the length of the context that had it; escaped: [byte,
+  // the longest context's length, escapes, their bits] where that is longer; guesses: per byte
+  // [byte, percent, ...], the longest context's likeliest
+  contexts: {
+    order: 0,
+    prepare(l) {
+      l.max = Math.max(...l.found);
+      l.by = new Map(l.escaped.map((x) => [x[0], x]));
+      l.edges = [];
+      for (let b = 1; b < l.found.length; b++) if (l.found[b] !== l.found[b - 1]) l.edges.push(b);
+    },
+    cuts(l) { return l.edges; },
+    // short contexts in the costly end's colour
+    colour(l, n, solid) { return heat({ min: 0, max: l.max }, l.max - n, solid); },
+    decorate(l, st, seg, out) {
+      if (!out.style.some((x) => x.startsWith('background'))) out.style.push(`background-color:${this.colour(l, l.found[seg.s])}`);
+    },
+    tip(l, st, seg) {
+      const rows = [];
+      const code = (s, e) => esc(shownBytes(PAGE_BYTES.slice(s, e)));
+      for (let b = seg.s; b < Math.min(seg.e, seg.s + 12); b++) {
+        const found = l.found[b], [, tried] = l.by.get(b) || [0, found], g = l.guesses[b], own = PAGE_BYTES.charCodeAt(b);
+        const guess = (k) => `<code>${esc(shownBytes(String.fromCharCode(g[k])))}</code> ${g[k + 1] || '<1'}%`;
+        const others = [];
+        for (let k = 0; k < g.length; k += 2) if (g[k] !== own) others.push(guess(k));
+        const mine = g.indexOf(own) % 2 === 0 && g[0] === own;
+        rows.push(`<tr><td><code>${code(b, b + 1)}</code></td><td>${HEAT ? `<span class="t-heat" style="background:${heat(HEAT, HEAT.values[b], 0.85)}">${HEAT.values[b].toFixed(2)}</span>` : ''}</td>`
+          + `<td class="t-after"><code><i>${code(b - tried, b - found)}</i>${code(b - found, b)}</code></td>`
+          + `<td>${mine ? `<b>guessed</b> ${g[1]}%` : `<span class="t-muted">guessed</span> ${others.join(', ')}`}</td></tr>`);
+      }
+      const more = seg.e - seg.s > 12 ? `<div class="t-muted">and ${seg.e - seg.s - 12} more bytes</div>` : '';
+      return [`<table class="t-ctx"><tr><th>byte</th><th>bits</th><th>after</th><th>PPMd</th></tr>${rows.join('')}</table>${more}`];
+    },
+    // per context length: the page's bytes and what they cost
+    legend(l) {
+      const n = Array(l.max + 1).fill(0), bits = Array(l.max + 1).fill(0);
+      l.found.forEach((f, b) => { n[f]++; bits[f] += HEAT?.values[b] || 0; });
+      const most = Math.max(...n);
+      return `<table class="ctx"><tr><th title="the bytes before it that gave it away">length</th><th></th><th>bytes</th><th title="what they take in the file">packed</th><th>bits/byte</th></tr>`
+        + n.map((k, f) => (k ? `<tr><td>${f}</td><td><i style="width:${(100 * k / most).toFixed(1)}%;background:${this.colour(l, f, 0.85)}"></i></td><td>${k.toLocaleString()}</td><td>${(bits[f] / 8).toFixed(0)}</td><td>${(bits[f] / k).toFixed(2)}</td></tr>` : '')).join('') + '</table>';
+    },
+  },
 };
 
 function withAlpha(color, a) {
@@ -275,6 +322,10 @@ for (const l of LAYERS) LAYER_KINDS[l.kind]?.prepare?.(l);
 const known = LAYERS.filter((l) => LAYER_KINDS[l.kind]);
 // the heat map is a pane's colouring, not a layer to switch on
 const HEAT = known.find((l) => l.id === 'heat');
+// the page's bytes as a string of byte characters, and such bytes as they show: a line break and a
+// space visibly, a character's bytes by their numbers when they aren't whole
+const PAGE_BYTES = toBytes(PAGE);
+const shownBytes = (b) => fromBytes(b).replace(/ /g, '␣').replace(/\n/g, '↵').replace(/\ufffd/g, '·');
 const toggled = known.filter((l) => !l.transient && l !== HEAT);
 const visibleLayers = (pane) =>
   known
@@ -562,7 +613,7 @@ class Pane {
         ? `${esc(from[0].doc.label)}:${lineOf(from[0].doc, from[0].s)}${from[0].exact ? '' : ' (approximate)'}${from.length > 1 ? ` +${from.length - 1}` : ''}`
         : `${esc(reg.label)} · ${esc(reg.lang)}`;
       lines = [`<div class="t-head">${name ? `<span class="t-kind">${esc(name)}</span>` : ''}<span class="t-where">${where}</span></div>`];
-      // the Brotli heat first, then every other layer, whatever the pane draws: the drawn ones
+      // the heat first, then every other layer, whatever the pane draws: the drawn ones
       // first, then the rest
       const vis = visibleLayers(this.st);
       const rest = known.filter((l) => !vis.includes(l) && !(l.transient && !l.spans.length));
@@ -596,7 +647,7 @@ class Pane {
   }
 }
 
-// The selection's cost: its page bytes, and with the heat the bits Brotli spends on them.
+// The selection's cost: its page bytes, and with the heat the bits the packer spends on them.
 function selStats() {
   const bytes = SEL.ranges.reduce((a, [s, e]) => a + e - s, 0);
   const bits = HEAT ? SEL.ranges.reduce((a, [s, e]) => a + sumBits(s, e), 0) : null;
@@ -816,7 +867,7 @@ function header() {
   // the bootstrap's command line (cmd running PowerShell) in the syntax colours: strings,
   // variables, [types], commands, -parameters, numbers, the members called
   const shellColours = (code) => code.replace(
-    /('[^']*')|(\$\w+)|(\[[\w.]+\])|\b(cd|powershell|saps|gc|exit)\b|(\s-\w+)|(\b\d+\b)|(\.\w+)|([^\w\s'])|(\w+|\s+)/g,
+    /('[^']*')|(\$\w+)|(\[[\w.]+\])|\b(cd|powershell|saps|gc|exit|tar)\b|(\s-\w+)|(\b\d+\b)|(\.\w+)|([^\w\s'])|(\w+|\s+)/g,
     (m, str, v, type, kw, param, num, member, punct) => {
       const k = str ? 'str' : v ? 'attr' : type ? 'type' : kw ? 'kw' : param ? 'dir' : num ? 'num' : punct ? 'punct' : 'id';
       if (member) return `<span class="k-punct">.</span><span class="k-builtin">${esc(m.slice(1))}</span>`;
@@ -833,7 +884,7 @@ function header() {
   // after the bootstrap's command line: the compressed bytes, as faded bits under a label
   const tailBits = (tail) => {
     const bits = [...tail].slice(0, 64).map((c) => (c.charCodeAt(0) & 255).toString(2).padStart(8, '0')).join('');
-    return `<span class="t-tail"><span class="t-bits">${bits}</span><span class="t-tail-l"><span>Brotli compressed data</span></span></span>`;
+    return `<span class="t-tail"><span class="t-bits">${bits}</span><span class="t-tail-l"><span>${esc(D.packer)} compressed data</span></span></span>`;
   };
   const box = $('stats');
   box.innerHTML = D.stats.map((s) => `<span class="stat">${s.items.map((it, k) =>
@@ -1011,9 +1062,6 @@ const DICT = D.dictionary && (() => {
   return { words, len, transforms };
 })();
 const dictWord = (L, k) => DICT.words.substr(DICT.len[L].off + k * L, L);
-// text <-> its UTF-8 bytes as a string of byte characters
-const toBytes = (s) => Array.from(new TextEncoder().encode(s), (b) => String.fromCharCode(b)).join('');
-const fromBytes = (b) => new TextDecoder().decode(Uint8Array.from(b, (c) => c.charCodeAt(0)));
 // Brotli's upper casing of the character at `at`: [the word, the bytes it covers]
 function upperAt(w, at) {
   const c = w.charCodeAt(at);
@@ -1064,7 +1112,44 @@ function dictTip(t) {
   return html;
 }
 
+// A page packed with PPMd has no dictionary to search. In its place: what follows a text in the page,
+// which is all PPMd goes by.
+function followPanel() {
+  const input = $('dict'), out = $('dict-out');
+  $('dict-title').textContent = 'What followed';
+  input.placeholder = 'text: what comes after it in the page?';
+  hoverTip($('dict-info'), () => `<div class="t-head"><span class="t-kind">What followed</span></div><div class="t-row">PPMd predicts each byte from what followed the same few bytes earlier in the page. Type some code: every byte that comes after it, how often, and what it costs there. One that always follows is nearly free; many different ones cost bits each time.</div>`);
+  const show = () => {
+    const q = toBytes(input.value);
+    if (!q) { out.innerHTML = ''; return; }
+    const next = new Map();
+    let n = 0;
+    for (let at = PAGE_BYTES.indexOf(q); at >= 0; at = PAGE_BYTES.indexOf(q, at + 1)) {
+      const b = at + q.length;
+      n++;
+      if (b >= PAGE_BYTES.length) continue;
+      const x = next.get(PAGE_BYTES[b]) || { n: 0, bits: 0 };
+      x.n++;
+      x.bits += HEAT.values[b];
+      next.set(PAGE_BYTES[b], x);
+    }
+    const list = [...next].sort((a, b) => b[1].n - a[1].n || b[1].bits - a[1].bits);
+    const bits = list.reduce((a, x) => a + x[1].bits, 0);
+    out.innerHTML = `<div class="dict-h">${n ? `${n} time${n === 1 ? '' : 's'} in the page, then ${list.length === 1 ? 'always the same byte' : `${list.length} different bytes`}: ${(bits / 8).toFixed(1)} B in all` : 'Not in the page'}</div>`
+      + (n ? '<ul class="dict-l">' + list.slice(0, 60).map(([c, x]) => `<li><a href="#" data-find="${esc(fromBytes(q + c))}" title="find it in the page">${esc(shownBytes(c))}</a> <span class="t-muted">${x.n}× · ${(x.bits / x.n).toFixed(2)} bits each</span></li>`).join('') + '</ul>' : '');
+  };
+  input.oninput = show;
+}
+
 function dictPanel() {
+  $('dict-out').onclick = (e) => {
+    const a = e.target.closest('[data-find]');
+    if (!a) return;
+    e.preventDefault();
+    $('find').value = a.dataset.find;
+    $('find').dispatchEvent(new Event('input'));
+  };
+  if (D.packer === 'PPMd' && HEAT) { followPanel(); return; }
   if (!DICT) { $('dict-box').hidden = true; return; }
   const input = $('dict'), out = $('dict-out');
   const shown = (b) => esc(JSON.stringify(fromBytes(b)));
@@ -1091,13 +1176,6 @@ function dictPanel() {
       if (within.length) html.push('<ul class="dict-l">' + within.slice(0, 60).map(({ L, k }) => item(L, k, '')).join('') + (within.length > 60 ? `<li class="t-muted">and ${within.length - 60} more</li>` : '') + '</ul>');
       out.innerHTML = html.join('');
     }, 150);
-  };
-  out.onclick = (e) => {
-    const a = e.target.closest('[data-find]');
-    if (!a) return;
-    e.preventDefault();
-    $('find').value = a.dataset.find;
-    $('find').dispatchEvent(new Event('input'));
   };
 }
 

@@ -238,17 +238,31 @@ fn run(args: Args) {
             fail(&format!("--debug {d}: a search's, and no search"));
         }
     }
-    let mut unread = project.search.unread();
-    if project.server == compress::Bootstrap::Zip {
-        // (PPMd's cost of a page stops early too)
-        unread.retain(|u| *u != "search.early_stop");
-    }
-    if project.search.cost == SearchCost::Coded && project.experimental != ExperimentalConfig::default() {
+    // settings that change nothing in this build
+    let zip = project.server == compress::Bootstrap::Zip;
+    let cost = build::search_cost(&project);
+    let mut unread = SearchConfig { cost, ..project.search.clone() }.unread();
+    if cost == SearchCost::Coded && project.experimental != ExperimentalConfig::default() {
         unread.push("experimental");
     }
-    if !o.no_search && !unread.is_empty() {
+    if o.no_search {
+        unread.clear();
+    }
+    if zip {
+        // (PPMd's cost of a page stops early too)
+        unread.retain(|u| *u != "search.early_stop");
+        if project.search.cost != cost && !o.no_search {
+            unread.push("search.cost");
+        }
+        // (the _safe.cmd beside a ZIP is a Brotli one)
+        if project.brotli != compress::Encoder::default() && !project.safe {
+            unread.push("brotli");
+        }
+    }
+    if !unread.is_empty() {
         let (s, them) = if unread.len() == 1 { ("s", "it") } else { ("", "them") };
-        println!("Warning: {} change{s} nothing: only the search with search.cost brotli reads {them}", unread.join(", "));
+        let why = if zip { format!("output.server zip packs the page with PPMd, which doesn't read {them}") } else { format!("only the search with search.cost brotli reads {them}") };
+        println!("Warning: {} change{s} nothing: {why}", unread.join(", "));
     }
     let every = o.search.checkpoint_every;
     o.search = build::search_options(&project, o.resume.is_some());
@@ -256,7 +270,7 @@ fn run(args: Args) {
     o.search.stats = debug.iter().any(|d| d == "moves");
     o.profile_cost = debug.iter().any(|d| d == "profile");
     o.cost_cache = !debug.iter().any(|d| d == "no-cost-cache");
-    o.cost = project.search.cost;
+    o.cost = cost;
     o.walk_costs = debug.iter().any(|d| d == "walks");
     let quiet = args.flag("--quiet");
     o.search.progress = !quiet;
@@ -293,7 +307,7 @@ fn run(args: Args) {
     let encoder = project.brotli;
     ok(compress::set_encoder(encoder));
     compress::set_bootstrap(project.server);
-    if encoder != compress::Encoder::default() {
+    if encoder != compress::Encoder::default() && !zip {
         manchego::note!("Brotli: {encoder} (default: {})", compress::Encoder::default());
     }
     if !o.no_search || export_req.is_some() {

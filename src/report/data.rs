@@ -5,7 +5,7 @@
 //!   and names.
 //! - `lines.tsv`: every line of every source file with the stream bytes it costs.
 //! - `names.tsv`: the page's tokens grouped by text and original name: uses, cost, the share
-//!   Brotli codes as literals and the source lines.
+//!   Brotli codes as literals, or PPMd didn't guess, and the source lines.
 //!
 //! The costs are those of the viewer: the heat layer's bits per page byte; a source token gets
 //! the bits of the page bytes linked to it (shared evenly when a link covers several tokens), a
@@ -29,12 +29,19 @@ pub fn files(r: &Report) -> Vec<(String, String)> {
         r.layers.iter().find(|l| l.id == id).map_or_else(Vec::new, |l| match &l.data {
             LayerData::Spans { spans, .. } => spans.iter().map(|s| (s.start, s.end, s.label.clone())).collect(),
             LayerData::Names(spans) => spans.iter().map(|s| (s.start, s.end, s.original.clone())).collect(),
-            LayerData::Bytes { .. } => Vec::new(),
+            LayerData::Bytes { .. } | LayerData::Contexts(_) => Vec::new(),
         })
     };
     let names = spans("names");
-    let mut coded = spans("copies");
+    let ppmd = r.packer == super::Packer::Ppmd;
+    // what the packer has from before: Brotli's copies and dictionary words, PPMd's right guesses
+    let mut coded = spans(if ppmd { "guessed" } else { "copies" });
     coded.extend(spans("dict"));
+    let (share, share_of) = if ppmd {
+        ("missed", "the share of its bytes that weren't PPMd's likeliest guess")
+    } else {
+        ("literal", "the share of its bytes Brotli codes as literals rather than copies or dictionary words")
+    };
     coded.sort_by_key(|c| c.0);
 
     // per doc: its line starts, its tokens' bits (from the links), the page bytes linked
@@ -154,7 +161,7 @@ pub fn files(r: &Report) -> Vec<(String, String)> {
         }
         s
     };
-    let mut names_tsv = String::from("text\toriginal\tkind\tcount\tbytes\tavg_bits\tliteral_pct\tsources\n");
+    let mut names_tsv = format!("text\toriginal\tkind\tcount\tbytes\tavg_bits\t{share}_pct\tsources\n");
     for g in &groups {
         writeln!(
             names_tsv,
@@ -174,22 +181,41 @@ pub fn files(r: &Report) -> Vec<(String, String)> {
     // heat.md
     let total = bits(0, r.page.len()) / 8.0;
     let mut md = format!("# {}: where the bytes go\n\n", r.title);
-    md.push_str(
+    md.push_str(if ppmd {
+        "Costs are the bytes the page's bytes take in the file, packed with PPMd (the heat map of the report): \
+         each is predicted from the few before it, by what followed them earlier in the page. "
+    } else {
         "Costs are the stream bytes the page's symbols take, without the stream's descriptions of its codes \
-         (the heat map of the report). \
+         (the heat map of the report). "
+    });
+    write!(
+        md,
+        "\
          A source line costs what the page bytes linked to its tokens cost; the links come from matching \
          the page's tokens to the files' (approximate where marked). Files here:\n\n\
          - `lines.tsv`: file, line, bytes, text: every line of every source file.\n\
          - `names.tsv`: the page's tokens grouped by text and original name, costliest first: text, original, \
-         kind, count, bytes (stream bytes in all), avg_bits (per use), literal_pct (the share of its bytes \
-         Brotli codes as literals rather than copies or dictionary words), sources (file:line).\n\
-         - `debug.html`: the page before minification; `ref_debug.html`: the shaders only parsed and printed.\n\n",
-    );
+         kind, count, bytes (stream bytes in all), avg_bits (per use), {share}_pct ({share_of}), sources (file:line).\n\
+         - `debug.html`: the page before minification; `ref_debug.html`: the shaders only parsed and printed.\n\n"
+    )
+    .unwrap();
     md.push_str("## Totals\n\n");
     for s in &r.stats {
         writeln!(md, "- {} ({})", s.text(), s.note).unwrap();
     }
     writeln!(md, "- heat total: {total:.0} B").unwrap();
+
+    // PPMd: the page's bytes by how many of the bytes before them gave them away
+    if let Some(steps) = r.layers.iter().find_map(|l| if let LayerData::Contexts(s) = &l.data { Some(s) } else { None }) {
+        md.push_str("\n## By context length\n\nHow many of the bytes before it gave each byte away; new: the model hadn't seen it after the longest context it knew.\n\n| length | page bytes | new | stream bytes | bits per byte |\n|---:|---:|---:|---:|---:|\n");
+        for n in 0..=steps.iter().map(|s| s.found).max().unwrap_or(0) {
+            let of: Vec<_> = steps.iter().filter(|s| s.found == n).collect();
+            let b: f64 = of.iter().map(|s| f64::from(s.bits())).sum();
+            if !of.is_empty() {
+                writeln!(md, "| {n} | {} | {} | {:.0} | {:.2} |", of.len(), of.iter().filter(|s| s.escapes > 0).count(), b / 8.0, b / of.len() as f64).unwrap();
+            }
+        }
+    }
 
     md.push_str("\n## By region\n\n| region | page bytes | stream bytes | bits per byte |\n|---|---:|---:|---:|\n");
     for g in &r.regions {
@@ -214,7 +240,7 @@ pub fn files(r: &Report) -> Vec<(String, String)> {
     }
 
     let punct: f64 = groups.iter().filter(|g| g.kind == Kind::Punct).map(|g| g.bits).sum::<f64>() / 8.0;
-    writeln!(md, "\n## Costliest names and literals (top {TOP})\n\nPunctuation is left out here (it is in names.tsv): {punct:.0} B in all.\n\n| text | original | uses | bytes | bits per use | literal % | from |\n|---|---|---:|---:|---:|---:|---|").unwrap();
+    writeln!(md, "\n## Costliest names and literals (top {TOP})\n\nPunctuation is left out here (it is in names.tsv): {punct:.0} B in all.\n\n| text | original | uses | bytes | bits per use | {share} % | from |\n|---|---|---:|---:|---:|---:|---|").unwrap();
     for g in groups.iter().filter(|g| g.kind != Kind::Punct).take(TOP) {
         writeln!(
             md,

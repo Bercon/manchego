@@ -96,7 +96,7 @@ A checkpoint holds a state as its difference from the search's start. The start 
 
 For measuring the search, not for normal builds. Comma-separated:
 - `moves`: each move kind's statistics at the end of the search (tries, acceptances, improvements);
-- `profile`: times each step of the candidates (clone, mutate, print, page, cache, Brotli) and prints the profile;
+- `profile`: times each step of the candidates (clone, mutate, print, page, cache, Brotli or PPMd) and prints the profile;
 - `history`: writes `data/history.csv`, the search's best and current cost over steps and seconds, for plotting and for `tools/search_bench.py`. `data/search.svg` plots the same for every searched build;
 - `no-cost-cache`: compresses every candidate, also pages already costed. The cache returns exactly Brotli's sizes (keyed by a 128-bit hash of the page), so the search is the same without it, only slower. For checking the cache.
 - `walks`: prints every walk's final cost in bits (its best, before the polish) on a line `Walk costs (bits): ...`, and its steps on a line `Walk steps: ...`, also with `--quiet`. For `tools/arms_bench.py`, which runs paired arms of an experiment (fresh or resumed builds, blocks of seeds) and reports the best walk's total, the mean walk's total and the sign split against a baseline arm.
@@ -168,23 +168,23 @@ Default empty: the same as `output.name`. The intro's name as people read it, wi
 
 ### `output.bootstrap`
 
-Default `cmd`. The entry. The `.cmd` is the Brotli page behind a short command, which [`output.server`](#outputserver) picks. Double-clicked it closes its console by itself. Started from a cmd prompt, a header that ends in `exit` closes that window too (`http`'s, and the TCP ones over 8191 bytes). The search's sizes are always the `.cmd`'s.
+Default `cmd`. The entry. The `.cmd` is the compressed page behind a short command, which [`output.server`](#outputserver) picks. Double-clicked it closes its console by itself. Started from a cmd prompt, a header that ends in `exit` closes that window too (`http`'s, and the TCP ones over 8191 bytes). The search's sizes are always the `.cmd`'s.
 
 - **`cmd`**: the self-extracting `<name>.cmd`.
 - **`cmd_safe`**: also `<name>_safe.cmd`, a backup of the same page behind the 317-byte header of [`output.server: safe`](#outputserver), whatever `output.server` is. It works in any browser, from any folder and with port 9999 taken, and it returns to the console it was started from. It is 182 bytes bigger than the `tcp` entry, so the build warns if it is over the budget. A build without it deletes an old `_safe.cmd`, which would no longer match.
-- **`none`**: the entry is `<name>.html.br`, the Brotli stream with no command line. Its empty leading metadata block is left out and the rest moved 7 bits down, which saves the last byte 7 times in 8 (the build decodes it to check). Use it when the compo's rules allow the compressed page itself as the entry, served with `Content-Encoding: br`: it is about 135 bytes smaller than the `.cmd`. The budget is checked against it, and a build deletes the other kind of entry left from an earlier one. Beside it the build writes `<name>_launch.cmd`, which serves the `.br` the way the `.cmd` serves itself, with `Content-Type: text/html` added, so it runs without a web server; it is not part of the entry or the budget. The search's sizes stay the `.cmd`'s, which differ from the `.br`'s by a constant (give or take that last byte).
+- **`none`**: the entry is `<name>.html.br`, the Brotli stream with no command line (so not with `output.server: zip`). Its empty leading metadata block is left out and the rest moved 7 bits down, which saves the last byte 7 times in 8 (the build decodes it to check). Use it when the compo's rules allow the compressed page itself as the entry, served with `Content-Encoding: br`: it is about 135 bytes smaller than the `.cmd`. The budget is checked against it, and a build deletes the other kind of entry left from an earlier one. Beside it the build writes `<name>_launch.cmd`, which serves the `.br` the way the `.cmd` serves itself, with `Content-Type: text/html` added, so it runs without a web server; it is not part of the entry or the budget. The search's sizes stay the `.cmd`'s, which differ from the `.br`'s by a constant (give or take that last byte).
 
 ### `output.server`
 
-Default `tcp`. How the `.cmd` serves itself to the browser. [BOOTSTRAP.md](BOOTSTRAP.md#comparing-the-methods) explains each method and compares how robust they are.
+Default `tcp`. How the `.cmd` gets its page to the browser, and with `zip` also what compresses it. [BOOTSTRAP.md](BOOTSTRAP.md#comparing-the-methods) explains each method and compares how robust they are.
 
 - **`tcp`**: 135 bytes, or 142 when the `.cmd` is over 8191 bytes. Chrome and Edge. The file is an HTTP response as well as a batch file, and PowerShell sends it over a raw TCP socket on `[::1]:8` with `SendFile`. The Brotli stream goes without its empty metadata block, about a byte less. The console shows an error line, which is harmless. Firefox shows the file as text.
 - **`tcp_firefox`**: 142 bytes, or 149 when the `.cmd` is over 8191 bytes. Chrome, Edge and Firefox. The same, with a status line (`:HTTP/1.0 2`) that Firefox accepts too.
 - **`http`**: 201 bytes, any browser. HttpListener on `http://[::1]:9999/` serves the file, with the command hidden in the Brotli stream's leading metadata block. The HTTP is standard, the server reads the request, and it answers only a complete one. About 65 bytes more than `tcp`.
 - **`safe`**: 317 bytes, any browser. For a file that should keep working for years, or on any machine: [nothing in it](BOOTSTRAP.md#the-safe-bootstrap) relies on undocumented behaviour or on browsers being lenient. HttpListener serves the page on `http://localhost:9999/`, or the next free port if that is taken, with its type and character set. Folders with an apostrophe or square brackets in their path work too, and it returns to the console it was started from. 182 bytes more than `tcp`.
-- **`zip`**: 48 bytes, any browser. Experimental. No server and no PowerShell: the `.cmd` is a ZIP file too, Windows' own `tar.exe` unpacks the page from it to `.htm` in the same folder, and the default browser opens that. The page is packed with PPMd instead of Brotli, and the search fits it to that; `search.cost` and `brotli` have no effect. It leaves `.htm` behind, needs a folder it can write to and a recent `tar.exe`, and [more](BOOTSTRAP.md#the-zip-bootstrap). The header is 61 bytes for a page whose checksum doesn't suit the short one: with `--no-search`, and over 8191 bytes.
+- **`zip`**: 48 bytes, any browser. No server and no PowerShell: the `.cmd` is a ZIP file too, Windows' own `tar.exe` unpacks the page from it to `.htm` in the same folder, and the default browser opens that. The page is packed with [PPMd](PPMD.md) instead of Brotli, and the search and the report go by that. `search.cost`, `search.polish`, `search.mildest_ascent` and `brotli` change nothing (the build warns; `brotli` still serves the backup of `cmd_safe`). It leaves `.htm` behind, needs a folder it can write to and Windows 11's `tar.exe`, and [more](BOOTSTRAP.md#the-zip-bootstrap). The header is 61 bytes when the `.cmd` is over 8191 bytes, or when no page near the best has a checksum that suits the short one.
 
-Compos usually run intros in Chrome or Edge, which are faster and support WebGPU better. Pick `tcp_firefox` when the intro must also run in Firefox, `http` when the compo machine's browser is unknown, and `safe` when the bytes don't matter.
+Compos usually run intros in Chrome or Edge, which are faster and support WebGPU better. Pick `tcp_firefox` when the intro must also run in Firefox, `http` when the compo machine's browser is unknown, and `safe` when the bytes don't matter. `zip` is the smallest at 1 KB. At 4 KB try both `tcp` and `zip` for the release, if the compo allows a file written beside the intro.
 
 ## source
 
@@ -431,7 +431,7 @@ Ctrl+C during the search stops every walk; the build then polishes and writes th
 
 ### `search.cost`
 
-Default `coded`. What a candidate page costs:
+Default `coded`. What a candidate page costs (with [`output.server: zip`](#outputserver) always its bits [packed with PPMd](PPMD.md#the-search)):
 
 - `coded`: the bits of its final coding. The written file isn't the stream Brotli's own encoder makes but a smaller one, looked for at the end ([BROTLI.md](BROTLI.md#the-written-files-own-coding)). Each state of the search keeps the coding of its page, and a candidate's is its parent's, carried over. That is several times faster than a Brotli call and closer to the written file.
 - `brotli`: a Brotli call at quality 11 per candidate, the search of earlier versions: independent DLAS walks (diversified late acceptance search, history 5), as in [pakettic](https://github.com/vsariola/pakettic), then the polish of the smallest. The written file still gets its final coding.

@@ -424,7 +424,8 @@ impl Default for SearchConfig {
 }
 
 impl SearchConfig {
-    /// The settings given here that only the search at Brotli's cost reads, with that search off.
+    /// The settings given here that only the search at Brotli's cost reads, with that search off
+    /// (as it is for a ZIP: build::search_cost).
     pub fn unread(&self) -> Vec<&'static str> {
         let d = SearchConfig::default();
         let given = [

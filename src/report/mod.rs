@@ -10,7 +10,8 @@
 //!   stats    labelled numbers for the header (sizes, the search's settings)
 //!   layers   anything else, as one of a few generic kinds the viewer knows how to draw:
 //!            names (the source's name of a short name, align.rs), spans (labelled ranges, may
-//!            overlap: dictionary words, matches), bytes (a number per byte: heat maps)
+//!            overlap: dictionary words, matches), bytes (a number per byte: heat maps), contexts
+//!            (how PPMd predicted each byte)
 //!
 //! A new visualization adds a layer (Report::add_layer) and, only for a new kind of drawing, a
 //! renderer in viewer.js's LAYER_KINDS. intro.rs makes the build's report.
@@ -174,6 +175,25 @@ pub enum LayerData {
     /// a value per page byte (NaN: none), drawn as a heat map from `min` to `max`; diverging: a
     /// scale with its middle at zero (gains and losses)
     Bytes { unit: String, values: Vec<f32>, diverging: bool },
+    /// PPMd's prediction of each page byte: a table of them in the tooltip, a summary by context
+    /// length in the legend, drawn as a tint by that length
+    Contexts(Vec<crate::ppmd::Step>),
+}
+
+/// What packed the page: the viewer's words, and whether it has Brotli's dictionary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Packer {
+    Brotli,
+    Ppmd,
+}
+
+impl Packer {
+    pub fn name(self) -> &'static str {
+        match self {
+            Packer::Brotli => "Brotli",
+            Packer::Ppmd => "PPMd",
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -237,6 +257,7 @@ pub struct ProjectInfo {
 #[derive(Clone, Debug)]
 pub struct Report {
     pub title: String,
+    pub packer: Packer,
     pub page: String,
     pub tokens: Vec<Token>,
     pub regions: Vec<Region>,
@@ -273,7 +294,7 @@ impl Report {
             notes.push("Some of the page wasn't lexed (a report bug): it shows as plain text.".into());
         }
         layout::layout(page, &mut tokens, &regions);
-        Report { title: title.into(), page: page.into(), tokens, regions, stats: Vec::new(), notes, layers: Vec::new(), docs: Vec::new(), project: None, links: Vec::new(), coverage: Vec::new() }
+        Report { title: title.into(), packer: Packer::Brotli, page: page.into(), tokens, regions, stats: Vec::new(), notes, layers: Vec::new(), docs: Vec::new(), project: None, links: Vec::new(), coverage: Vec::new() }
     }
 
     /// Adds a source file as a document, lexed as `lang`; its id.
@@ -312,8 +333,12 @@ impl Report {
 
     pub fn add_layer(&mut self, layer: Layer) {
         assert!(!self.layers.iter().any(|l| l.id == layer.id), "report layer '{}' twice", layer.id);
-        if let LayerData::Bytes { values, .. } = &layer.data {
-            assert_eq!(values.len(), self.page.len(), "report layer '{}': one value per page byte", layer.id);
+        if let Some(n) = match &layer.data {
+            LayerData::Bytes { values, .. } => Some(values.len()),
+            LayerData::Contexts(steps) => Some(steps.len()),
+            _ => None,
+        } {
+            assert_eq!(n, self.page.len(), "report layer '{}': one value per page byte", layer.id);
         }
         self.layers.push(layer);
     }
@@ -364,6 +389,14 @@ impl Report {
                         // NaN isn't JSON
                         "values": values.iter().map(|&v| if v.is_finite() { json!(round(v)) } else { Value::Null }).collect::<Vec<_>>(),
                     }),
+                    LayerData::Contexts(steps) => json!({
+                        "kind": "contexts",
+                        "found": steps.iter().map(|s| s.found).collect::<Vec<_>>(),
+                        // the rest per byte with escapes: [byte, tried, escapes, their bits]
+                        "escaped": steps.iter().enumerate().filter(|(_, s)| s.escapes > 0 || s.tried != s.found).map(|(i, s)| json!([i, s.tried, s.escapes, round(s.escape_bits)])).collect::<Vec<_>>(),
+                        // [byte, percent, byte, percent...] those of 1% and up, the first always
+                        "guesses": steps.iter().map(|s| s.guesses.iter().enumerate().filter(|(k, g)| *k == 0 || g.1 >= 0.01).flat_map(|(_, g)| [json!(g.0), json!((g.1 * 100.0).round() as u8)]).collect::<Vec<_>>()).collect::<Vec<_>>(),
+                    }),
                 };
                 v.as_object_mut().unwrap().extend(data.as_object().unwrap().clone());
                 v
@@ -388,8 +421,9 @@ impl Report {
             .collect();
         let project = self.project.as_ref().map(|p| json!({"config": p.config, "command": p.command, "commit": p.commit, "packer": p.packer}));
         json!({
-            "version": 4,
-            "dictionary": dictionary(),
+            "version": 5,
+            "packer": self.packer.name(),
+            "dictionary": (self.packer == Packer::Brotli).then(dictionary),
             "project": project,
             "coverage": self.coverage.iter().map(|(l, n, m)| json!([l, n, m])).collect::<Vec<_>>(),
             "docs": docs,

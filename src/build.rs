@@ -70,12 +70,12 @@ pub struct Output {
     pub templated: Vec<(String, Vec<u8>)>,
     /// data/: the heat map and the source map as text (report::data)
     pub data: Vec<(String, String)>,
-    /// <name>_uncompressed.html: exactly the bytes Brotli compresses, so it is what the entry unpacks to
+    /// <name>_uncompressed.html: exactly the bytes compressed, so it is what the entry unpacks to
     pub page: Vec<u8>,
     pub debug_page: String,
     /// the shaders parsed and printed only, for checking that the passes keep the output
     pub ref_debug_page: String,
-    /// the intro as shipped: <name>.cmd (the stream behind the bootstrap), or with no bootstrap
+    /// the intro as shipped: <name>.cmd (the packed page behind the bootstrap), or with no bootstrap
     /// <name>.html.br (the stream alone, compress::plain_stream)
     pub entry: Vec<u8>,
     /// the entry's file name ending: ".cmd" or ".html.br"
@@ -569,6 +569,11 @@ fn git_commit(dir: &std::path::Path) -> Option<String> {
     Some(if dirty { format!("{hash}-dirty") } else { hash })
 }
 
+/// What a candidate costs: search.cost, but for a ZIP, whose one coding there is costs its bits.
+pub fn search_cost(project: &Project) -> SearchCost {
+    if project.server == compress::Bootstrap::Zip { SearchCost::Coded } else { project.search.cost }
+}
+
 /// The search's options from the project's search: and experimental: sections (the command
 /// line's overrides in them).
 pub fn search_options(project: &Project, resumed: bool) -> SearchOptions {
@@ -577,7 +582,7 @@ pub fn search_options(project: &Project, resumed: bool) -> SearchOptions {
     if let Some(t) = s.threads {
         o.threads = t;
     }
-    let (queue, steps, auto_queue) = match (s.cost, s.queue) {
+    let (queue, steps, auto_queue) = match (search_cost(project), s.queue) {
         // a walk a thread: many short walks and few long ones end level (docs/EXPERIMENTS.md)
         (SearchCost::Coded, Queue::Auto) => (1, s.steps, None),
         _ => s.queue.resolve(s.steps, !resumed),
@@ -646,13 +651,54 @@ pub fn script_site_kinds(search_off: &[String]) -> Result<Vec<crate::annotations
 
 /// The whole build of `project`.
 pub fn build(project: &Project, o: &Options) -> Result<Output> {
-    let p = prepare(project, o)?;
+    let mut p = prepare(project, o)?;
     if o.no_search {
+        if project.server == compress::Bootstrap::Zip {
+            end_line(&mut p, o)?;
+        }
         return finish_build(project, o, p, None);
     }
-    let Prepared { src, sources, program, rename, clone_names, state } = p;
+    let Prepared { src, sources, program, rename, clone_names, state, .. } = p;
     let (state, searched) = search(state, &src, rename, clone_names, o)?;
-    finish_build(project, o, Prepared { src, sources, program, rename, clone_names, state }, Some(searched))
+    finish_build(project, o, Prepared { src, sources, program, rename, clone_names, state, aliases: None }, Some(searched))
+}
+
+/// Without a search: a page near the state's that gets a ZIP .cmd's short header, as
+/// search::coded's end_line finds for a searched one: 1 page in 256 has the CRC for it, so a few
+/// random moves are tried until some do, and the smallest is taken if it is smaller.
+fn end_line(p: &mut Prepared, o: &Options) -> Result<()> {
+    const TRIES: u64 = 1 << 12;
+    let page_of = |s: &SearchState, aliases: Option<&Aliases>| -> Result<(Vec<u8>, Aliases)> {
+        let mut s = s.clone();
+        let (_, code, uniforms) = finish(&mut s, p.rename)?;
+        let aliases = aliases.map_or_else(|| best_aliases(&p.src, &code, &uniforms), |a| Ok(a.clone()))?;
+        let page = build_page_with(&p.src, &code, false, &aliases, JsNames::AsWritten, &uniforms, Some(&s.page_choices))?.1;
+        Ok((compress::page_bytes(&page), aliases))
+    };
+    let (page, aliases) = page_of(&p.state, None)?;
+    let (file, header) = crate::zip::cmd(&page)?;
+    if header == crate::zip::HEADER {
+        return Ok(());
+    }
+    let seeds: Vec<u64> = (0..TRIES).collect();
+    let tried = crate::search::optimizer::par_map(&seeds, o.search.threads, |&i| {
+        let mut rand = crate::rng::Rng::new((i + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        let mut s = p.state.clone();
+        for _ in 0..=i % 8 {
+            s.mutate(&mut rand);
+        }
+        // (a page that doesn't build is one try less)
+        let page = page_of(&s, Some(&aliases)).ok().filter(|(page, _)| crate::zip::ends_line(page))?.0;
+        Some((crate::zip::bits_cost(&page), s, page))
+    });
+    let mut tried: Vec<_> = tried.into_iter().flatten().collect();
+    tried.sort_by_key(|t| t.0);
+    let short = tried.into_iter().find_map(|(_, s, page)| crate::zip::cmd(&page).ok().filter(|c| c.1 == crate::zip::HEADER && c.0.len() < file.len()).map(|c| (s, c.0.len())));
+    if let Some((state, size)) = short {
+        crate::note!("ZIP: a page with the short header, {size} bytes instead of {}", file.len());
+        (p.state, p.aliases) = (state, Some(aliases));
+    }
+    Ok(())
 }
 
 /// A build up to its search: the sources through the shader passes to the search's start state.
@@ -664,6 +710,8 @@ pub struct Prepared {
     pub rename: bool,
     pub clone_names: bool,
     pub state: SearchState,
+    /// the alias choice to take without a search; None: the best for the page
+    aliases: Option<Aliases>,
 }
 
 /// The settings of the search's moves from the project: the short name release, the local
@@ -746,12 +794,12 @@ pub fn prepare(project: &Project, o: &Options) -> Result<Prepared> {
             state.a.terms.len()
         );
     }
-    Ok(Prepared { src, sources, program, rename, clone_names, state })
+    Ok(Prepared { src, sources, program, rename, clone_names, state, aliases: None })
 }
 
 /// The build's outputs from the searched (or unsearched) state.
 pub fn finish_build(project: &Project, o: &Options, p: Prepared, searched: Option<Searched>) -> Result<Output> {
-    let Prepared { src, sources, program, rename, mut state, .. } = p;
+    let Prepared { src, sources, program, rename, mut state, aliases, .. } = p;
     // data/, the pages
     let (pretty, code, uniforms) = finish(&mut state, rename)?;
     let ext = if program.lang == Lang::Wgsl { "wgsl" } else { "glsl" };
@@ -766,7 +814,7 @@ pub fn finish_build(project: &Project, o: &Options, p: Prepared, searched: Optio
     }
     let (aliases, names) = match &searched {
         Some(s) => (s.aliases.clone(), s.names.clone()),
-        None => (best_aliases(&src, &code, &uniforms)?, Vec::new()),
+        None => (aliases.map_or_else(|| best_aliases(&src, &code, &uniforms), Ok)?, Vec::new()),
     };
     let how = if names.is_empty() { JsNames::AsWritten } else { JsNames::Given(&names) };
     let (js, page) = build_page_with(&src, &code, false, &aliases, how, &uniforms, Some(&state.page_choices))?;
@@ -794,15 +842,15 @@ pub fn finish_build(project: &Project, o: &Options, p: Prepared, searched: Optio
     let effort = crate::recode::Effort::after(searched.as_ref().map_or(0, |s| s.history.last().unwrap().0));
     let server = project.server;
     let zip = server == compress::Bootstrap::Zip;
-    // (a ZIP's report shows the page's Brotli stream: the heat map reads no PPMd)
-    let stream = if zip && !project.safe && bootstrapped {
-        compress::smallest_stream(&compress::page_bytes(&page))
+    // the page's Brotli stream: a ZIP has none, but for the backup beside it
+    let stream = if zip && !project.safe {
+        Vec::new()
     } else {
         compress::compress_page(&page, (bootstrapped && !zip).then_some(server), searched.as_ref().and_then(|s| s.coding.as_ref()), effort)?
     };
     let (cmd, header) = if zip { crate::zip::cmd(&compress::page_bytes(&page))? } else { server.write(&stream)? };
     if zip && header != crate::zip::HEADER {
-        report.push(format!("ZIP: a {header}-byte header instead of {}, as this page's CRC doesn't end cmd's line (the search looks for a page whose does)", crate::zip::HEADER));
+        report.push(format!("ZIP: a {header}-byte header instead of {}, as the page or its CRC doesn't suit the short one", crate::zip::HEADER));
     }
     let safe_cmd = if project.safe { Some(compress::Bootstrap::Safe.write(&stream)?.0) } else { None };
     let (entry, entry_ext) = if bootstrapped { (cmd.clone(), ".cmd") } else { (compress::plain_stream(&stream), ".html.br") };
@@ -817,7 +865,9 @@ pub fn finish_build(project: &Project, o: &Options, p: Prepared, searched: Optio
     };
     let part_names: Vec<String> = project.parts.iter().map(|p| p.name.clone()).collect();
     let payload = String::from_utf8(compress::page_bytes(&page)).map_err(|e| e.to_string())?;
-    let heat = crate::heat::heat(payload.as_bytes(), &stream);
+    let heat = if zip { None } else { crate::heat::heat(payload.as_bytes(), &stream) };
+    let trace = zip.then(|| crate::heat::trace(payload.as_bytes(), &cmd[header..]));
+    let packed = if zip { cmd.len() - header } else { stream.len() };
     let files = report_files(project, if program.lang == Lang::Wgsl { crate::report::Lang::Wgsl } else { crate::report::Lang::Glsl })?;
     let intro = crate::report::intro::Intro {
         title: &project.title,
@@ -832,7 +882,7 @@ pub fn finish_build(project: &Project, o: &Options, p: Prepared, searched: Optio
         uniforms: &uniforms,
         choices: &state.page_choices,
         files: &files,
-        heat: heat.as_ref(),
+        packed: trace.as_ref().map_or(crate::report::intro::Packed::Brotli(heat.as_ref()), crate::report::intro::Packed::Ppmd),
     };
     let mut rep = crate::report::intro::intro_report(&intro)?;
     // what a rebuild needs: the files (in the report), the command and the commit
@@ -852,13 +902,21 @@ pub fn finish_build(project: &Project, o: &Options, p: Prepared, searched: Optio
     let budget = StatItem::new(format!("{} B", left.abs()), if left >= 0 { "under budget" } else { "over budget" }).tone(if left >= 0 { "good" } else { "bad" });
     let entry_name = format!("{}{entry_ext}", project.name);
     if bootstrapped {
-        let packed = if zip { "PPMd data" } else { "Brotli stream" };
+        let what = if zip { "PPMd data" } else { "Brotli stream" };
         rep.stat_box(
             vec![StatItem::new(format!("{} B", cmd.len()), ".cmd"), budget],
-            &format!("{entry_name}, the intro: the {packed} behind the bootstrap; budget {} B", project.budget),
+            &format!("{entry_name}, the intro: the {what} behind the bootstrap; budget {} B", project.budget),
         );
         // a TCP header's lone CR is a line break to the browser, and here
-        let line = String::from_utf8_lossy(&cmd[..header]).trim_end().replace('\r', "\n");
+        // (the ZIP's: cmd's line, then the rest of the header as an editor shows binary)
+        let line = if zip {
+            let end = cmd.iter().position(|&b| b == b'\n').unwrap_or(header);
+            let shown = |b: &[u8]| crate::report::binary_text(b);
+            let words: Vec<String> = cmd[..end].split(|&b| b == b' ').map(shown).collect();
+            format!("{}\n{}", words.join(" "), shown(&cmd[(end + 1).min(header)..header]))
+        } else {
+            String::from_utf8_lossy(&cmd[..header]).trim_end().replace('\r', "\n")
+        };
         let text = match server {
             compress::Bootstrap::Http => format!(
                 "The .cmd's first line, run by cmd when the file is opened.\n\
@@ -877,11 +935,19 @@ pub fn finish_build(project: &Project, o: &Options, p: Prepared, searched: Optio
                  - `exit/b` ends the batch file before the compressed page, and returns to the console it was started from.\n\
                  - `output.server: tcp` takes 135 bytes instead of {header}."
             ),
-            compress::Bootstrap::Zip => "The .cmd is a ZIP file as well, and cmd runs its first line when it is opened.\n\
+            compress::Bootstrap::Zip => format!(
+                "The .cmd is a ZIP file as well, and cmd runs its first line when it is opened.\n\
                  - `PK00` makes tar.exe look for a ZIP in it, and is no command: cmd prints an error and goes on.\n\
                  - Windows' own `tar x` unpacks the one file in this very file, the page packed with PPMd, to `.htm` beside it.\n\
-                 - `.htm` opens it in the default browser."
-                .to_string(),
+                 - `PK` and the bytes after it are the ZIP's header of that file. `b` in it is the compression method, 98: PPMd.\n\
+                 - `.htm` opens the page in the default browser.\n\
+                 - {}",
+                if header == crate::zip::HEADER {
+                    "cmd's line ends in the page's CRC, whose first byte is a line break: the build looked for a page that has such a CRC."
+                } else {
+                    "`exit/b` and a line break end cmd's part before the ZIP's, for a page whose CRC doesn't do it: 13 bytes more."
+                }
+            ),
             tcp => {
                 let exits = line.contains("&exit");
                 let first = line.split("powershell").next().unwrap_or("");
@@ -916,8 +982,11 @@ pub fn finish_build(project: &Project, o: &Options, p: Prepared, searched: Optio
             tail: crate::report::binary_text(&cmd[header..(header + 180).min(cmd.len())]),
         };
         rep.stat_box(
-            vec![StatItem::new(format!("{} B", cmd.len() - header), if zip { "PPMd" } else { "Brotli" }), StatItem::new(format!("{header} B"), "bootstrap").info(info)],
-            "the .cmd's two parts: the compressed page and the command line that serves it to the browser",
+            vec![StatItem::new(format!("{} B", cmd.len() - header), rep.packer.name()), StatItem::new(format!("{header} B"), "bootstrap").info(info)],
+            &match &trace {
+                Some(t) => format!("the .cmd's two parts: the page packed with PPMd, which predicts each byte from the up to {} before it (order {}, the best of 2 to 16), and the command line with the ZIP's header", t.order, t.order),
+                None => "the .cmd's two parts: the compressed page and the command line that serves it to the browser".to_string(),
+            },
         );
     } else {
         rep.stat_box(
@@ -928,9 +997,9 @@ pub fn finish_build(project: &Project, o: &Options, p: Prepared, searched: Optio
     rep.stat_box(
         vec![
             StatItem::new(format!("{} B", payload.len()), "uncompressed"),
-            StatItem::new(format!("{:.2}", payload.len() as f64 / stream.len().max(1) as f64), "ratio"),
+            StatItem::new(format!("{:.2}", payload.len() as f64 / packed.max(1) as f64), "ratio"),
         ],
-        &format!("{}_uncompressed.html: what Brotli compresses and the browser runs; the ratio: its bytes per byte of the Brotli stream", project.name),
+        &format!("{}_uncompressed.html: what {} compresses and the browser runs; the ratio: its bytes per byte packed", project.name, rep.packer.name()),
     );
     let report_page = rep.to_html();
     let data = crate::report::data::files(&rep);

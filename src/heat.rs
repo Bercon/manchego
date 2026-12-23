@@ -4,6 +4,9 @@
 //! - a literal: its code's length
 //! - a copy or dictionary word: its insert-and-copy symbol, its distance symbol, and the extra
 //!   bits of both, spread evenly over the bytes it makes.
+//!
+//! A page packed with PPMd (`output.server: zip`) has a `Trace` in its place: every byte is coded by
+//! itself, and all the bits are the bytes'.
 
 use crate::recode;
 
@@ -59,6 +62,22 @@ impl Heat {
     }
 }
 
+/// How PPMd codes a page in a ZIP .cmd.
+#[derive(Clone, Debug)]
+pub struct Trace {
+    pub order: usize,
+    /// one per page byte
+    pub steps: Vec<crate::ppmd::Step>,
+    /// the PPMd data's length: the steps' bits, 2 bytes of parameters and 4 or 5 to end it
+    pub data_bytes: usize,
+}
+
+/// The trace of `page` at the order its PPMd `data` has.
+pub fn trace(page: &[u8], data: &[u8]) -> Trace {
+    let order = usize::from(data[0] & 15) + 1;
+    Trace { order, steps: crate::ppmd::trace(page, order), data_bytes: data.len() }
+}
+
 /// The heat of `data` (compress::page_bytes) in its `stream`; None if the stream isn't of the
 /// form ours have.
 pub fn heat(data: &[u8], stream: &[u8]) -> Option<Heat> {
@@ -93,6 +112,17 @@ pub fn heat(data: &[u8], stream: &[u8]) -> Option<Heat> {
 mod tests {
     use super::*;
     use crate::compress::{self, Mode};
+
+    /// The trace's bits are the PPMd data but its parameters and end.
+    #[test]
+    fn trace_is_the_zip_data() {
+        for page in compress::test_pages() {
+            let (cmd, header) = crate::zip::cmd(&page).unwrap();
+            let t = trace(&page, &cmd[header..]);
+            let bytes = t.steps.iter().map(|s| f64::from(s.bits())).sum::<f64>() / 8.0;
+            assert!((4.0..9.0).contains(&(t.data_bytes as f64 - bytes)), "{bytes} of {}", t.data_bytes);
+        }
+    }
 
     #[test]
     fn heat_is_most_of_the_stream() {

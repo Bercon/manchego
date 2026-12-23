@@ -1,14 +1,14 @@
 # <img src="assets/logo/manchego-128.webp" width="48" height="42" alt=""> Manchego
 
-A size-optimizing packer for WebGL 1, WebGL 2 and WebGPU intros. It takes an intro's HTML page, its JavaScript and its shaders and writes the smallest self-extracting file it can find: a Brotli-compressed page behind a one-line Windows `.cmd` bootstrap. Made for 1 and 4 KB intros, where every byte counts and a few minutes (or hours) of search are well spent. This works in three stages:
+A size-optimizing packer for WebGL 1, WebGL 2 and WebGPU intros. It takes an intro's HTML page, its JavaScript and its shaders and writes the smallest self-extracting file it can find: the page, compressed with Brotli or PPMd, behind a one-line Windows `.cmd` bootstrap. Made for 1 and 4 KB intros, where every byte counts and a few minutes (or hours) of search are well spent. This works in three stages:
 
 1. **Minification.** Comments, whitespace and dead code are removed: unused functions and variables, branches that can never run, code after `return`. Constants are folded, functions called once are inlined, and the HTML, JavaScript and shaders are minified.
-2. **Search the whole page against Brotli.** Shorter source isn't always smaller once compressed: a repeated pattern can cost less than a unique shorter one. So the remaining choices are made together across the HTML, the script and every shader, each measured by what the entire page compresses to:
+2. **Search the whole page against the compressor.** Shorter source isn't always smaller once compressed: a repeated pattern can cost less than a unique shorter one. So the remaining choices are made together across the HTML, the script and every shader, each measured by what the entire page compresses to:
    - The names of variables, functions and fields, shared between the script and the shaders
    - The order of declarations and of independent statements
    - Which functions and variables to inline when they're used more than once
    - Alternative ways to write an expression, swizzle letters and WebGL method aliases
-3. **Report.** Each build writes `<name>_report.html`, which shows where the bytes go: the packed page coloured by the bits Brotli spends on each byte, its copies and dictionary words, each piece linked back to your source files. It shows what compresses well and what is worth rewriting.
+3. **Report.** Each build writes `<name>_report.html`, which shows where the bytes go: the packed page coloured by the bits the compressor spends on each byte, what it copied or guessed, each piece linked back to your source files. It shows what compresses well and what is worth rewriting.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"lineColor": "#8a8a8a", "dropShadow": "drop-shadow(0 2px 3px rgba(0,0,0,0.3))", "useGradient": false}, "flowchart": {"wrappingWidth": 400}}}%%
@@ -17,7 +17,7 @@ flowchart LR
         HMIN("<b>Simple minification</b>")
         JMIN("<b>Advanced minification</b>")
         SMIN("<b>Advanced minification</b>")
-        OPT("<b>Unified optimization &amp;<br>Brotli compression</b>")
+        OPT("<b>Unified optimization &amp;<br>compression</b>")
         HMIN & JMIN & SMIN --> OPT
     end
     HTML("<b>HTML</b>") --> HMIN
@@ -51,7 +51,7 @@ cargo run --release -- examples/minimal
 
 This produces four main outputs to `examples/minimal/build/` (see them online: [run it](https://bercon.github.io/manchego/minimal/minimal_uncompressed.html), [its report](https://bercon.github.io/manchego/minimal/minimal_report.html)):
 * `minimal.cmd` - The final entry, double-click it on Windows and the intro opens in the default browser.
-* `minimal_uncompressed.html` - The page without Brotli compression and bootstrap. Drag'n'drop to browser.
+* `minimal_uncompressed.html` - The page without compression and bootstrap. Drag'n'drop to browser.
 * `minimal_report.html` - The uncompressed page with interactive visualizations showing how it is compressed.
 * `data/*` - Debug pages, the intermediate files, the heat map as text, etc.
 
@@ -61,9 +61,11 @@ How the `.cmd` file works (details in [docs/BOOTSTRAP.md](docs/BOOTSTRAP.md)):
 * It then sends the `.cmd` file itself, which is an HTTP response holding the Brotli-compressed page.
 * The browser decompresses the page and displays it.
 
+With `output.server: zip` the `.cmd` is a ZIP file as well: Windows' own `tar` unpacks the page from it to `.htm` beside it, and that opens in the default browser. See [Compression](#compression) for when that is smaller.
+
 Optionally you can skip the bootstrapping and just get the `.html.br` file that can be served via web server or bundled launcher.
 
-The `<name>_report.html` is an interactive view into how the compression works. You can see how many **bits** each character takes after Brotli compression, pretty print the minified output, map everything back to original source code, search the Brotli dictionary, and more! This is your number one tool when trying to find out what is eating all the bytes.
+The `<name>_report.html` is an interactive view into how the compression works. You can see how many **bits** each character takes after compression, pretty print the minified output, map everything back to original source code, search the Brotli dictionary or what PPMd has seen follow a text, and more! This is your number one tool when trying to find out what is eating all the bytes.
 
 To configure how Manchego builds your intro, you'll need a `manchego.yaml` configuration file. [manchego.template.yaml](manchego.template.yaml) has most options explained. The `minimal` example has a simpler one that's enough to get started: [examples/minimal/manchego.yaml](examples/minimal/manchego.yaml).
 
@@ -82,6 +84,8 @@ Annotations, comments such as `/*@REORDER*/` or `/*@NAME x*/` (other tools call 
 ## Compression
 
 The page is compressed with Brotli, which browsers decode natively. Quality 11 is Brotli's maximum, and Manchego goes past it: it takes the encoder's stream apart and searches for a smaller way to say the same page, and the size search measures every candidate page that way. Details in [docs/BROTLI.md](docs/BROTLI.md).
+
+`output.server: zip` packs the page with PPMd instead, which `tar.exe` in Windows 11 can unpack, and the search fits the page to that. PPMd packs a little worse, but the header is 48 bytes instead of 135. In the benchmarks the ZIP is 5 to 8% smaller for 1 KB intros, and about even for 4 KB ones, where it depends on the intro: build both for a release and keep the smaller. It writes the unpacked page beside the intro, so check that the compo allows that. Details in [docs/PPMD.md](docs/PPMD.md).
 
 
 ## Export
@@ -117,8 +121,8 @@ Every example is built by GitHub Actions on each change and published at **[berc
 - With matrices in a shader, the search swaps the operands of `*` only where it knows both aren't matrices.
 - A `for` condition keeps its operand order (`i<8`, never `8>i`): GLSL ES 1.00 allows only `index op constant` there, and Firefox rejects the swapped form ("'for' : Invalid condition") while Chrome accepts it.
 - WebGPU: extension syntax isn't parsed (directives such as `enable f16;` are kept as written, and `f16` types and `1h` literals parse), no `entryPoint` names in the script (all entry points share one generated name), no type inference (so no typed folds, and `var x = e;` without a type doesn't merge in `reuse`), no type-spelling choice (`vec3f` / `vec3<f32>` print as written), no JS or CSS reordering. The build doesn't validate the WGSL; test the page in a browser with WebGPU.
-- The `.cmd` bootstrap is for Windows (cmd and PowerShell). `<name>_uncompressed.html` is the plain page for other platforms.
-- The default `.cmd` (`output.server: tcp`) runs in Chrome and Edge. `tcp_firefox` adds Firefox for 7 bytes, `http` works in any browser, and `safe` relies on nothing undocumented, for 182 bytes ([BOOTSTRAP.md](docs/BOOTSTRAP.md#comparing-the-methods)).
+- The `.cmd` bootstrap is for Windows (cmd with PowerShell, or with `tar.exe` for `zip`). `<name>_uncompressed.html` is the plain page for other platforms.
+- The default `.cmd` (`output.server: tcp`) runs in Chrome and Edge. `tcp_firefox` adds Firefox for 7 bytes, `http` and `zip` work in any browser, and `safe` relies on nothing undocumented, for 182 bytes. `zip` needs Windows 11 and a folder it can write to ([BOOTSTRAP.md](docs/BOOTSTRAP.md#comparing-the-methods)).
 
 
 ## Documentation
@@ -127,7 +131,7 @@ Every example is built by GitHub Actions on each change and published at **[berc
 * [docs/ANNOTATIONS.md](docs/ANNOTATIONS.md): the annotations in the sources.
 * [docs/WRITING_INTROS.md](docs/WRITING_INTROS.md): what the sources may contain, per API, and the conventions Manchego relies on.
 * [docs/INTERNALS.md](docs/INTERNALS.md): the build step by step, its outputs, the report, the code and the tests.
-* [docs/BOOTSTRAP.md](docs/BOOTSTRAP.md) and [docs/BROTLI.md](docs/BROTLI.md): the `.cmd` file and the compression.
+* [docs/BOOTSTRAP.md](docs/BOOTSTRAP.md), [docs/BROTLI.md](docs/BROTLI.md) and [docs/PPMD.md](docs/PPMD.md): the `.cmd` file and its two compressors.
 * [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md): what was measured and didn't pan out. [docs/FUTURE.md](docs/FUTURE.md): what's left to try.
 * [docs/REFERENCES.md](docs/REFERENCES.md): the papers and specifications behind it.
 

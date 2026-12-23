@@ -43,21 +43,22 @@ output:
     # The intro's name as people read it, shown in the report; empty: the file name.
     title: ""
 
-    # The entry: cmd, the self-extracting <name>.cmd (the Brotli page behind a one-line Windows
+    # The entry: cmd, the self-extracting <name>.cmd (the packed page behind a one-line Windows
     # bootstrap); cmd_safe, also <name>_safe.cmd, a backup of the same page behind server: safe's
     # header (317 bytes), which returns to the console it was started from; none, the Brotli
     # stream alone as <name>.html.br, for a compo that takes the compressed page as the entry and
     # serves it with Content-Encoding: br.
     bootstrap: "cmd"
 
-    # How the .cmd serves itself: tcp, a raw TCP socket on [::1]:8 that sends the file as an HTTP
+    # How the .cmd gets its page to the browser: tcp, a raw TCP socket on [::1]:8 that sends the file as an HTTP
     # response (135 bytes; Chrome and Edge); tcp_firefox, the same with a status line Firefox takes
     # too (142 bytes); both 7 more over 8191 bytes; http, HttpListener on [::1]:9999 with the command
     # hidden in a Brotli metadata block (201 bytes; any browser); safe, HttpListener with nothing
     # undocumented, for a file that should still run in years (317 bytes; any browser, any folder,
-    # the next port if 9999 is taken); zip, experimental, no server: Windows' tar.exe unpacks the page
-    # from the file to .htm beside it, which the default browser opens (48 bytes, and PPMd instead of
-    # Brotli). The search's sizes are this .cmd's. docs/BOOTSTRAP.md compares them.
+    # the next port if 9999 is taken); zip, no server: Windows 11's tar.exe unpacks the page from the
+    # file to .htm beside it, which the default browser opens (48 bytes; any browser). zip packs with
+    # PPMd instead of Brotli: smaller at 1 KB, about even at 4 KB (docs/PPMD.md). The search's sizes
+    # are this .cmd's. docs/BOOTSTRAP.md compares them.
     server: "tcp"
 
 # What the build may assume about the intro's code: getting one wrong breaks the intro.
@@ -168,7 +169,7 @@ opt:
 
 # How hard Brotli's quality 11 searches, for the search's costs and the written file alike (the
 # fork in vendor/brotli). Stock rust-brotli is 2, 5, 100; the defaults search harder and are
-# slower per step.
+# slower per step. output.server zip packs with PPMd and doesn't read these.
 brotli:
     # The optimal parse's passes, each with costs from the one before.
     zopfli_passes: 3

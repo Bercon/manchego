@@ -1,6 +1,6 @@
 # The bootstrap
 
-The intro Manchego writes is one `.cmd` file. Double-clicked, it starts PowerShell, which serves that very file to the browser as a Brotli-compressed page. `output.server` picks how:
+The intro Manchego writes is one `.cmd` file. Double-clicked, it starts PowerShell, which serves that very file to the browser as a Brotli-compressed page, or, with `zip`, has Windows' `tar.exe` unpack the page from it. `output.server` picks how:
 
 | `output.server` | Header | Browsers | How |
 |---|---|---|---|
@@ -8,7 +8,7 @@ The intro Manchego writes is one `.cmd` file. Double-clicked, it starts PowerShe
 | `tcp_firefox` | 142 bytes ([149](#when-the-page-doesnt-fit) over 8191 bytes) | Chrome, Edge, Firefox | The same, with a status line that Firefox also accepts. |
 | `http` | 201 bytes | any | The file is a Brotli stream. The command hides in its leading metadata block. PowerShell's HttpListener serves it. |
 | `safe` | 317 bytes | any | One plain batch line in front of the Brotli stream. PowerShell's HttpListener serves what follows the line. [Nothing in it is undocumented](#the-safe-bootstrap). |
-| `zip` (experimental) | 48 bytes ([61](#the-zip-bootstrap) for some pages) | any | No server. The file is also a ZIP file: Windows' `tar.exe` unpacks the page to `.htm`, which the default browser opens. Packed with PPMd instead of Brotli. |
+| `zip` | 48 bytes ([61](#the-zip-bootstrap) over 8191 bytes) | any | No server. The file is also a ZIP file: Windows' `tar.exe` unpacks the page to `.htm`, which the default browser opens. Packed with [PPMd](PPMD.md) instead of Brotli. |
 
 Compos usually run intros in Chrome or Edge: they are faster and support WebGPU better. So the default is the smallest header that works there. The TCP files also carry the Brotli stream without its empty metadata block, so they come out about 65 bytes smaller than `http` (58 for `tcp_firefox`). The search's sizes are those of the `.cmd` `output.server` picks. `output.bootstrap: cmd_safe` also writes `<name>_safe.cmd`, a backup with the header of `safe`, whichever one the entry has.
 
@@ -364,16 +364,16 @@ A header with only documented features takes 229 bytes. The other 88 are for mac
 
 ## The ZIP bootstrap
 
-`output.server: zip`, experimental: the `.cmd` is also a ZIP file. Windows' own `tar.exe` unpacks the page from it to a file called `.htm`, and cmd opens that in the default browser. No PowerShell, no server and no port.
+`output.server: zip`: the `.cmd` is also a ZIP file. Windows' own `tar.exe` unpacks the page from it to a file called `.htm`, and cmd opens that in the default browser. No PowerShell, no server and no port.
 
 ```
 PK00&tar x<%0&PK␃␄0000b&.htm[CRC32][packed size][size]␄␀␀␀.htm<the page, packed with PPMd>
 ```
 
 - libarchive, which `tar.exe` is built on, takes `PK00` for the start of a ZIP and looks ahead for the first file's header, `PK␃␄`. cmd runs `tar` from in between, and `.htm` from the header's date field. `b` is the compression method, 98, PPMd.
-- **The CRC's first byte has to be an LF**, to end cmd's line. 1 page in 256 has such a CRC, so the search ends by trying small changes to its best page until some do. That costs a few bits (2 on `kornell_box` and `incendium`).
+- **The CRC's first byte has to be an LF**, to end cmd's line. 1 page in 256 has such a CRC, so the search ends by trying small changes to its best page until some do, and a `--no-search` build does the same to its one page. That costs a few bits (2 on `kornell_box` and `incendium`).
 - **cmd also runs the file's last 5 bytes**, as it goes back to the line's end by counting up to a NUL. The build makes sure they hold none of `&|<>%` and no line break. It has a choice there: many values end the PPMd code. The file may have no line break pair and be 8191 bytes at most, for the same reason as [the TCP one](#when-the-page-doesnt-fit).
-- **Any other page gets 61 bytes**: `PK00&tar x<%0&.htm&exit/b`, a line break, and then the ZIP's part. That is every page of a `--no-search` build that isn't lucky, so its size is 13 bytes above what the search starts from.
+- **Any other page gets 61 bytes**: `PK00&tar x<%0&.htm&exit/b`, a line break, and then the ZIP's part. That is one over 8191 bytes, or one with so little to change that no page near it has the CRC. All ten examples get the 48 bytes, searched or not.
 - The page needs no tag to be taken for HTML, as the file is called `.htm`, so a leading `<html>` is left out.
 
 [The benchmark](EXPERIMENTS.md#a-zip-packed-with-ppmd-december-2026): 5 to 8% smaller than `tcp` for the examples of 1 KB or less. At 4 KB it depends on the intro: after equally long searches, three of the seven are smaller, one is the same size and three are bigger, by −184 to +63 bytes. For a final entry, try both.

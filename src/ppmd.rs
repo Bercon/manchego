@@ -847,6 +847,28 @@ impl<N: Number> Model<N> {
         self.min = next;
     }
 
+    /// The length of the context the next byte is coded in first, and of the one that has it.
+    fn lengths(&self, symbol: u8) -> (u8, u8) {
+        let mut chain = vec![self.min];
+        while let Some(&c) = chain.last().filter(|&&c| c != 0) {
+            chain.push(self.up(c));
+        }
+        let longest = chain.len() - 1;
+        let at = chain.iter().position(|&c| self.symbols_of(c).0.iter().any(|s| s.0 == symbol)).expect("the shortest has all");
+        (longest as u8, (longest - at) as u8)
+    }
+
+    /// A context's symbols with their frequencies, and the total with the escape's.
+    fn symbols_of(&self, c: u32) -> (Vec<(u8, f32)>, f32) {
+        let ctx = self.ctx(c);
+        if ctx.last == 0 {
+            return (vec![(ctx.total as u8, 1.0)], 1.0);
+        }
+        let first = ctx.stats.get() as usize * 2;
+        let all = self.symbols[first..first + usize::from(ctx.last) + 1].iter().map(|s| (s.symbol, s.freq.into())).collect();
+        (all, ctx.total.into())
+    }
+
     /// The bits of `data` at this order, without the stream's constant bytes.
     pub fn bits(&mut self, data: &[u8], order: usize) -> f64 {
         self.start(order);
@@ -862,6 +884,73 @@ impl<N: Number> Model<N> {
 pub fn bits(data: &[u8], order: usize) -> f64 {
     std::thread_local!(static MODEL: std::cell::RefCell<Model<u32>> = std::cell::RefCell::default());
     MODEL.with_borrow_mut(|m| m.bits(data, order))
+}
+
+/// How the model coded one byte of a page (`trace`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Step {
+    /// the bits of its escapes, and its own
+    pub escape_bits: f32,
+    pub own_bits: f32,
+    /// how many bytes before it the model went by at first, and in the context that had it (0: by
+    /// none, from the frequencies of all the bytes)
+    pub tried: u8,
+    pub found: u8,
+    /// the contexts coded to not have it
+    pub escapes: u8,
+    /// what the first context has, likeliest first, at most 3: a byte and its probability
+    pub guesses: Vec<(u8, f32)>,
+}
+
+impl Step {
+    pub fn bits(&self) -> f32 {
+        self.escape_bits + self.own_bits
+    }
+}
+
+/// The intervals of one byte: the escapes' and its own.
+struct Intervals<'a> {
+    bits: Bits<'a>,
+    /// (bits, start and size of a context with one symbol, out of 1 << 14)
+    all: Vec<(f64, Option<(u32, u32)>)>,
+}
+
+impl Coder for Intervals<'_> {
+    const STARTS: bool = false;
+    fn code(&mut self, start: u32, size: u32, total: u32) {
+        let before = self.bits.bits;
+        self.bits.code(start, size, total);
+        self.all.push((self.bits.bits - before, None));
+    }
+    fn code_binary(&mut self, start: u32, size: u32) {
+        let before = self.bits.bits;
+        self.bits.code_binary(start, size);
+        self.all.push((self.bits.bits - before, Some((start, size))));
+    }
+}
+
+/// How each byte of `data` is coded at this order, for the report. The bits add up to `bits`.
+pub fn trace(data: &[u8], order: usize) -> Vec<Step> {
+    let mut model = Model::<u32>::default();
+    model.start(order);
+    let mut coder = Intervals { bits: Bits { log2: &tables().log2, bits: 0.0 }, all: Vec::new() };
+    data.iter()
+        .map(|&b| {
+            let (tried, found) = model.lengths(b);
+            let (mut guesses, total) = model.symbols_of(model.min);
+            coder.all.clear();
+            model.code(Some(b), &mut coder);
+            let (own, escapes) = coder.all.split_last().expect("a byte is coded");
+            // a context with one symbol has its probability from elsewhere
+            let one = coder.all[0].1.map(|(start, size)| if escapes.is_empty() { size } else { start });
+            for g in &mut guesses {
+                g.1 = one.map_or(g.1 / total, |p| p as f32 / (1 << 14) as f32);
+            }
+            guesses.sort_by(|a, b| b.1.total_cmp(&a.1));
+            guesses.truncate(3);
+            Step { escape_bits: escapes.iter().map(|e| e.0).sum::<f64>() as f32, own_bits: own.0 as f32, tried, found, escapes: escapes.len() as u8, guesses }
+        })
+        .collect()
 }
 
 /// A page's size, kept for the sizes of the pages made from it (Packer).
@@ -1113,6 +1202,28 @@ mod tests {
         }
         for p in test_pages() {
             println!("{} bytes: {:.3} ms, {:.3} with the wide numbers", p.len(), time::<u16>(&p), time::<u32>(&p));
+        }
+    }
+
+    /// The trace's bits are the page's, and what it says of a byte agrees with the page: a byte
+    /// found after `found` bytes has followed them before. (It may have followed more of them: the
+    /// model has a longer context only from the second time on.)
+    #[test]
+    fn trace_adds_up() {
+        for p in test_pages() {
+            let order = best_order(&p);
+            let steps = trace(&p, order);
+            assert_eq!(steps.len(), p.len());
+            let sum: f64 = steps.iter().map(|s| f64::from(s.bits())).sum();
+            assert!((sum - bits(&p, order)).abs() < 0.01, "{sum}");
+            let followed = |i: usize, n: usize| (n..i).any(|j| p[j - n..=j] == p[i - n..=i]);
+            for (i, s) in steps.iter().enumerate() {
+                let (tried, found) = (usize::from(s.tried), usize::from(s.found));
+                assert!(found <= tried && tried <= order && tried <= i);
+                assert_eq!(s.escapes == 0, found == tried || s.escape_bits == 0.0, "{s:?}");
+                assert!(found == 0 || followed(i, found), "byte {i}: {s:?}");
+                assert!(!s.guesses.is_empty() && s.guesses.iter().all(|g| g.1 > 0.0 && g.1 < 1.0), "{s:?}");
+            }
         }
     }
 

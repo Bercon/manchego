@@ -12,7 +12,7 @@ use crate::page::{build_page_with, readable_script, Aliases, JsNames, PageSource
 pub struct Intro<'a> {
     pub title: &'a str,
     pub src: &'a PageSources,
-    /// the payload: <name>_uncompressed.html, the bytes Brotli compresses (compress::page_bytes of the page)
+    /// the payload: <name>_uncompressed.html, the bytes packed (compress::page_bytes of the page)
     pub page: &'a str,
     /// the shader parts' names and code as in the page (common first)
     pub parts: &'a [String],
@@ -27,8 +27,14 @@ pub struct Intro<'a> {
     pub choices: &'a [Vec<usize>],
     /// the project's source files, as documents
     pub files: &'a [SourceFile],
-    /// the written stream's heat
-    pub heat: Option<&'a crate::heat::Heat>,
+    pub packed: Packed<'a>,
+}
+
+/// How the page is packed, for the layers.
+pub enum Packed<'a> {
+    /// the written stream's heat; None: it couldn't be read back
+    Brotli(Option<&'a crate::heat::Heat>),
+    Ppmd(&'a crate::heat::Trace),
 }
 
 /// A source file for the report.
@@ -95,6 +101,57 @@ fn heat_layers(report: &mut Report, heat: &crate::heat::Heat) {
         description: format!("{} words from Brotli's built-in dictionary.", words.len()),
         visible: false,
         data: LayerData::Spans { color: "#c792ea".into(), spans: words },
+    });
+}
+
+/// PPMd's layers: bits per byte, the bytes it guessed, those it hadn't seen after their context, and
+/// each byte's prediction.
+fn trace_layers(report: &mut Report, t: &crate::heat::Trace) {
+    let page = report.page.clone().into_bytes();
+    let bits = |f: &dyn Fn(usize) -> bool| -> f64 { t.steps.iter().enumerate().filter(|(i, _)| f(*i)).map(|(_, s)| f64::from(s.bits())).sum() };
+    let guessed = |i: usize| t.steps[i].guesses[0].0 == page[i];
+    let total = bits(&|_| true);
+    report.add_layer(Layer {
+        id: "heat".into(),
+        title: "PPMd heat".into(),
+        description: format!("The bits PPMd spends on each byte: {:.0} B in all; the rest of the {} B is its two parameters and its end.", total / 8.0, t.data_bytes),
+        visible: false,
+        data: LayerData::Bytes { unit: "bits".into(), values: t.steps.iter().map(|s| s.bits()).collect(), diverging: false },
+    });
+    // runs of bytes guessed right (no labels: the contexts' table in the tooltip says it)
+    let mut runs: Vec<Span> = Vec::new();
+    let mut at = 0;
+    while at < page.len() {
+        let end = (at..page.len()).find(|&i| !guessed(i)).unwrap_or(page.len());
+        if end > at {
+            runs.push(Span { start: at, end, label: String::new() });
+        }
+        at = end + 1;
+    }
+    let n = (0..page.len()).filter(|&i| guessed(i)).count();
+    report.add_layer(Layer {
+        id: "guessed".into(),
+        title: "Guessed right".into(),
+        description: format!("{n} of {} bytes ({:.0}%) were what the model found likeliest: {:.0} B in all.", page.len(), 100.0 * n as f64 / page.len().max(1) as f64, bits(&guessed) / 8.0),
+        visible: false,
+        data: LayerData::Spans { color: "#4fb3ff".into(), spans: runs },
+    });
+    let new = |i: usize| t.steps[i].escapes > 0;
+    let spans: Vec<Span> = (0..page.len()).filter(|&i| new(i)).map(|i| Span { start: i, end: i + 1, label: String::new() }).collect();
+    let escape_bits: f64 = t.steps.iter().map(|s| f64::from(s.escape_bits)).sum();
+    report.add_layer(Layer {
+        id: "new".into(),
+        title: "New after its context".into(),
+        description: format!("{} bytes the model hadn't seen after the bytes before them: {:.0} B in all, {:.0} B of it to say so.", spans.len(), bits(&new) / 8.0, escape_bits / 8.0),
+        visible: false,
+        data: LayerData::Spans { color: "#c792ea".into(), spans },
+    });
+    report.add_layer(Layer {
+        id: "contexts".into(),
+        title: "Context length".into(),
+        description: format!("How many of the bytes before it gave each byte away, up to {} (the order). Longer is cheaper.", t.order),
+        visible: false,
+        data: LayerData::Contexts(t.steps.clone()),
     });
 }
 
@@ -394,11 +451,13 @@ pub fn intro_report(i: &Intro) -> Result<Report> {
         visible: true,
         data: LayerData::Names(names),
     });
-    if let Some(h) = i.heat {
-        if h.bits.len() == report.page.len() {
-            heat_layers(&mut report, h);
-        } else {
-            report.notes.push("The heat map is left out: its page isn't the report's.".into());
+    match i.packed {
+        Packed::Brotli(Some(h)) if h.bits.len() == report.page.len() => heat_layers(&mut report, h),
+        Packed::Brotli(Some(_)) => report.notes.push("The heat map is left out: its page isn't the report's.".into()),
+        Packed::Brotli(None) => {}
+        Packed::Ppmd(t) => {
+            report.packer = super::Packer::Ppmd;
+            trace_layers(&mut report, t);
         }
     }
     for f in i.files {

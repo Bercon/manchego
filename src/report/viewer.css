@@ -205,6 +205,17 @@ body.dragging, body.dragging * { cursor: col-resize !important; user-select: non
 .tip .t-tail-l { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
 .tip .t-tail-l span { font: 600 12px system-ui, sans-serif; color: var(--accent); background: var(--bg); padding: 1px 8px; border-radius: 4px; }
 
+/* PPMd's contexts: a byte's prediction in the tooltip, the lengths in the panel */
+.tip .t-ctx { border-collapse: collapse; font-size: 12px; }
+.tip .t-ctx th { text-align: left; font-weight: 400; color: var(--muted); }
+.tip .t-ctx td, .tip .t-ctx th { padding: 0 10px 1px 0; vertical-align: baseline; white-space: nowrap; }
+.tip .t-ctx code { font: 12px var(--mono); }
+.tip .t-ctx .t-after { text-align: right; } .tip .t-ctx .t-after i { font-style: normal; opacity: .4; }
+.ctx { width: 100%; margin-top: 6px; border-collapse: collapse; font: 11px var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; }
+.ctx th { font-weight: 400; text-align: right; padding-left: 8px; } .ctx td { text-align: right; padding: 1px 0 1px 8px; }
+.ctx td:first-child, .ctx th:first-child { text-align: left; padding-left: 0; }
+.ctx td:nth-child(2) { width: 34%; } .ctx i { display: block; height: 8px; border-radius: 2px; min-width: 1px; }
+
 /* the dictionary search */
 .dict-h { margin: 8px 0 2px; font-size: 12px; font-weight: 600; }
 .dict-l { margin: 0; padding-left: 16px; font: 12px var(--mono); max-height: 220px; overflow: auto; }
