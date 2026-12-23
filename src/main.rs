@@ -241,7 +241,7 @@ fn run(args: Args) {
     // settings that change nothing in this build
     let zip = project.server == compress::Bootstrap::Zip;
     let cost = build::search_cost(&project);
-    let mut unread = SearchConfig { cost, ..project.search.clone() }.unread();
+    let mut unread = SearchConfig { cost, ..project.search }.unread();
     if cost == SearchCost::Coded && project.experimental != ExperimentalConfig::default() {
         unread.push("experimental");
     }

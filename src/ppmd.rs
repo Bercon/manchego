@@ -629,7 +629,7 @@ impl<N: Number> Model<N> {
             ctx.last = (left - 1) as u8;
             if left == 1 {
                 let s = stats[0];
-                let f = (2 * u32::from(s.freq) + escape - 1) / escape;
+                let f = (2 * u32::from(s.freq)).div_ceil(escape);
                 ctx.total = u16::from(s.symbol) | (f.min(MAX_FREQ / 3) as u16) << 8;
                 ctx.stats = s.successor;
                 ctx.flags = (flags & 0x10) + high;
@@ -998,7 +998,7 @@ struct Base<N: Number> {
 
 fn common_start(a: &[u8], b: &[u8]) -> usize {
     let n = a.len().min(b.len());
-    let blocks = a.chunks_exact(64).zip(b.chunks_exact(64)).take_while(|(x, y)| x == y).count() * 64;
+    let blocks = a.as_chunks::<64>().0.iter().zip(b.as_chunks::<64>().0).take_while(|(x, y)| x == y).count() * 64;
     blocks + a[blocks..n].iter().zip(&b[blocks..n]).take_while(|(x, y)| x == y).count()
 }
 
@@ -1091,7 +1091,7 @@ impl<N: Number> Variants<N> {
         });
         let mut coder = Bits { log2: &tables().log2, bits: self.bits[from] };
         for (i, &c) in data.iter().enumerate().skip(from) {
-            if i >= changed + STEP && (n - i) % STEP == 0 {
+            if i >= changed + STEP && (n - i).is_multiple_of(STEP) {
                 let p = parent.expect("a common end");
                 let estimate = p.bits + coder.bits - p.to_end[(n - i) / STEP];
                 if estimate > limit {
@@ -1132,7 +1132,7 @@ pub fn encode(data: &[u8], order: usize, wanted: impl Fn(&[u8]) -> bool) -> Vec<
     model.code(None, &mut coder);
     // the model takes 7/8 of its memory, the text the rest
     let megabytes = (model.units * 12).div_ceil((1 << 20) / 8 * 7 - 4096).max(model.text.len().div_ceil((1 << 20) / 8 - 4096)).clamp(1, 256);
-    let parameters = (order - 1 | (megabytes - 1) << 4) as u16;
+    let parameters = ((order - 1) | ((megabytes - 1) << 4)) as u16;
     coder.out[..2].copy_from_slice(&parameters.to_le_bytes());
     let (low, high) = (u64::from(coder.low), u64::from(coder.low) + u64::from(coder.range));
     let have = coder.out.len();
@@ -1236,7 +1236,7 @@ mod tests {
         for page in test_pages() {
             let order = 2 + rand.below(15);
             let mut p = Packer::default();
-            let mut now = std::sync::Arc::new(p.pack(page.clone(), order, None, f64::INFINITY).unwrap());
+            let mut now = std::sync::Arc::new(p.pack(page, order, None, f64::INFINITY).unwrap());
             for turn in 0..120 {
                 let mut d = now.data.clone();
                 for _ in 0..1 + rand.below(3) {

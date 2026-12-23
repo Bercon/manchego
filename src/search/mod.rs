@@ -222,7 +222,7 @@ impl PageCost {
 
 impl PageCost {
     /// The cost of a ZIP .cmd's page, from the packed page of the state it was made from.
-    fn packed_cost(&self, state: &mut SearchState, data: Vec<u8>, order: usize, bound: f64) -> usize {
+    fn packed_cost(state: &mut SearchState, data: Vec<u8>, order: usize, bound: f64) -> usize {
         std::thread_local!(static PACKER: std::cell::RefCell<crate::ppmd::Packer> = std::cell::RefCell::default());
         let parent = state.packed.take();
         match PACKER.with_borrow_mut(|p| p.pack(data, order, parent.as_ref(), bound - crate::zip::FIXED)) {
@@ -244,7 +244,7 @@ impl PageCost {
         let bound = STOP_BOUND.with(Cell::get);
         let order = self.order.load(Ordering::Relaxed);
         if order != 0 {
-            return time(Step::Brotli, || self.packed_cost(state, data, order, bound));
+            return time(Step::Brotli, || Self::packed_cost(state, data, order, bound));
         }
         let zip = compress::bootstrap_in_use() == compress::Bootstrap::Zip;
         let brotli = || match (self.bits, &self.modes[..]) {
@@ -343,9 +343,9 @@ mod tests {
             all
         };
         let (before, groups) = (locals(&state), state.local_groups.len());
-        let ms: Vec<_> = state.pair_moves().into_iter().filter(|m| matches!(m.0, state::PairKind::LocalGroups | state::PairKind::LocalMove)).collect();
+        let ms = state.pair_moves().into_iter().filter(|m| matches!(m.0, state::PairKind::LocalGroups | state::PairKind::LocalMove));
         // the moves of a group's only local to another group
-        let (last, swaps): (Vec<_>, Vec<_>) = ms.into_iter().partition(|m| matches!(m.0, state::PairKind::LocalMove));
+        let (last, swaps): (Vec<_>, Vec<_>) = ms.partition(|m| matches!(m.0, state::PairKind::LocalMove));
         for (kind, i, j) in last.into_iter().rev().filter(|m| m.2 != usize::MAX) {
             if state.local_groups.get(i / 64).is_some_and(|g| g.len() == 1) {
                 state.swap_pair(kind, i, j);
