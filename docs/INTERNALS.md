@@ -122,7 +122,7 @@ The names come from aligning each region's tokens with a print of the same code 
 | `src/compress.rs` | Brotli (rust-brotli, driven directly with a per-thread pool of the encoder's tables that skips the clearing the encoder doesn't need, byte-identical to the stock writer), the encoder setting (`brotli:`) and the bootstraps |
 | `src/recode/` | the written file's own coding: a stream read into its choices (`read`), its exact size and the stream (`mod`, `codes`), the changes that make it smaller (`state`, `search`), and a coding carried over to an edited page (`follow`) |
 | `vendor/brotli` | rust-brotli 9.1.5 with more encoder parameters, and faster for the same streams (`vendor/brotli/MANCHEGO.md`) |
-| `src/ppmd.rs` | PPMd variant I, the compressor of `output.server: zip`: a page's size at an order, and its stream |
+| `src/ppmd.rs` | PPMd variant I, the compressor of `output.server: zip`: a page's size at an order, for a variant of a page from its first change on (`Packer`), and its stream |
 | `src/zip.rs` | the ZIP `.cmd`: its two headers, the CRC, and the cost of a page in one |
 | `src/heat.rs` | the bits the written stream spends on each byte of the page, read from the stream, and its HTML view |
 | `src/plot.rs` | `data/search.svg` |

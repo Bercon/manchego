@@ -597,39 +597,71 @@ Measured and left out:
 ### A ZIP packed with PPMd (December 2026)
 
 `output.server: zip` ([BOOTSTRAP.md](BOOTSTRAP.md#the-zip-bootstrap)) has a header 87 bytes shorter
-than `tcp`'s, but PPMd in place of Brotli, the best compressor Windows' own `tar.exe` unpacks (the
-ten pages without a search: Brotli's final coding 27,356 bytes, PPMd 28,116, LZMA 29,353, Deflate
-30,242, zstd 30,366). A page has one PPMd coding per order, so only the page can be made to fit it.
-The search does that with the walks of `search.cost: coded` at PPMd's exact size, summed up from the
-model's probabilities (`src/ppmd.rs`, 1 ms for a 4 KB intro's page).
+than `tcp`'s, but PPMd in place of Brotli. A page has one PPMd coding per order, so only the page can
+be made to fit it. The search does that with the walks of `search.cost: coded` at PPMd's exact size,
+summed up from the model's probabilities (`src/ppmd.rs`).
 
-Whole `.cmd` files, one build each at seed 0 on 32 threads. The last column gives Brotli's search
-about the time PPMd's takes:
+Whole `.cmd` files of long searches at seed 0 on 32 threads, with about the same time for both:
 
-| | `tcp`, 20k steps | `zip`, 20k steps | difference | `tcp`, 50k steps |
-|---|---|---|---|---|
-| minimal | 622 | 573 | −49 | |
-| kornell_box | 837 | 771 | −66 | |
-| fluid_dynamics_101 | 899 | 851 | −48 | |
-| knits_n_sips | 3568 | 3383 | −185 | 3558 |
-| core_critical | 3664 | 3620 | −44 | 3659 |
-| virgo_1302 | 3714 | 3683 | −31 | 3701 |
-| newton_protocol | 3624 | 3606 | −18 | 3618 |
-| incendium | 3801 | 3795 | −6 | 3780 |
-| highway_4k | 3444 | 3460 | +16 | 3441 |
-| feenikslintu | 3742 | 3804 | +62 | 3734 |
-| **total** | **27915** | **27546** | **−369** | |
+| | `tcp` | steps, time | `zip` | steps, time | difference |
+|---|---|---|---|---|---|
+| minimal | 621 | 500k, 58 s | 574 | 900k, 46 s | −47 |
+| kornell_box | 831 | 500k, 77 s | 771 | 900k, 81 s | −60 |
+| fluid_dynamics_101 | 895 | 500k, 67 s | 851 | 900k, 96 s | −44 |
+| knits_n_sips | 3538 | 1.23M, 512 s | 3354 | 900k, 465 s | −184 |
+| core_critical | 3645 | 1.06M, 430 s | 3604 | 900k, 449 s | −41 |
+| virgo_1302 | 3675 | 970k, 352 s | 3653 | 900k, 381 s | −22 |
+| newton_protocol | 3588 | 1.06M, 331 s | 3588 | 900k, 347 s | 0 |
+| incendium | 3754 | 2.7M, 1133 s | 3760 | 2M, 1154 s | +6 |
+| highway_4k | 3421 | 3.2M, 1079 s | 3435 | 2.8M, 1139 s | +14 |
+| feenikslintu | 3697 | 2.5M, 1188 s | 3760 | 2M, 1142 s | +63 |
+| **total** | **27665** | | **27350** | | **−315** |
 
-- **Small intros gain 5 to 8%:** the header's 87 bytes are more than PPMd loses. kornell_box is 771 at
-  all of seeds 0 to 2 (837, 835 and 836 with `tcp`), and at 1k steps too.
-- **At 4 KB it is about even:** for the same time the seven are 25,351 bytes against 25,491, but
-  knits_n_sips alone is 175 smaller. The other six are 35 bigger in total, three smaller and three
-  bigger.
-  incendium at seeds 1 and 2: 3793 and 3790 against 3795 and 3800, at 20k steps each.
-- **Not tried:** the model kept at places in the page, so that a candidate costs only what follows its
-  first change. The PPMd builds of the 4 KB intros took 32 to 57 s, 2 to 3 times Brotli's 12 to 18
-  (two of Brotli's 20k builds, incendium's and highway_4k's at seed 0, took 31 and 54 s; incendium's
-  took 16 at the other seeds).
+- **Small intros gain 5 to 8%:** the header's 87 bytes are more than PPMd loses. They need no long
+  search: kornell_box is 771 at 3k steps too.
+- **At 4 KB it depends on the intro:** three smaller, one the same, three bigger. Without knits_n_sips
+  the other six are 20 bytes bigger in total. For a final entry, try both.
+- **Brotli's search gains more from time.** From 500k steps to about 20 minutes, incendium,
+  highway_4k and feenikslintu lost 14, 9 and 19 bytes; the ZIPs, from 900k steps, went +4, −6 and −2.
+- **At 20k steps** the totals were 27,915 and 27,546.
+
+**A candidate costs only what changed.** PPMd's model depends on all the bytes before, so each thread
+keeps 16 copies of the model along the page the candidates are made from. A candidate starts from the
+last copy before its first change, which is exact. The change can't be left out at the other end, as
+the model after it is another one, but the cost of the bytes after the last change hardly differs. So
+there the size is estimated from the parent's, and the coding stops when that is `search.early_stop`
+bits above the limit. Over 4000 random moves on each of a few examples the first change is at 35 to
+41% of the page on average and the last at 64 to 69%, and the stop lost 0 to 1.3% of the moves the
+walk would have taken. Stopping inside a change lost many more. With smaller numbers in the model, a
+table of places for the context of all 256 bytes and no branch in the escapes' sums, 20k steps of
+incendium went from 38 to 42 s to 14 s, and of highway_4k from 32 s to 10 s.
+
+**The walks' settings.** Seven 4 KB examples, the sum of their final bits, and the time of all seven:
+
+| | steps | bits | time |
+|---|---|---|---|
+| annealing, 32 walks, queue 1 (the default) | 55k | 202,318 | 210 s |
+| 16 walks, queue 2 | 100k | 202,217 | 223 s |
+| 8 walks, queue 4 | 160k | 202,221 | 205 s |
+| 8 walks, queue 4, the late acceptance of `search.cost: brotli` | 160k | 202,352 | 216 s |
+
+Another seed moved such a sum by 29 bits. Other temperatures (4 and 16 bits at the start in
+place of 8, 1 at the end in place of 0.5), 1 or 8 rounds in place of 4, and 2 states kept in place of 8 were within 160 bits of the
+default at 40k steps. In long runs the default won, all ten examples:
+
+| | steps | bytes | time |
+|---|---|---|---|
+| annealing, 32 walks, queue 1 (the default) | 900k | 27,354 | 55 min |
+| 8 walks, queue 4, two seeds | 3M | 27,374 and 27,374 | 61 min |
+| 8 walks, queue 4, late acceptance | 3M | 27,474 | 54 min |
+
+So the defaults stay, and `zip` has no setting for the late acceptance walks.
+
+**Nothing else Windows unpacks is better.** The ten pages without a search, packed: Brotli's final
+coding 27,356 bytes, PPMd 28,058, LZMA 29,353, Deflate 30,242, zstd 30,366, LZX (CAB) 30,842, BZip2
+31,696. PPMd's other variant, H, of 7z and RAR files, is 91 bytes bigger than the ZIP's in total. A
+context mixing decoder in JavaScript would take an estimated 40 to 220 bytes off a page, less than the
+300 to 400 it would need itself.
 
 ## Diagnostics
 

@@ -356,7 +356,7 @@ A header with only documented features takes 229 bytes. The other 88 are for mac
 | `$r.ContentType='text/html;charset=utf-8'` | 41 | the browser guesses the type, and the character set of a page with letters outside ASCII |
 | `-nop` | 5 | the user's PowerShell profile runs first, and may be slow or print something |
 
-**Tested** on Windows 11 without admin rights: 90 of 90 loads whole in Chrome and Edge 159 and Firefox 162, with the browser sent there by the test. A client in the browser's place also got the page exactly from folders with apostrophes, brackets, `&`, `%`, `!`, `$` and Japanese letters in their names, started from another folder, with port 9999 taken on `0.0.0.0`, `127.0.0.1`, `::1` or `::`, from three intros started at once, with a request 2 seconds late, and for a page of 60 KB. A console it is started from goes on afterwards. Not tested: a real double-click and Windows 10.
+**Tested** on Windows 11 without admin rights: 90 of 90 loads whole in Chrome and Edge 159 and Firefox 162, with the browser sent there by the test. A client in the browser's place also got the page exactly from folders with apostrophes, brackets, `&`, `%`, `!`, `$` and Japanese letters in their names, started from another folder, with port 9999 taken on `0.0.0.0`, `127.0.0.1`, `::1` or `::`, from three intros started at once, with a request 2 seconds late, and for a page of 60 KB. A console it is started from goes on afterwards. Not tested: a real double-click.
 
 **What it still needs**: Windows PowerShell 5 that may run scripts from the command line (a locked-down company PC may not allow it), and a default browser. It answers one request, like the others, so reloading the page fails.
 
@@ -376,12 +376,12 @@ PK00&tar x<%0&PK␃␄0000b&.htm[CRC32][packed size][size]␄␀␀␀.htm<the p
 - **Any other page gets 61 bytes**: `PK00&tar x<%0&.htm&exit/b`, a line break, and then the ZIP's part. That is every page of a `--no-search` build that isn't lucky, so its size is 13 bytes above what the search starts from.
 - The page needs no tag to be taken for HTML, as the file is called `.htm`, so a leading `<html>` is left out.
 
-[The benchmark](EXPERIMENTS.md#a-zip-packed-with-ppmd-december-2026): 5 to 8% smaller than `tcp` for the examples of 1 KB or less, and about even at 4 KB, where it depends on the intro.
+[The benchmark](EXPERIMENTS.md#a-zip-packed-with-ppmd-december-2026): 5 to 8% smaller than `tcp` for the examples of 1 KB or less. At 4 KB it depends on the intro: after equally long searches, three of the seven are smaller, one is the same size and three are bigger, by −184 to +63 bytes. For a final entry, try both.
 
 What speaks against it:
 
 - **It leaves `.htm` beside the intro.** Deleting it after a wait of 9 seconds takes 24 bytes more, and loses the page in a browser that starts slower. Unpacking to the temp folder takes 9 more.
-- **It needs a folder it can write to, and a recent `tar.exe`.** `tar x<%0` works in version 3.8.9, and going by the source from 3.6.2 on. `tar xf %0` is a byte longer and works in older ones. PPMd in a ZIP needs 3.4.0. Windows 10 wasn't tried.
+- **It needs a folder it can write to, and a recent `tar.exe`.** `tar x<%0` works in version 3.8.9, and going by the source from 3.6.2 on. `tar xf %0` is a byte longer and works in older ones. PPMd in a ZIP needs 3.4.0. Windows 11 has a recent enough one, and a double-click opens the intro there.
 - **A compo's rules may not allow unpacking to disk.**
 - **It fails when started from a prompt without its extension**, like `'%~0'`.
 - **It relies on undocumented behaviour**, as `tcp` does: libarchive's search for the header, and how cmd reads its file.
