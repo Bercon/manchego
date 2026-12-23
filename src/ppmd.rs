@@ -506,14 +506,17 @@ impl<N: Number> Model<N> {
                     return;
                 }
             }
-            for (i, s) in self.symbols[first..first + usize::from(c.last) + 1].iter().enumerate() {
-                if self.masked[usize::from(s.symbol)] == self.mark {
-                    continue;
-                }
-                if Some(s.symbol) == symbol {
+            let stats = &self.symbols[first..first + usize::from(c.last) + 1];
+            for (i, s) in stats.iter().enumerate() {
+                // (without a branch on what is masked, which no processor predicts)
+                let new = self.masked[usize::from(s.symbol)] != self.mark;
+                if C::STARTS && new && Some(s.symbol) == symbol {
                     found = Some((i, sum, u32::from(s.freq)));
                 }
-                sum += u32::from(s.freq);
+                sum += u32::from(s.freq) & u32::from(new).wrapping_neg();
+            }
+            if let (false, Some(symbol)) = (C::STARTS, symbol) {
+                found = stats.iter().position(|s| s.symbol == symbol).map(|i| (i, 0, u32::from(stats[i].freq)));
             }
             if let Some((i, low, freq)) = found {
                 coder.code(low, freq, sum + escape);

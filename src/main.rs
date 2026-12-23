@@ -239,6 +239,10 @@ fn run(args: Args) {
         }
     }
     let mut unread = project.search.unread();
+    if project.server == compress::Bootstrap::Zip {
+        // (PPMd's cost of a page stops early too)
+        unread.retain(|u| *u != "search.early_stop");
+    }
     if project.search.cost == SearchCost::Coded && project.experimental != ExperimentalConfig::default() {
         unread.push("experimental");
     }
