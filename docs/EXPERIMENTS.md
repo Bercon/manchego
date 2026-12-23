@@ -594,6 +594,43 @@ Measured and left out:
   no Brotli in `DecompressionStream`. With Brotli it would still cost about 190 bytes more, maybe
   100 with the loader golfed. It would run on any OS.
 
+### A ZIP packed with PPMd (December 2026)
+
+`output.server: zip` ([BOOTSTRAP.md](BOOTSTRAP.md#the-zip-bootstrap)) has a header 87 bytes shorter
+than `tcp`'s, but PPMd in place of Brotli, the best compressor Windows' own `tar.exe` unpacks (the
+ten pages without a search: Brotli's final coding 27,356 bytes, PPMd 28,116, LZMA 29,353, Deflate
+30,242, zstd 30,366). A page has one PPMd coding per order, so only the page can be made to fit it.
+The search does that with the walks of `search.cost: coded` at PPMd's exact size, summed up from the
+model's probabilities (`src/ppmd.rs`, 1 ms for a 4 KB intro's page).
+
+Whole `.cmd` files, one build each at seed 0 on 32 threads. The last column gives Brotli's search
+about the time PPMd's takes:
+
+| | `tcp`, 20k steps | `zip`, 20k steps | difference | `tcp`, 50k steps |
+|---|---|---|---|---|
+| minimal | 622 | 573 | −49 | |
+| kornell_box | 837 | 771 | −66 | |
+| fluid_dynamics_101 | 899 | 851 | −48 | |
+| knits_n_sips | 3568 | 3383 | −185 | 3558 |
+| core_critical | 3664 | 3620 | −44 | 3659 |
+| virgo_1302 | 3714 | 3683 | −31 | 3701 |
+| newton_protocol | 3624 | 3606 | −18 | 3618 |
+| incendium | 3801 | 3795 | −6 | 3780 |
+| highway_4k | 3444 | 3460 | +16 | 3441 |
+| feenikslintu | 3742 | 3804 | +62 | 3734 |
+| **total** | **27915** | **27546** | **−369** | |
+
+- **Small intros gain 5 to 8%:** the header's 87 bytes are more than PPMd loses. kornell_box is 771 at
+  all of seeds 0 to 2 (837, 835 and 836 with `tcp`), and at 1k steps too.
+- **At 4 KB it is about even:** for the same time the seven are 25,351 bytes against 25,491, but
+  knits_n_sips alone is 175 smaller. The other six are 35 bigger in total, three smaller and three
+  bigger.
+  incendium at seeds 1 and 2: 3793 and 3790 against 3795 and 3800, at 20k steps each.
+- **Not tried:** the model kept at places in the page, so that a candidate costs only what follows its
+  first change. The PPMd builds of the 4 KB intros took 32 to 57 s, 2 to 3 times Brotli's 12 to 18
+  (two of Brotli's 20k builds, incendium's and highway_4k's at seed 0, took 31 and 54 s; incendium's
+  took 16 at the other seeds).
+
 ## Diagnostics
 
 - **Random walks and independent elites:** established the multi-funnel landscape above.

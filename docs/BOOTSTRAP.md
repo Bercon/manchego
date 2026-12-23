@@ -8,6 +8,7 @@ The intro Manchego writes is one `.cmd` file. Double-clicked, it starts PowerShe
 | `tcp_firefox` | 142 bytes ([149](#when-the-page-doesnt-fit) over 8191 bytes) | Chrome, Edge, Firefox | The same, with a status line that Firefox also accepts. |
 | `http` | 201 bytes | any | The file is a Brotli stream. The command hides in its leading metadata block. PowerShell's HttpListener serves it. |
 | `safe` | 317 bytes | any | One plain batch line in front of the Brotli stream. PowerShell's HttpListener serves what follows the line. [Nothing in it is undocumented](#the-safe-bootstrap). |
+| `zip` (experimental) | 48 bytes ([61](#the-zip-bootstrap) for some pages) | any | No server. The file is also a ZIP file: Windows' `tar.exe` unpacks the page to `.htm`, which the default browser opens. Packed with PPMd instead of Brotli. |
 
 Compos usually run intros in Chrome or Edge: they are faster and support WebGPU better. So the default is the smallest header that works there. The TCP files also carry the Brotli stream without its empty metadata block, so they come out about 65 bytes smaller than `http` (58 for `tcp_firefox`). The search's sizes are those of the `.cmd` `output.server` picks. `output.bootstrap: cmd_safe` also writes `<name>_safe.cmd`, a backup with the header of `safe`, whichever one the entry has.
 
@@ -15,6 +16,7 @@ Compos usually run intros in Chrome or Edge: they are faster and support WebGPU 
 - [Comparing the methods](#comparing-the-methods)
 - [The HttpListener bootstrap](#the-httplistener-bootstrap)
 - [The safe bootstrap](#the-safe-bootstrap)
+- [The ZIP bootstrap](#the-zip-bootstrap)
 - [What the page must look like](#what-the-page-must-look-like)
 - [Can we make it even smaller?](#can-we-make-it-even-smaller)
 - [History](#history)
@@ -360,6 +362,30 @@ A header with only documented features takes 229 bytes. The other 88 are for mac
 
 `output.bootstrap: cmd_safe` gives both: the entry with `output.server`'s header, and `<name>_safe.cmd` with this one.
 
+## The ZIP bootstrap
+
+`output.server: zip`, experimental: the `.cmd` is also a ZIP file. Windows' own `tar.exe` unpacks the page from it to a file called `.htm`, and cmd opens that in the default browser. No PowerShell, no server and no port.
+
+```
+PK00&tar x<%0&PK␃␄0000b&.htm[CRC32][packed size][size]␄␀␀␀.htm<the page, packed with PPMd>
+```
+
+- libarchive, which `tar.exe` is built on, takes `PK00` for the start of a ZIP and looks ahead for the first file's header, `PK␃␄`. cmd runs `tar` from in between, and `.htm` from the header's date field. `b` is the compression method, 98, PPMd.
+- **The CRC's first byte has to be an LF**, to end cmd's line. 1 page in 256 has such a CRC, so the search ends by trying small changes to its best page until some do. That costs a few bits (2 on `kornell_box` and `incendium`).
+- **cmd also runs the file's last 5 bytes**, as it goes back to the line's end by counting up to a NUL. The build makes sure they hold none of `&|<>%` and no line break. It has a choice there: many values end the PPMd code. The file may have no line break pair and be 8191 bytes at most, for the same reason as [the TCP one](#when-the-page-doesnt-fit).
+- **Any other page gets 61 bytes**: `PK00&tar x<%0&.htm&exit/b`, a line break, and then the ZIP's part. That is every page of a `--no-search` build that isn't lucky, so its size is 13 bytes above what the search starts from.
+- The page needs no tag to be taken for HTML, as the file is called `.htm`, so a leading `<html>` is left out.
+
+[The benchmark](EXPERIMENTS.md#a-zip-packed-with-ppmd-december-2026): 5 to 8% smaller than `tcp` for the examples of 1 KB or less, and about even at 4 KB, where it depends on the intro.
+
+What speaks against it:
+
+- **It leaves `.htm` beside the intro.** Deleting it after a wait of 9 seconds takes 24 bytes more, and loses the page in a browser that starts slower. Unpacking to the temp folder takes 9 more.
+- **It needs a folder it can write to, and a recent `tar.exe`.** `tar x<%0` works in version 3.8.9, and going by the source from 3.6.2 on. `tar xf %0` is a byte longer and works in older ones. PPMd in a ZIP needs 3.4.0. Windows 10 wasn't tried.
+- **A compo's rules may not allow unpacking to disk.**
+- **It fails when started from a prompt without its extension**, like `'%~0'`.
+- **It relies on undocumented behaviour**, as `tcp` does: libarchive's search for the header, and how cmd reads its file.
+
 ## What the page must look like
 
 - **It fits the 64 KB window.** The HttpListener layout needs WBITS 16, and Manchego compresses every page with it. Manchego stops with an error on a bigger page.
@@ -420,34 +446,11 @@ Every character cut is a byte saved: there is no length to round to. Each charac
   - leaving out the FIN: the load event never fires, however complete the Brotli stream is;
   - `http` alone in Firefox, and `%HTTP/1.%`, `%HTTP/1.0%` or `%HTTP/1.0 200%` there.
 - **A machine search** found nothing shorter without one of the prices above. It took every deletion of up to 6 characters in a row, every pair of deletions and every replacement of 2 to 4 characters by one byte in the 135 bytes, and 260,160 headers put together from the known pieces. Models of cmd and of the browser and PowerShell's own parser judged them, so it is a strong hint and no proof, and it only knows this design: TcpListener, AcceptSocket, SendFile and `saps`.
-- **Other methods**, none shorter than the raw socket but for [the ZIP file](#a-zip-file-48-bytes):
+- **Other methods**, none shorter than the raw socket but for [the ZIP file](#the-zip-bootstrap):
   - Decoding the page in PowerShell: .NET Framework has no Brotli, and Deflate compresses worse.
   - Opening the file as a `file://` page that decodes itself: Chrome won't fetch a local file from `file://`, binary data inside HTML gets changed (NULs, line ends), its `DecompressionStream` has no Brotli, and the decoding JavaScript alone costs more than this header.
   - The WOFF2 and PNG bootstraps: they are for `.html` entries, and their headers are bigger.
   - Other servers: a stock Windows has no netcat-like tool, HttpListener costs 201 bytes, and TcpListener is .NET Framework's only public type that ends up listening on a socket.
-
-### A ZIP file: 48 bytes
-
-A different design, not built: the `.cmd` is also a ZIP file. Windows' own `tar.exe` unpacks the page from it to a file called `.htm`, and cmd opens that in the default browser. No PowerShell, no server and no port.
-
-```
-PK00&tar x<%0&PK␃␄0000b&.htm[CRC32][packed size][size]␄␀␀␀.htm<the page, packed with PPMd>
-```
-
-- libarchive, which `tar.exe` is built on, takes `PK00` for the start of a ZIP and looks ahead for the first file's header, `PK␃␄`. cmd runs `tar` from in between, and `.htm` from the header's date field. `b` is the compression method, 98, PPMd.
-- The CRC's first byte has to be an LF, to end cmd's line. The page needs a variant with that CRC, 1 in 256.
-- cmd also runs the file's last 5 bytes, so the build would have to check them.
-
-The ten examples came out 691 bytes smaller in total this way (29,313 to 28,622 bytes against the 137-byte header): `kornell_box` 877 to 807, `knits_n_sips` 3777 to 3554, `feenikslintu` 20 bytes bigger. PPMd packs these pages, which the search fitted to Brotli, about as well as Brotli does. Unpacked with Windows' `tar.exe`, all ten were whole, and each loaded in Chrome and Edge as a `file://` page, with WebGL 2 and WebGPU.
-
-What speaks against it:
-
-- **It leaves `.htm` beside the intro.** Deleting it after a wait of 9 seconds takes a 72-byte header, which loses the page in a browser that starts slower. Unpacking to the temp folder takes 57.
-- **It needs a folder it can write to, and a recent `tar.exe`.** `tar x<%0` works in version 3.8.9, and going by the source from 3.6.2 on. `tar xf %0` is a byte longer and works in older ones. PPMd in a ZIP needs 3.4.0. Windows 10 wasn't tried.
-- **A compo's rules may not allow unpacking to disk.**
-- **It fails when started from a prompt without its extension**, like `'%~0'`.
-- **The search would have to fit the page to PPMd**, whose sizes are nothing like Brotli's to compute.
-- **Not tried**: opening `.htm` in the default browser by a real double-click. The tests put the browser on the file themselves.
 
 ### The HttpListener header
 
