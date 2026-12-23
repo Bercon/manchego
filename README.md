@@ -139,7 +139,7 @@ MIT, see [LICENSE](LICENSE). The vendored Brotli encoder in `vendor/brotli/` kee
 
 ## AI disclosure
 
-AI has been used while developing Manchego.
+Manchego was built entirely with agentic coding with human prompting and reviewing.
 
 <br>
 <br>
