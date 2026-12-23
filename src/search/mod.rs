@@ -328,6 +328,35 @@ mod tests {
         assert!(moved > 100, "{moved} moves made");
     }
 
+    /// The polish makes the wide moves of one list one after another, so a move can come after
+    /// others that took the last local out of a group: it is then turned down, not made.
+    #[test]
+    fn wide_moves_of_an_older_state() {
+        let project = Project::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/incendium/manchego.yaml")).unwrap();
+        let mut o = Options { log_passes: false, ..Options::default() };
+        o.search.threads = 1;
+        let mut state = prepare(&project, &o).unwrap().state;
+        state.group_moves = 0.5;
+        let locals = |s: &SearchState| {
+            let mut all: Vec<_> = s.local_groups.iter().flatten().copied().collect();
+            all.sort_unstable();
+            all
+        };
+        let (before, groups) = (locals(&state), state.local_groups.len());
+        let ms: Vec<_> = state.pair_moves().into_iter().filter(|m| matches!(m.0, state::PairKind::LocalGroups | state::PairKind::LocalMove)).collect();
+        // the moves of a group's only local to another group
+        let (last, swaps): (Vec<_>, Vec<_>) = ms.into_iter().partition(|m| matches!(m.0, state::PairKind::LocalMove));
+        for (kind, i, j) in last.into_iter().rev().filter(|m| m.2 != usize::MAX) {
+            if state.local_groups.get(i / 64).is_some_and(|g| g.len() == 1) {
+                state.swap_pair(kind, i, j);
+            }
+        }
+        assert!(state.local_groups.len() < groups, "{groups} groups before and after");
+        let made: Vec<bool> = swaps.into_iter().map(|(kind, i, j)| state.swap_pair(kind, i, j)).collect();
+        assert!(made.contains(&true) && made.contains(&false), "{made:?}");
+        assert_eq!(locals(&state), before);
+    }
+
     /// The search's cost makes the page of a state from kept texts (printed.rs): random walks over
     /// every kind of move, on every example, each page the same as the tree's own print.
     #[test]

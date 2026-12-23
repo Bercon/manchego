@@ -1492,7 +1492,13 @@ impl SearchState {
     pub(crate) fn swap_pair(&mut self, kind: PairKind, i: usize, j: usize) -> bool {
         match kind {
             PairKind::ModuleRank => self.module_rank.swap(i, j),
-            PairKind::LocalGroups => Arc::make_mut(&mut self.local_groups).swap(i, j),
+            PairKind::LocalGroups => {
+                // (a move of a group's last local took the group with it)
+                if i.max(j) >= self.local_groups.len() {
+                    return false;
+                }
+                Arc::make_mut(&mut self.local_groups).swap(i, j);
+            }
             PairKind::Fields => self.fields.swap(i, j),
             PairKind::Stmt(k) => {
                 let block = self.a.stmt_runs[k].0;
