@@ -96,6 +96,21 @@ impl Holes {
         self.fields + group
     }
 
+    /// The hole of a local.
+    pub fn local(&self, sym: usize) -> usize {
+        self.locals + sym
+    }
+
+    /// The name at a place among the short ones.
+    pub fn short_name(&self, n: u32) -> &'static str {
+        &self.short[n as usize]
+    }
+
+    /// Per module symbol the programs that have it.
+    pub fn in_programs(&self) -> &[Range<usize>] {
+        &self.in_programs
+    }
+
     fn single_rank(&self, n: usize) -> Option<usize> {
         self.single_rank.get(n).filter(|&&k| k != NO_HOLE).map(|&k| k as usize)
     }
@@ -132,7 +147,7 @@ pub struct Fixed {
 }
 
 impl Fixed {
-    fn new(s: &SearchState) -> Fixed {
+    pub fn new(s: &SearchState) -> Fixed {
         let h = &s.a.holes;
         let place = |name: &String| -> u32 {
             let k = match s.pinned.get(name) {
@@ -159,8 +174,13 @@ impl Fixed {
     }
 
     /// Whether it is still what `s` fixes (the sets are shared until a move changes one).
-    fn is_for(&self, s: &SearchState) -> bool {
+    pub fn is_for(&self, s: &SearchState) -> bool {
         Arc::ptr_eq(&self.pinned, &s.pinned) && Arc::ptr_eq(&self.kept_names, &s.kept_names) && Arc::ptr_eq(&self.released, &s.released_names) && self.keep_short == s.keep_short
+    }
+
+    /// Whether the hole keeps the name it has, `n`.
+    pub fn keeps(&self, hole: usize, n: u32) -> bool {
+        self.keep[hole] || self.at[hole] == n
     }
 }
 
@@ -195,9 +215,10 @@ fn first_free(taken: impl Fn(usize) -> u64) -> usize {
 impl SearchState {
     /// The names of the state's rankings, as `names`: the module symbols in rank order each take
     /// the first name their programs don't use, then the local groups the first one free in all
-    /// their functions, then the fields. The tree keeps the names it has (write_names).
+    /// their functions, then the fields. The tree keeps the names it has (write_names). Names given
+    /// one by one (given.rs) stay.
     pub fn assign_names(&mut self) {
-        if !self.rename {
+        if !self.rename || self.given {
             return;
         }
         let fixed = match self.fixed.take().filter(|f| f.is_for(self)) {

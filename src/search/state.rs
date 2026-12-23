@@ -23,6 +23,7 @@ use crate::glsl::resolve::{binding_partition, is_entry, param_types, Resolver, S
 use crate::glsl::types::{swizzle_indices, type_of, vec_size, ScopedTypes, TypeEnv};
 use crate::js::ScriptNames;
 use crate::rng::Rng;
+use crate::search::given::conflicts;
 use crate::search::names::{Fixed, Holes, AS_WRITTEN};
 use crate::search::printed::{Layout, Printed};
 use std::collections::{HashMap, HashSet};
@@ -104,6 +105,8 @@ pub enum PairKind {
     LocalMove,
     /// script variable i takes name j (an index into js::js_short_names()) where its scopes allow
     JsRename,
+    /// the shaders' hole i gets the short name j by a chain (given.rs), in place of the rankings' moves
+    Give(MoveKind),
 }
 
 impl PairKind {
@@ -116,6 +119,7 @@ impl PairKind {
             PairKind::Stmt(_) => MoveKind::Statements,
             PairKind::Decls | PairKind::DeclMove => MoveKind::Decls,
             PairKind::Js | PairKind::JsRename => MoveKind::JsNames,
+            PairKind::Give(kind) => kind,
         }
     }
 }
@@ -276,6 +280,8 @@ pub struct Analysis {
     pub name_groups: Vec<Vec<(usize, usize)>>,
     /// where the names go in the print, and the declarations' fixed part of it
     pub holes: Holes,
+    /// per hole those that may not have its name (given.rs)
+    pub conflicts: Vec<Vec<u32>>,
     pub layout: Layout,
 }
 
@@ -316,6 +322,8 @@ pub struct SearchState {
     /// the names of the last page costed, or of the last apply_names: per hole (Analysis::holes)
     /// the place among the short names, or AS_WRITTEN
     pub names: Vec<u32>,
+    /// the names are the search's own (given.rs), no longer what the rankings give
+    pub given: bool,
     /// the names the author fixed, as assign_names needs them
     pub fixed: Option<Arc<Fixed>>,
     /// the shaders' print, as of the last page costed (print_shaders)
@@ -596,8 +604,16 @@ impl SearchState {
         // a flip would break a term chain
         let operands: Vec<Id> = operands.into_iter().filter(|n| !terms.iter().any(|g| g.contains(n))).collect();
 
+        let holes = Holes::new(m, &r.module_syms, &r.locals, &field_groups, &signature);
+        let conflicts = if search {
+            let all: Vec<(Id, &[usize], bool)> = functions.iter().zip(&func_refs).map(|(&f, refs)| (f, &refs[..], uses_substituted(f))).collect();
+            conflicts(m, &r, &holes, &all, &signature, &field_groups)
+        } else {
+            vec![Vec::new(); holes.entry]
+        };
         let a = Analysis {
-            holes: Holes::new(m, &r.module_syms, &r.locals, &field_groups, &signature),
+            holes,
+            conflicts,
             layout: Layout::new(m),
             module_syms: r.module_syms.clone(),
             locals: r.locals.clone(),
@@ -632,6 +648,7 @@ impl SearchState {
         drop(r);
         let mut state = SearchState {
             names: vec![AS_WRITTEN; a.holes.entry],
+            given: false,
             a: Arc::new(a),
             module,
             fixed: None,
@@ -1034,7 +1051,9 @@ impl SearchState {
         for (n, name) in &self.a.original {
             set_any_name(&mut self.module, *n, name);
         }
-        self.names.fill(AS_WRITTEN);
+        if !self.given {
+            self.names.fill(AS_WRITTEN);
+        }
     }
 
     fn programs(&self) -> Vec<Vec<Id>> {
@@ -1159,6 +1178,7 @@ impl SearchState {
         }
         let a = self.a.clone();
         match pick {
+            MoveKind::ModuleNames | MoveKind::Fields if self.given => self.give_one(pick, rand),
             MoveKind::Decls => self.swap_decls(rand),
             MoveKind::ModuleNames => swap(&mut self.module_rank, rand, 0, None),
             MoveKind::LocalNames => {
@@ -1166,6 +1186,8 @@ impl SearchState {
                 let shader = self.shader_sites(pick) > 0;
                 if self.js_local_moves() && (!shader || rand.below(2) == 0) {
                     self.js_local_move(rand);
+                } else if self.given {
+                    self.give_one(pick, rand);
                 } else {
                     self.move_locals(rand);
                 }
@@ -1254,6 +1276,9 @@ impl SearchState {
 
     /// The p-th and q-th one-letter names trade letters (letter_swaps).
     pub(crate) fn swap_letters(&mut self, p: usize, q: usize) {
+        if self.given {
+            return self.trade_letters(p, q);
+        }
         if self.letters.is_empty() {
             self.letters = (0..single_names(names_for(&self.module)).len() as u8).collect();
         }
@@ -1293,7 +1318,7 @@ impl SearchState {
     }
 
     /// Whether script variable v keeps its name as written (keep_short_names, not released).
-    fn js_fixed(&self, v: usize) -> bool {
+    pub(crate) fn js_fixed(&self, v: usize) -> bool {
         self.script.as_ref().is_some_and(|s| s.fixed[v]) && !self.released_js.get(v).copied().unwrap_or(false)
     }
 
@@ -1309,6 +1334,8 @@ impl SearchState {
                 let released = !set.remove(&name);
                 if released {
                     set.insert(name.clone());
+                } else if self.given {
+                    self.give_back(&name);
                 }
             }
             SoftName::Js(v) => {
@@ -1367,6 +1394,10 @@ impl SearchState {
                 t
             }
         };
+        if self.given {
+            self.give_js(v, to);
+            return;
+        }
         if to == self.js_names[v] || script.reserved.contains(&all[to]) {
             return;
         }
@@ -1408,6 +1439,10 @@ impl SearchState {
                 return;
             }
             let (ns, nt) = (self.js_names[s], self.js_names[t]);
+            if self.given && rand.below(2) == 0 {
+                self.give_js(s, nt);
+                return;
+            }
             let mut got = self.js_names.clone();
             got[s] = usize::MAX;
             got[t] = usize::MAX;
@@ -1425,10 +1460,15 @@ impl SearchState {
     pub(crate) fn pair_moves(&self) -> Vec<(PairKind, usize, usize)> {
         let pairs = |n: usize, lo: usize| -> Vec<(usize, usize)> { (lo..n).flat_map(|i| (i + 1..n).map(move |j| (i, j))).collect() };
         let mut out = Vec::new();
-        if self.rename && self.shader_on(MoveKind::ModuleNames) {
+        if self.given {
+            let kinds = [MoveKind::ModuleNames, MoveKind::LocalNames, MoveKind::Fields].into_iter().filter(|&k| self.shader_on(k));
+            out.extend(kinds.flat_map(|k| self.given_moves(k).into_iter().map(move |(hole, n)| (PairKind::Give(k), hole, n as usize))));
+        }
+        let ranked = self.rename && !self.given;
+        if ranked && self.shader_on(MoveKind::ModuleNames) {
             out.extend(pairs(self.module_rank.len(), 0).into_iter().map(|(i, j)| (PairKind::ModuleRank, i, j)));
         }
-        if self.rename && self.shader_on(MoveKind::LocalNames) {
+        if ranked && self.shader_on(MoveKind::LocalNames) {
             let g = &self.local_groups;
             for (i, j) in pairs(g.len(), 0) {
                 if g[i].iter().any(|a| g[j].iter().any(|b| a.0 == b.0)) {
@@ -1436,7 +1476,7 @@ impl SearchState {
                 }
             }
         }
-        if self.rename && self.shader_on(MoveKind::Fields) && self.a.field_groups.len() > 1 {
+        if ranked && self.shader_on(MoveKind::Fields) && self.a.field_groups.len() > 1 {
             out.extend(pairs(self.fields.len(), 0).into_iter().map(|(i, j)| (PairKind::Fields, i, j)));
         }
         if self.shader_on(MoveKind::Statements) {
@@ -1469,7 +1509,7 @@ impl SearchState {
                 out.extend((0..top).filter(|&t| t != cur).map(|t| (PairKind::JsRename, v, t)));
             }
         }
-        if self.rename && self.shader_on(MoveKind::LocalNames) && self.group_moves > 0.0 {
+        if ranked && self.shader_on(MoveKind::LocalNames) && self.group_moves > 0.0 {
             let g = &self.local_groups;
             for (from, group) in g.iter().enumerate() {
                 for (k, &(f, _)) in group.iter().enumerate().take(64) {
@@ -1500,6 +1540,7 @@ impl SearchState {
                 Arc::make_mut(&mut self.local_groups).swap(i, j);
             }
             PairKind::Fields => self.fields.swap(i, j),
+            PairKind::Give(_) => return self.give(i, j as u32),
             PairKind::Stmt(k) => {
                 let block = self.a.stmt_runs[k].0;
                 let Node::Block { stmts, .. } = self.module.node_mut(block) else { unreachable!() };
@@ -1536,6 +1577,7 @@ impl SearchState {
                 }
                 self.js_names.swap(i, j);
             }
+            PairKind::JsRename if self.given => return self.give_js(i, j),
             PairKind::JsRename => {
                 let Some(script) = self.script.clone() else { return false };
                 let all = crate::js::js_short_names();

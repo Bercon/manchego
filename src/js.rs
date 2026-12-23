@@ -459,8 +459,17 @@ fn script_names_uncached(js: &str, top_level: bool, keep: &[String], short: &[St
         })
         .collect();
     let chains: Vec<Vec<ScopeId>> = reach.iter().map(|&r| ancestors(r)).collect();
+    // a function's own variable may hide one from outside that no use in its reach means (within one
+    // function `var` and `let` of a name may not meet at all)
+    let hides = |inner: usize, outer: usize| {
+        chains[inner].iter().take_while(|&&c| c != reach[outer]).any(|&c| scoping.scope_flags(c).is_function())
+            && !scoping.get_resolved_references(symbols[outer]).any(|r| ancestors(r.scope_id()).contains(&reach[inner]))
+    };
     let mut conflicts: Vec<Vec<usize>> = (0..symbols.len())
-        .map(|i| (0..symbols.len()).filter(|&j| j != i && (chains[i].contains(&reach[j]) || chains[j].contains(&reach[i]))).collect())
+        .map(|i| {
+            let meets = |j: usize| chains[i].contains(&reach[j]) && !hides(i, j) || chains[j].contains(&reach[i]) && !hides(j, i);
+            (0..symbols.len()).filter(|&j| j != i && meets(j)).collect()
+        })
         .collect();
     let mut names: Vec<String> = symbols.iter().map(|&s| scoping.symbol_name(s).to_string()).collect();
     // the globals the script assigns, after the variables: every global is visible everywhere, so
@@ -499,6 +508,51 @@ fn script_names_uncached(js: &str, top_level: bool, keep: &[String], short: &[St
     Ok(ScriptNames { template, names, conflicts, reserved, fixed })
 }
 
+/// Whether the script with the names `got` in its holes has its variables where they were: a script
+/// with the same holes.
+#[cfg(test)]
+pub fn check_names(script: &ScriptNames, got: &[usize]) -> Result<()> {
+    let filled = script.fill(&ScriptNames::names_of(got));
+    let allocator = Allocator::default();
+    let parsed = Parser::new(&allocator, &filled, SourceType::script()).parse();
+    if parsed.diagnostics.has_errors() {
+        return Err(parse_error("the renamed script", &parsed.diagnostics, &filled));
+    }
+    let built = SemanticBuilder::new().with_check_syntax_error(true).build(&parsed.program);
+    if built.diagnostics.has_errors() {
+        return Err(parse_error("the renamed script", &built.diagnostics, &filled));
+    }
+    // the WebGL context is what the script says `with` of, whatever its name is now
+    let read = |js: &str| {
+        let after = js.split("with").skip(1).filter_map(|s| s.trim_start().strip_prefix('(')).last().unwrap_or("");
+        let context: String = after.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+        script_names_uncached(js, true, &[], &[], true, &context)
+    };
+    let again = read(&filled)?;
+    // each hole as the number of the first one with its variable
+    let shape = |template: &str| {
+        let mut seen: Vec<String> = Vec::new();
+        let mut out = String::new();
+        let mut rest = template;
+        while let Some(at) = rest.find("$MJ") {
+            let end = at + 4 + rest[at + 3..].find('$').unwrap();
+            let k = seen.iter().position(|x| x == &rest[at..end]).unwrap_or_else(|| {
+                seen.push(rest[at..end].to_string());
+                seen.len() - 1
+            });
+            out += &format!("{}<{k}>", &rest[..at]);
+            rest = &rest[end..];
+        }
+        out + rest
+    };
+    // (a variable this one keeps is a hole there)
+    let first = read(&script.fill(&ScriptNames::names_of(&script.initial())))?;
+    if shape(&again.template) != shape(&first.template) {
+        return Err(format!("a name of the script means another variable:\n{}\n--- as written\n{}", shape(&again.template), shape(&first.template)));
+    }
+    Ok(())
+}
+
 impl ScriptNames {
     /// Each variable's place among js_short_names(): the script's own names where they are short
     /// names, the others the first free one (in declaration order).
@@ -516,6 +570,34 @@ impl ScriptNames {
     /// Whether variable s may take short name n, the others named `got`.
     pub fn free(&self, got: &[usize], s: usize, n: usize) -> bool {
         !self.reserved.contains(&js_short_names()[n]) && self.conflicts[s].iter().all(|&o| got[o] != n)
+    }
+
+    /// Gives variable s short name n in `got` by a chain (search/given.rs): the variables in its way that
+    /// have it take the old name, those in the way of these the new one, and so on. False, and nothing
+    /// changed, where a name is reserved or a variable among them is `held`.
+    pub fn give(&self, got: &mut [usize], s: usize, n: usize, held: impl Fn(usize) -> bool) -> bool {
+        let (old, all) = (got[s], js_short_names());
+        if old == n || self.reserved.contains(&all[n]) {
+            return false;
+        }
+        let mut chain = vec![s];
+        let mut k = 0;
+        while let Some(&v) = chain.get(k) {
+            let other = if got[v] == old { n } else { old };
+            if held(v) || other == old && self.reserved.contains(&all[old]) {
+                return false;
+            }
+            for &o in &self.conflicts[v] {
+                if got[o] == other && !chain.contains(&o) {
+                    chain.push(o);
+                }
+            }
+            k += 1;
+        }
+        for v in chain {
+            got[v] = if got[v] == old { n } else { old };
+        }
+        true
     }
 
     /// The names of the places `got`.

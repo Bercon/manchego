@@ -76,6 +76,9 @@ pub struct SavedState {
     /// the one-letter names' permutation (SearchState::letters; empty: none)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub letters: Vec<u8>,
+    /// the names given one by one (SearchState::given; empty: the rankings')
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<u32>,
 }
 
 /// The nodes the moves change in place: the statement runs, choices, operands, commas and term
@@ -121,6 +124,7 @@ pub fn save_state(start: &SearchState, s: &SearchState) -> Result<SavedState> {
         released_names,
         released_js: s.released_js.to_vec(),
         letters: s.letters.clone(),
+        names: if s.given { s.names.clone() } else { Vec::new() },
     })
 }
 
@@ -151,6 +155,7 @@ pub fn load_state(start: &SearchState, saved: &SavedState) -> Result<SearchState
         && saved.page_choices.len() == s.page_choices.len()
         && saved.released_js.len() == s.released_js.len()
         && saved.alias < s.alias_choices
+        && (saved.names.is_empty() || saved.names.len() == s.names.len())
         && (saved.letters.is_empty() || {
             let n = crate::search::state::single_names(crate::glsl::program::names_for(&s.module)).len();
             let mut sorted = saved.letters.clone();
@@ -171,6 +176,9 @@ pub fn load_state(start: &SearchState, saved: &SavedState) -> Result<SearchState
     s.released_names = std::sync::Arc::new(saved.released_names.iter().cloned().collect());
     s.released_js = std::sync::Arc::new(saved.released_js.clone());
     s.letters = saved.letters.clone();
+    if !saved.names.is_empty() {
+        (s.names, s.given) = (saved.names.clone(), true);
+    }
     if s.field_set != saved.field_set {
         s.field_set = saved.field_set;
         s.apply_field_set();

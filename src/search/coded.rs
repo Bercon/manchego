@@ -110,6 +110,8 @@ pub fn search(start: SearchState, page: Arc<PageCost>, o: &Options, polish_only:
         page.tune_order(&state);
     }
     state.polish_moves = POLISH_MOVES;
+    // (from here on any valid names: given.rs)
+    state.give_names();
     let first = cost.cost(&mut state);
     let mut best = polish(&mut state, cost.as_ref(), o.threads, true);
     crate::note!("Coded search: {} bits at its first coding, {} polished", first, best);
