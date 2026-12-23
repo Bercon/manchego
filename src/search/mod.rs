@@ -175,11 +175,23 @@ pub struct PageCost {
     pub bits: bool,
     /// the early stop's margin in bits (search.early_stop; 0: off)
     pub early_stop: usize,
+    /// a ZIP .cmd's PPMd order (crate::zip); 0: the best one for each page
+    pub order: std::sync::atomic::AtomicUsize,
 }
 
 impl PageCost {
+    /// Costs a ZIP .cmd's pages at the best order for this state's from now on: a fifteenth of the time.
+    pub fn tune_order(&self, state: &SearchState) {
+        let order = crate::ppmd::best_order(&self.page(&mut state.clone()));
+        if self.order.swap(order, Ordering::Relaxed) != order {
+            if let Some(c) = &self.cache {
+                c.shards.iter().for_each(|s| s.lock().unwrap().clear());
+            }
+        }
+    }
+
     pub fn new(templates: Vec<PageTemplate>, script: Option<Arc<ScriptNames>>) -> PageCost {
-        PageCost { templates, script, modes: compress::MODES.to_vec(), cache: Some(CostCache::default()), bits: false, early_stop: 0 }
+        PageCost { templates, script, modes: compress::MODES.to_vec(), cache: Some(CostCache::default()), bits: false, early_stop: 0, order: Default::default() }
     }
 
     /// The script's variable names for this state (empty without a script).
@@ -216,7 +228,12 @@ impl PageCost {
     fn cost_of(&self, state: &mut SearchState, data: Vec<u8>, key: PageKey) -> usize {
         let parent = state.page_key.replace(key);
         let bound = STOP_BOUND.with(Cell::get);
+        let zip = compress::bootstrap_in_use() == compress::Bootstrap::Zip;
         let brotli = || match (self.bits, &self.modes[..]) {
+            _ if zip => {
+                let bits = time(Step::Brotli, || crate::zip::bits_cost(&data, self.order.load(Ordering::Relaxed)));
+                (if self.bits { bits } else { bits.div_ceil(8) }, f64::NAN)
+            }
             // the search's cost: with the early stop's first-pass estimate, and its bound
             (true, &[mode]) => time(Step::Brotli, || {
                 let (c, estimate) = compress::bits_cost_bounded(&data, mode, bound);

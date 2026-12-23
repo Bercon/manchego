@@ -66,11 +66,11 @@ $r.Close((gc -lit $env:f -En Byte|select -Skip 317),1)\"&exit/b\r\n";
 /// first line break pair, CR LF or LF CR (line_break_pair). After the line cmd goes back to the byte
 /// after its line break by counting what follows it, up to the first NUL, from the end of what it
 /// read. With a NUL among them it lands too far on: in the compressed page, which it then runs.
-const CMD_BUFFER: usize = 8191;
+pub const CMD_BUFFER: usize = 8191;
 
 /// Whether the bytes hold a CR LF or a LF CR. Any two bytes of a compressed page may be one: about 1
 /// page of 4 KB in 8 has one.
-fn line_break_pair(bytes: &[u8]) -> bool {
+pub fn line_break_pair(bytes: &[u8]) -> bool {
     bytes.windows(2).any(|w| w == b"\r\n" || w == b"\n\r")
 }
 
@@ -88,6 +88,9 @@ pub enum Bootstrap {
     /// HttpListener with SAFE in front of the stream, 317 bytes: any browser, any path, and only
     /// what is documented
     Safe,
+    /// no server: a ZIP file that unpacks itself, 48 bytes, the page packed with PPMd instead of
+    /// Brotli (crate::zip)
+    Zip,
 }
 
 impl Bootstrap {
@@ -97,6 +100,7 @@ impl Bootstrap {
             "tcp_firefox" => Some(Bootstrap::TcpFirefox),
             "http" => Some(Bootstrap::Http),
             "safe" => Some(Bootstrap::Safe),
+            "zip" => Some(Bootstrap::Zip),
             _ => None,
         }
     }
@@ -104,7 +108,7 @@ impl Bootstrap {
     /// The TCP headers: the one for a stream that stops cmd by itself (fits), and the one for any.
     fn tcp(self) -> Option<(&'static str, &'static str)> {
         match self {
-            Bootstrap::Http | Bootstrap::Safe => None,
+            Bootstrap::Http | Bootstrap::Safe | Bootstrap::Zip => None,
             Bootstrap::Tcp => Some((TCP, TCP_EXIT)),
             Bootstrap::TcpFirefox => Some((TCP_FIREFOX, TCP_FIREFOX_EXIT)),
         }
@@ -115,6 +119,9 @@ impl Bootstrap {
     /// TCP: the header, then the stream without its empty metadata block (the browser reads the body
     /// as a bare Brotli stream). Safe: the header, then that same bare stream.
     pub fn write(self, stream: &[u8]) -> Result<(Vec<u8>, usize)> {
+        if self == Bootstrap::Zip {
+            return Err("a ZIP .cmd has no Brotli stream".into());
+        }
         let (header, body) = match self.tcp() {
             Some((short, any)) => fits(short, stream).map_or_else(|| (any, plain_stream(stream)), |body| (short, body)),
             None if self == Bootstrap::Safe => (SAFE, plain_stream(stream)),
@@ -542,6 +549,10 @@ pub fn page_bytes(html: &str) -> Vec<u8> {
 
 /// `page_bytes` of a page the caller is done with.
 pub fn into_page_bytes(mut html: String) -> Vec<u8> {
+    if bootstrap_in_use() == Bootstrap::Zip {
+        // (a file called .htm needs no tag to be a page)
+        return html.strip_prefix("<html>").map_or_else(|| html.clone().into_bytes(), |h| h.as_bytes().to_vec());
+    }
     let mut from = 0;
     // (a character is found much faster than a string)
     while let Some(k) = html[from..].find('<') {
@@ -779,6 +790,9 @@ pub fn cost_of_bits(bits: usize) -> usize {
 /// its last byte's padding left out, the smallest over the modes. bytes_cost is its bits rounded
 /// up to bytes.
 pub fn bits_cost(data: &[u8], modes: &[Mode]) -> usize {
+    if bootstrap_in_use() == Bootstrap::Zip {
+        return crate::zip::bits_cost(data, 0);
+    }
     let bits = modes.iter().map(|&m| stream_bits(&stream(data, m, 0))).min().unwrap();
     bootstrap_in_use().bits(bits)
 }
@@ -805,6 +819,9 @@ pub fn cost(html: &str, modes: &[Mode]) -> usize {
 /// over the modes.
 pub fn bytes_cost(data: &[u8], modes: &[Mode]) -> usize {
     let b = bootstrap_in_use();
+    if b == Bootstrap::Zip {
+        return crate::zip::bits_cost(data, 0).div_ceil(8);
+    }
     modes.iter().map(|&m| b.bits(stream_bits(&stream(data, m, 0))).div_ceil(8)).min().unwrap()
 }
 
@@ -995,6 +1012,7 @@ mod tests {
                 let (short, open) = match b {
                     Bootstrap::Http => (201, false),
                     Bootstrap::Safe => (SAFE.len(), false),
+                    Bootstrap::Zip => unreachable!(),
                     Bootstrap::Tcp => (TCP.len(), n != TCP_EXIT.len()),
                     Bootstrap::TcpFirefox => (TCP_FIREFOX.len(), n != TCP_FIREFOX_EXIT.len()),
                 };

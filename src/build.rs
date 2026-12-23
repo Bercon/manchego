@@ -205,6 +205,7 @@ impl SearchSetup {
             cache: cache.then(CostCache::default),
             bits: false,
             early_stop: 0,
+            order: Default::default(),
         }
     }
 }
@@ -352,7 +353,8 @@ pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o:
         crate::note!("Resumed from {}: {} walks at step {}", path.display(), starts.len(), c.step);
     }
     // (a page too long for a coding of ours is nowhere near an intro's)
-    if o.cost == SearchCost::Coded && starts.iter().all(|s| cost.page(&mut s.clone()).len() <= crate::recode::LONGEST) {
+    let zip = compress::bootstrap_in_use() == compress::Bootstrap::Zip;
+    if zip || o.cost == SearchCost::Coded && starts.iter().all(|s| cost.page(&mut s.clone()).len() <= crate::recode::LONGEST) {
         return coded_search(setup, starts, base_step, &search_cost, &so, o);
     }
     let (mut runs, w) = if o.polish_only {
@@ -489,7 +491,7 @@ fn coded_search(setup: &SearchSetup, starts: Vec<SearchState>, base_step: usize,
         // (tools/process_examples.py reads both lines)
         crate::note!("Walks: {} at queue {}, in rounds, each from the best ends of the one before", so.walks, so.queue_length);
     }
-    let searched = Searched { aliases: setup.choices[state.alias].clone(), names: cost.names(&state), history: run.history, times: run.times, polished, seconds: run.seconds, walk: None, stopped, coding: Some(coding) };
+    let searched = Searched { aliases: setup.choices[state.alias].clone(), names: cost.names(&state), history: run.history, times: run.times, polished, seconds: run.seconds, walk: None, stopped, coding };
     Ok((state, searched))
 }
 
@@ -791,8 +793,17 @@ pub fn finish_build(project: &Project, o: &Options, p: Prepared, searched: Optio
     let bootstrapped = project.bootstrap;
     let effort = crate::recode::Effort::after(searched.as_ref().map_or(0, |s| s.history.last().unwrap().0));
     let server = project.server;
-    let stream = compress::compress_page(&page, bootstrapped.then_some(server), searched.as_ref().and_then(|s| s.coding.as_ref()), effort)?;
-    let (cmd, header) = server.write(&stream)?;
+    let zip = server == compress::Bootstrap::Zip;
+    // (a ZIP's report shows the page's Brotli stream: the heat map reads no PPMd)
+    let stream = if zip && !project.safe && bootstrapped {
+        compress::smallest_stream(&compress::page_bytes(&page))
+    } else {
+        compress::compress_page(&page, (bootstrapped && !zip).then_some(server), searched.as_ref().and_then(|s| s.coding.as_ref()), effort)?
+    };
+    let (cmd, header) = if zip { crate::zip::cmd(&compress::page_bytes(&page))? } else { server.write(&stream)? };
+    if zip && header != crate::zip::HEADER {
+        report.push(format!("ZIP: a {header}-byte header instead of {}, as this page's CRC doesn't end cmd's line (the search looks for a page whose does)", crate::zip::HEADER));
+    }
     let safe_cmd = if project.safe { Some(compress::Bootstrap::Safe.write(&stream)?.0) } else { None };
     let (entry, entry_ext) = if bootstrapped { (cmd.clone(), ".cmd") } else { (compress::plain_stream(&stream), ".html.br") };
 
@@ -841,9 +852,10 @@ pub fn finish_build(project: &Project, o: &Options, p: Prepared, searched: Optio
     let budget = StatItem::new(format!("{} B", left.abs()), if left >= 0 { "under budget" } else { "over budget" }).tone(if left >= 0 { "good" } else { "bad" });
     let entry_name = format!("{}{entry_ext}", project.name);
     if bootstrapped {
+        let packed = if zip { "PPMd data" } else { "Brotli stream" };
         rep.stat_box(
             vec![StatItem::new(format!("{} B", cmd.len()), ".cmd"), budget],
-            &format!("{entry_name}, the intro: the Brotli stream behind the bootstrap; budget {} B", project.budget),
+            &format!("{entry_name}, the intro: the {packed} behind the bootstrap; budget {} B", project.budget),
         );
         // a TCP header's lone CR is a line break to the browser, and here
         let line = String::from_utf8_lossy(&cmd[..header]).trim_end().replace('\r', "\n");
@@ -865,6 +877,11 @@ pub fn finish_build(project: &Project, o: &Options, p: Prepared, searched: Optio
                  - `exit/b` ends the batch file before the compressed page, and returns to the console it was started from.\n\
                  - `output.server: tcp` takes 135 bytes instead of {header}."
             ),
+            compress::Bootstrap::Zip => "The .cmd is a ZIP file as well, and cmd runs its first line when it is opened.\n\
+                 - `PK00` makes tar.exe look for a ZIP in it, and is no command: cmd prints an error and goes on.\n\
+                 - Windows' own `tar x` unpacks the one file in this very file, the page packed with PPMd, to `.htm` beside it.\n\
+                 - `.htm` opens it in the default browser."
+                .to_string(),
             tcp => {
                 let exits = line.contains("&exit");
                 let first = line.split("powershell").next().unwrap_or("");
@@ -899,7 +916,7 @@ pub fn finish_build(project: &Project, o: &Options, p: Prepared, searched: Optio
             tail: crate::report::binary_text(&cmd[header..(header + 180).min(cmd.len())]),
         };
         rep.stat_box(
-            vec![StatItem::new(format!("{} B", cmd.len() - header), "Brotli"), StatItem::new(format!("{header} B"), "bootstrap").info(info)],
+            vec![StatItem::new(format!("{} B", cmd.len() - header), if zip { "PPMd" } else { "Brotli" }), StatItem::new(format!("{header} B"), "bootstrap").info(info)],
             "the .cmd's two parts: the compressed page and the command line that serves it to the browser",
         );
     } else {

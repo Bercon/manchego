@@ -707,7 +707,7 @@ pub struct OutputConfig {
     pub bootstrap: String,
     /// how the .cmd serves itself (compress::Bootstrap): tcp (Chromium), tcp_firefox (Chromium and
     /// Firefox), http (HttpListener, the Brotli metadata block bootstrap) or safe (HttpListener,
-    /// nothing undocumented)
+    /// nothing undocumented) or zip (no server: tar.exe unpacks the page, packed with PPMd)
     pub server: String,
 }
 
@@ -1131,7 +1131,10 @@ impl Project {
             x => return Err(format!("output.bootstrap '{x}': cmd, cmd_safe or none")),
         };
         let server = crate::compress::Bootstrap::parse(&cfg.output.server)
-            .ok_or_else(|| format!("output.server '{}': tcp, tcp_firefox, http or safe", cfg.output.server))?;
+            .ok_or_else(|| format!("output.server '{}': tcp, tcp_firefox, http, safe or zip", cfg.output.server))?;
+        if server == crate::compress::Bootstrap::Zip && cfg.output.bootstrap == "none" {
+            return Err("output.bootstrap 'none' writes the page's Brotli stream alone, and output.server 'zip' packs the page with PPMd: pick another server".into());
+        }
         if cfg.budget == 0 {
             return Err("budget: more than 0 bytes".into());
         }
@@ -1603,6 +1606,7 @@ mod tests {
             ("output: {folder: x}", "unknown field `folder`"),
             ("output: {bootstrap: zip}", "output.bootstrap 'zip'"),
             ("output: {server: ftp}", "output.server 'ftp'"),
+            ("output: {server: zip, bootstrap: none}", "output.bootstrap 'none' writes"),
             ("search: {steps: 10x}", "'10x': a step count"),
             ("search: {steps: 1.5}", "'1.5': a whole number of steps"),
             ("search: {queue: 0}", "search: queue, walks and threads are at least 1"),

@@ -10,10 +10,11 @@
 
 use crate::compress;
 use crate::recode::{self, Coded, Coding, Effort, Follower};
-use crate::search::optimizer::{announce_walks, run_walks, stopped, Checkpointed, CostFn, Options, Pool, Run};
+use crate::search::optimizer::{announce_walks, par_map, run_walks, stopped, Checkpointed, CostFn, Options, Pool, Run};
 use crate::search::polish::polish;
 use crate::search::profile::{time, Step};
 use crate::search::state::SearchState;
+use crate::rng::Rng;
 use crate::search::{page_key, PageCost, PageKey};
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
@@ -97,12 +98,17 @@ fn with_coding(mut state: SearchState, page: &PageCost, effort: Effort) -> Searc
 /// rounds; 0: the rounds over and over until Ctrl+C. With `polish_only` there are no walks. The
 /// best state has its coding. A seed gives the same search on any number of threads, for the same
 /// number of walks.
-pub fn search(start: SearchState, page: Arc<PageCost>, o: &Options, polish_only: bool) -> (Run, Coding) {
+pub fn search(start: SearchState, page: Arc<PageCost>, o: &Options, polish_only: bool) -> (Run, Option<Coding>) {
     let began = Instant::now();
-    let cost = Arc::new(CodedCost { page: page.clone() });
+    // a ZIP .cmd's page has one coding, of the size PageCost counts itself
+    let zip = compress::bootstrap_in_use() == compress::Bootstrap::Zip;
+    let cost: Arc<dyn CostFn> = if zip { page.clone() } else { Arc::new(CodedCost { page: page.clone() }) };
     // the walks go on improving the first coding
     let effort = Effort { steps: (4 * o.steps).clamp(4_000, 40_000), ..Effort::default() };
-    let mut state = with_coding(start, &page, effort);
+    let mut state = if zip { start } else { with_coding(start, &page, effort) };
+    if zip {
+        page.tune_order(&state);
+    }
     state.polish_moves = POLISH_MOVES;
     let first = cost.cost(&mut state);
     let mut best = polish(&mut state, cost.as_ref(), o.threads, true);
@@ -119,13 +125,16 @@ pub fn search(start: SearchState, page: Arc<PageCost>, o: &Options, polish_only:
         if stopped() || polish_only || (!endless && round == ROUNDS) {
             break;
         }
+        if zip {
+            page.tune_order(&starts[0]);
+        }
         let cooler = 0.5f64.powi((round % ROUNDS) as i32);
         let so = Options {
             steps: per_round,
             seed: o.seed.wrapping_add((round as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)),
             heat: Some((HEAT.0 * cooler, HEAT.1 * cooler)),
             // a page left as it was is a change of the coding
-            remutate: 0,
+            remutate: if zip { o.remutate } else { 0 },
             early_stop: 0,
             restart: 0,
             checkpoints: false,
@@ -151,15 +160,46 @@ pub fn search(start: SearchState, page: Arc<PageCost>, o: &Options, polish_only:
         }
     }
     let mut state = starts.swap_remove(0);
+    if zip {
+        page.tune_order(&state);
+    }
     best = polish(&mut state, cost.as_ref(), o.threads, true);
+    if zip {
+        (state, best) = end_line(state, best, &page, o);
+    }
     found.log(found.steps, best, best, began);
     found.seconds = began.elapsed().as_secs_f64();
     if o.checkpoints {
         found.checkpoints.push(checkpoint(&found, &state, &page, began));
     }
     (found.best, found.best_cost) = (state, best);
-    let coding = found.best.coded.as_ref().unwrap().coding.clone();
+    let coding = found.best.coded.as_ref().map(|c| c.coding.clone());
     (found, coding)
+}
+
+/// The smallest page near `state`'s that gets a ZIP .cmd's short header (zip::cmd): 1 page in 256 has
+/// the CRC for it, so a move or a few are tried until some do. `state` itself if none does.
+fn end_line(state: SearchState, cost: usize, page: &PageCost, o: &Options) -> (SearchState, usize) {
+    const TRIES: u64 = 1 << 16;
+    let short = |s: &SearchState| crate::zip::cmd(&page.page(&mut s.clone())).is_ok_and(|c| c.1 == crate::zip::HEADER);
+    if short(&state) {
+        return (state, cost);
+    }
+    let seeds: Vec<u64> = (0..TRIES).collect();
+    let tried = par_map(&seeds, o.threads, |&i| {
+        let mut rand = Rng::new(o.seed ^ (i + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        let mut s = state.clone();
+        for _ in 0..=i % 4 {
+            s.mutate(&mut rand);
+        }
+        crate::zip::ends_line(&page.page(&mut s)).then(|| (page.cost(&mut s), s))
+    });
+    let mut tried: Vec<(usize, SearchState)> = tried.into_iter().flatten().collect();
+    tried.sort_by_key(|t| t.0);
+    let n = tried.len();
+    let found = tried.into_iter().find(|t| short(&t.1));
+    crate::note!("ZIP: {n} pages near the best end cmd's line, {}", found.as_ref().map_or("none fit".into(), |f| format!("the smallest {:+} bits", f.0 as isize - cost as isize)));
+    found.map_or((state, cost), |(c, s)| (s, c))
 }
 
 fn median(runs: &[Run]) -> usize {
