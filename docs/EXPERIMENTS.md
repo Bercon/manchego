@@ -345,6 +345,37 @@ mode ran many searches and continued the best. Both were removed:
 | **Letters as part of the search state** (`opt.letter_moves 0.1`: the shader names' one-letter alphabet searched, a move trading two letters and the quick polish's letter swaps; fresh 20k builds, the nine examples, six seeds; then 200k builds) | **Kept, on by default.** On 200k builds (resumed from the 100k checkpoints of today's search for 100k steps, the nine examples, three seeds) −73 bytes over 27 builds (20/1/6, p 0.009) at 9% more time, and −49 against the default given 110k steps (18/0/9, p 0.12; the mean walk −45, 22/1/4, p 0.001); the extra 10k steps alone gave −24. On fresh 20k builds: against 20k steps −215 bytes over 54 builds (41/2/11, p < 0.001) at 51% more time; against 30k steps (40% more time) −86 (33/1/20, p 0.10), still at 8% more time. The walks' mean is 27 worse than at 30k steps: the gain is in the polishes' letter swaps. From the 50k checkpoints for 20k steps −13 (12/1/8) at 39% more time. kornell_box and fluid_dynamics_101 gain most (11–17 bytes each over three seeds). |
 | **The names' alphabet by letter frequency** (`opt.name_alphabet frequency`: the letters the page uses most first) | Not kept. +7 bytes over 27 fresh 20k builds (15/0/12); `--steps 1` −10 on the ten examples. |
 
+### Freer names on INCENDIUM (December 2026)
+
+INCENDIUM's project file holds the search back: `keep_short_names` with `short_name_release: 0.01`
+keeps its 53 one-letter names, `skip_moves: [fields, aliases]` its struct fields, and
+`group_local_names` ties locals of one source name. Whole `.cmd` files of long searches on 32 threads,
+several numbers are seeds 0, 100 and 200, all but the settings named as in the project file (`aliases` has no
+effect on WebGPU):
+
+| Settings | `tcp`, 500k steps, 4 min | `tcp`, 2.7M, 20 min | `zip`, 900k, 9 min | `zip`, 2M, 19 min |
+|---|---|---|---|---|
+| the project file's | 3768, 3769, 3762 | 3754, 3753 | 3756, 3765 | 3760 |
+| **fields free, release 0.1** | **3752, 3764, 3761** | **3745, 3746** | **3759, 3756** | |
+| fields free, release 0.3 | 3757, 3760, 3758 | | | |
+| release 0.1 | 3762 | | | |
+| fields free | 3763 | | 3763 | |
+| no `group_local_names` | 3795 | | | |
+| no `keep_short_names` | 3815 | | | |
+| none of the three (the defaults) | 3830 | 3814 | 3855 | 3855 |
+
+- **Without the limits the page is 60 to 100 bytes bigger, and time doesn't close the gap.** Five times
+  the steps took 16 bytes off with Brotli, and twice the steps none with PPMd. The author's names are a start the search
+  doesn't find by itself: freeing them all is the dearest single change (47 bytes), ungrouping the locals
+  the next (27).
+- **Loosened, not lifted, they are better.** Struct fields free and ten times the releases was smaller on
+  each of five Brotli pairs, by 7 bytes on average at 500k steps and 8 at 2.7M, at 5 to 12% more time. 0.1
+  and 0.3 are the same.
+- **At the default 20k steps**, seeds 0, 100, 200 and 300, it is 3 bytes bigger on average with Brotli (0,
+  +10, +1, +2) and 10 smaller as a ZIP (−13, −6, −8, −15). A ZIP's long searches gain nothing sure from
+  it (+3 and −9).
+- **Brotli wins on INCENDIUM after long searches**, 3745 to 3756 bytes, the best of each.
+
 ## Shader and script passes
 
 Measured and left out:

@@ -327,7 +327,7 @@ The kinds are the same in every language: `statements` moves a shader's statemen
 | `short_names` | `short_name_release` | releases a name `keep_short_names` keeps, or gives it back; drawn only with `short_name_release` above 0, as that share of all the moves |
 
 A move kind in the list is off for good: with `swizzles` off the swizzles print as written, and with `commas` off there are no comma bodies. Turn a move off when it costs bytes on average at the step counts you use: each move kind makes the space larger, and a larger space needs more steps. On INCENDIUM at 50 000 steps:
-- turning on `fields` cost 11.5 bytes, and `js_names` 10;
+- turning on `fields` cost 11.5 bytes, and `js_names` 10 (with the search of December 2026 `fields` pays in long searches: [EXPERIMENTS.md](EXPERIMENTS.md#freer-names-on-incendium-december-2026));
 - `operands` saved 1;
 - `commas` changed nothing ([EXPERIMENTS.md](EXPERIMENTS.md#shader-and-script-passes)).
 
@@ -339,13 +339,13 @@ Default `false`. Names that are one letter long as written keep their letter:
 
 `short_name_release` makes this a soft rule.
 
-Use it when the source already uses one-letter names chosen with care, typically a hand-minified or previously packed shader. It shrinks the name space, so a short search finds good names sooner. On INCENDIUM turning it off cost about 33 bytes at 50 000 steps, the largest single effect in the 2026-12-08 ablation: the page was the same length, but the search's naming of the `advect` shader compressed worse. With much longer searches the gap narrows.
+Use it when the source already uses one-letter names chosen with care, typically a hand-minified or previously packed shader. It shrinks the name space, so a short search finds good names sooner. On INCENDIUM turning it off cost about 33 bytes at 50 000 steps, the largest single effect in the 2026-12-08 ablation: the page was the same length, but the search's naming of the `advect` shader compressed worse. Longer searches don't make up for it: 47 bytes at 500 000 steps ([EXPERIMENTS.md](EXPERIMENTS.md#freer-names-on-incendium-december-2026)).
 
 ### `opt.short_name_release`
 
 Default `0`. With `keep_short_names`: the share of the search's moves (0 up to, not including, 1) that release one of the kept one-letter names to the search, or give a released one its letter back. A released shader name is ranked like any other. A released script variable can be swapped like any other, and gets its letter back only where the letter is free in its scopes. At `0.01` one move in a hundred is such a move: the search starts from the author's names and drops one only when the acceptance rule takes the change.
 
-Use it when the hand-picked names are good but probably not all of them are best. It's an error without `keep_short_names`.
+Use it when the hand-picked names are good but probably not all of them are best. On INCENDIUM `0.1`, with the `fields` move on as well, was 7 to 8 bytes smaller than `0.01` without it in searches of 500 000 steps and more ([EXPERIMENTS.md](EXPERIMENTS.md#freer-names-on-incendium-december-2026)); `0.3` was no better. It's an error without `keep_short_names`.
 
 ### `opt.group_local_names`
 
