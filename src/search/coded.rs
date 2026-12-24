@@ -34,6 +34,8 @@ const POLISH_MOVES: (f64, f64) = (0.15, 0.15);
 /// The share of the walks' moves that are the best of a few renames by a guess (links::screened), where the
 /// search can change all the names.
 const SCREENED: f64 = 0.5;
+/// The share of the walks' candidates with a second move.
+const SECOND: f64 = 0.2;
 /// The guess, in bits, above which the polish leaves a rename out.
 const HOPELESS: i32 = 32;
 /// The windows of the page parsed again by a move that left the page as it was.
@@ -80,6 +82,9 @@ impl CostFn for CodedCost {
         }
         let ties = links::ties(&self.page, state)?;
         links::screened(state, &ties, rand)
+    }
+    fn second_moves(&self) -> f64 {
+        SECOND
     }
     fn hopeless(&self, parent: &SearchState, child: &SearchState) -> bool {
         (parent.names != child.names || parent.js_names != child.js_names)
