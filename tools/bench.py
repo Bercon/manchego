@@ -4,10 +4,14 @@ examples, step counts, a timed build and a results file that a rerun goes on fro
 Only the standard library; Python 3.9+.
 """
 
+import contextlib
 import csv
+import os
 import re
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -38,15 +42,63 @@ def executable(path):
 
 def build(exe, example, out_dir, args, env=None):
     """One build of an example: (final size in bytes, wall seconds, its output). Exits if it fails."""
+    return build_timed(exe, example, out_dir, args, env)[:3]
+
+
+def build_timed(exe, example, out_dir, args, env=None):
+    """`build`, and the build's processor seconds."""
     cmd = [str(exe), str(ROOT / "examples" / example), "--quiet", "--output.dir", str(out_dir)] + args
     began = time.perf_counter()
-    p = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, env=env)
+    p = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+    stdout, stderr = p.communicate()
     wall = time.perf_counter() - began
-    out = p.stdout + p.stderr
+    out = stdout + stderr
     m = re.search(r"final size (\d+) bytes", out)
     if p.returncode != 0 or not m:
-        sys.exit(f"failed: {' '.join(cmd)}\n{p.stdout}\n{p.stderr}")
-    return int(m.group(1)), wall, out
+        sys.exit(f"failed: {' '.join(cmd)}\n{stdout}\n{stderr}")
+    return int(m.group(1)), wall, out, cpu_seconds(p)
+
+
+def cpu_seconds(process):
+    """The processor time of a finished process in seconds, 0 where it isn't known (not Windows)."""
+    if os.name != "nt":
+        return 0.0
+    import ctypes
+    from ctypes import wintypes
+    times = [wintypes.FILETIME() for _ in range(4)]
+    handle = wintypes.HANDLE(int(process._handle))
+    if not ctypes.windll.kernel32.GetProcessTimes(handle, *(ctypes.byref(t) for t in times)):
+        return 0.0
+    return sum((t.dwHighDateTime << 32) + t.dwLowDateTime for t in times[2:]) / 1e7
+
+
+@contextlib.contextmanager
+def machine_slot(slots=4):
+    """Held while a build runs: at most `slots` builds at once on the machine, over every benchmark that
+    asks. The locks are the system's, so a benchmark that is stopped lets go of its own."""
+    if os.name != "nt":
+        yield
+        return
+    import msvcrt
+    folder = Path(tempfile.gettempdir()) / "manchego_bench_slots"
+    folder.mkdir(exist_ok=True)
+    while True:
+        for i in range(slots):
+            f = open(folder / str(i), "a+b")
+            try:
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError:
+                f.close()
+                continue
+            try:
+                yield
+            finally:
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+                f.close()
+            return
+        time.sleep(0.2)
 
 
 def stopwatch():
@@ -62,6 +114,7 @@ class Results:
     def __init__(self, path, fields):
         self.path, self.fields = path, fields
         self.rows = []
+        self.lock = threading.Lock()
         if path.exists():
             with path.open() as f:
                 self.rows = list(csv.DictReader(f))
@@ -75,6 +128,7 @@ class Results:
             self.file.flush()
 
     def add(self, row):
-        self.writer.writerow(row)
-        self.file.flush()
-        self.rows.append({k: str(v) for k, v in row.items()})
+        with self.lock:
+            self.writer.writerow(row)
+            self.file.flush()
+            self.rows.append({k: str(v) for k, v in row.items()})
