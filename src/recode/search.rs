@@ -59,6 +59,9 @@ const HOLD: usize = 2_000;
 const TRIALS: usize = 4_000;
 const TRIAL: usize = 2_000;
 
+/// The share of what a change adds to the symbols' entropy that counts beside its bits.
+const SOFT: f32 = 0.1;
+
 /// What could be copied at each position.
 pub struct Matches {
     /// (distance, longest length)
@@ -526,7 +529,7 @@ pub fn another(page: &Page, from: &Coding, limit: u32, wanted: impl Fn(&[u8]) ->
     let limit = limit.max(now.bits);
     for _ in 0..TRIES {
         let (changed, margin) = if moves.rand.below(WINDOWS) == 0 { (moves.window(&now, &mut window, &mut edit), MARGIN.1) } else { (moves.parse(&now.c.copies, &mut edit), MARGIN.0) };
-        if changed && now.try_edit(page, &edit, margin, &mut w, |bits| bits <= limit) {
+        if changed && now.try_edit(page, &edit, margin, &mut w, 0.0, |bits| bits <= limit) {
             let stream = m.stream(page, &now.c);
             if wanted(&stream) {
                 return Some(stream);
@@ -612,14 +615,14 @@ impl Walk<'_> {
         let accept = |bits: u32| f64::from(bits) <= bound;
         let Walk { page, moves, now, w, edit, .. } = self;
         let done = if moves.rand.below(WINDOWS) == 0 {
-            moves.window(now, &mut self.window, edit) && now.try_edit(page, edit, MARGIN.1, w, accept)
+            moves.window(now, &mut self.window, edit) && now.try_edit(page, edit, MARGIN.1, w, SOFT, accept)
         } else if !moves.others.is_empty() && moves.rand.below(BORROWED) == 0 {
-            moves.borrow(now, edit) && now.try_edit(page, edit, MARGIN.1, w, accept)
+            moves.borrow(now, edit) && now.try_edit(page, edit, MARGIN.1, w, SOFT, accept)
         } else if moves.rand.below(MAPS) == 0 {
             change_map(now, &mut moves.rand, &mut self.costs, &mut self.new)
                 .is_some_and(|k| map_guess(now, k, &self.new, &mut self.costs) <= MARGIN.2 && now.try_map(k, &self.new, w, accept))
         } else if moves.rand.below(BLOCKS) != 0 {
-            moves.parse(&now.c.copies, edit) && now.try_edit(page, edit, MARGIN.0, w, accept)
+            moves.parse(&now.c.copies, edit) && now.try_edit(page, edit, MARGIN.0, w, SOFT, accept)
         } else {
             self.next.clone_from(&now.c);
             change_blocks(&mut self.next, page.data.len(), &mut moves.rand) && self.become_next(accept)

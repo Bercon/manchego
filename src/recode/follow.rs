@@ -413,7 +413,7 @@ impl Coded {
             s.parse_again(&page, from, to, noise, &mut f.finder, &mut f.window, &mut edit);
             if s.c.copies[from..to] != edit.new[..] {
                 let now = s.bits;
-                s.try_edit(&page, &edit, 8, &mut f.work, |bits| bits <= now);
+                s.try_edit(&page, &edit, 8, &mut f.work, 0.0, |bits| bits <= now);
             }
         }
         Coded::of(page.data, s)
