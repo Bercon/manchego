@@ -799,39 +799,6 @@ impl Counts {
         }
     }
 
-    /// The insert-only command at the end more or less; its symbol is left to `measure_tree`.
-    pub fn tail(&mut self, c: &Coding, end: u32, more: bool) {
-        if let Some((_, insert)) = tail(c, end) {
-            let (one, extra) = if more { (1, INSERT[insert].1) } else { (u32::MAX, INSERT[insert].1.wrapping_neg()) };
-            self.extra = self.extra.wrapping_add(extra);
-            let b = &mut self.in_block[1][block_at(&c.command_blocks, c.copies.last().map_or(0, Copy::end)) as usize];
-            *b = b.wrapping_add(one);
-        }
-    }
-}
-
-/// The counts of one page made those of another.
-pub struct Tally<'a> {
-    pub n: Counts,
-    /// the code lengths of the first
-    pub lengths: &'a Lengths,
-    /// the bits it has cost so far at those: about what it will have cost
-    pub change: i32,
-}
-
-/// What a symbol that has no code yet is taken for in `Tally::change`: less than it will cost.
-const UNUSED: i32 = 6;
-
-impl Tally<'_> {
-    fn count(&mut self, u: &Use) {
-        self.n.count(u);
-        let l = match self.lengths[u.kind as usize][u.tree as usize][u.symbol as usize] {
-            0 => UNUSED,
-            l => i32::from(l),
-        };
-        self.change += if u.more { l } else { -l };
-    }
-
     /// The literals `from..to` of the page of `c` more or less.
     fn literals(&mut self, c: &Coding, data: &[u8], from: u32, to: u32, more: bool) {
         if from >= to {
@@ -854,8 +821,7 @@ impl Tally<'_> {
         let pos = if k == 0 { 0 } else { c.copies[k - 1].end() };
         let mut extra = 0;
         let ring = command_uses(c, c, &c.copies[k], pos, ring, more, |u| self.count(&u), &mut extra);
-        self.n.extra = self.n.extra.wrapping_add_signed(extra);
-        self.change += extra;
+        self.extra = self.extra.wrapping_add_signed(extra);
         ring
     }
 
@@ -873,6 +839,16 @@ impl Tally<'_> {
             self.literals(c, data, pos, data.len() as u32, more);
         }
         ring
+    }
+
+    /// The insert-only command at the end more or less; its symbol is left to `measure_tree`.
+    pub fn tail(&mut self, c: &Coding, end: u32, more: bool) {
+        if let Some((_, insert)) = tail(c, end) {
+            let (one, extra) = if more { (1, INSERT[insert].1) } else { (u32::MAX, INSERT[insert].1.wrapping_neg()) };
+            self.extra = self.extra.wrapping_add(extra);
+            let b = &mut self.in_block[1][block_at(&c.command_blocks, c.copies.last().map_or(0, Copy::end)) as usize];
+            *b = b.wrapping_add(one);
+        }
     }
 
     /// From the counts of `old` to those of `new`, where copies `i..` of the one and `j..` of the
