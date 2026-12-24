@@ -72,33 +72,66 @@ def cpu_seconds(process):
     return sum((t.dwHighDateTime << 32) + t.dwLowDateTime for t in times[2:]) / 1e7
 
 
+def locked(path):
+    """The file at `path` opened and held by a system lock, or None where another holds it."""
+    import msvcrt
+    try:
+        f = open(path, "a+b")
+    except OSError:
+        return None
+    try:
+        f.seek(0)
+        msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        return f
+    except OSError:
+        f.close()
+        return None
+
+
+def first_in_line(folder, ticket):
+    """Whether no build came before the one of `ticket`. Tickets nobody holds any more are removed."""
+    for other in sorted(folder.iterdir()):
+        if other.name >= ticket.name:
+            break
+        f = locked(other)
+        if f is None and other.exists():
+            return False
+        if f is not None:
+            f.close()
+            other.unlink(missing_ok=True)
+    return True
+
+
 @contextlib.contextmanager
 def machine_slot(slots=4):
     """Held while a build runs: at most `slots` builds at once on the machine, over every benchmark that
-    asks. The locks are the system's, so a benchmark that is stopped lets go of its own."""
+    asks, first come first served. The locks are the system's, so a benchmark that is stopped lets go of
+    its own."""
     if os.name != "nt":
         yield
         return
-    import msvcrt
     folder = Path(tempfile.gettempdir()) / "manchego_bench_slots"
-    folder.mkdir(exist_ok=True)
-    while True:
-        for i in range(slots):
-            f = open(folder / str(i), "a+b")
-            try:
-                f.seek(0)
-                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
-            except OSError:
-                f.close()
-                continue
-            try:
-                yield
-            finally:
-                f.seek(0)
-                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
-                f.close()
-            return
-        time.sleep(0.2)
+    line = folder / "line"
+    line.mkdir(parents=True, exist_ok=True)
+    held = None
+    while held is None:
+        ticket = line / f"{time.time_ns():020}-{os.getpid()}-{threading.get_ident()}"
+        held = locked(ticket)
+    slot = None
+    try:
+        while slot is None:
+            if first_in_line(line, ticket):
+                slot = next((f for f in (locked(folder / str(i)) for i in range(slots)) if f), None)
+            if slot is None:
+                time.sleep(0.1)
+    finally:
+        held.close()
+        with contextlib.suppress(OSError):
+            ticket.unlink(missing_ok=True)
+    try:
+        yield
+    finally:
+        slot.close()
 
 
 def stopwatch():
