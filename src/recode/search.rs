@@ -52,6 +52,11 @@ const MARGIN: (i32, i32, i32) = (2, 8, 12);
 /// The trees' codes are chosen with care every so many steps, and held in between.
 const HOLD: usize = 500;
 
+/// After every so many steps comes a trial: a change of the trees or block types and up to TRIAL
+/// steps to make up for it.
+const TRIALS: usize = 2_000;
+const TRIAL: usize = 1_000;
+
 /// What could be copied at each position.
 pub struct Matches {
     /// (distance, longest length)
@@ -377,6 +382,11 @@ fn map_guess(now: &State, k: usize, new: &[(usize, u8)], costs: &mut Vec<u32>) -
     sum
 }
 
+/// A tree none of the `entries` in use has, or a new one.
+fn empty_tree(map: &[u8], entries: &[usize]) -> usize {
+    (0..=u8::MAX).find(|&t| entries.iter().all(|&e| map[e] != t)).map_or(usize::MAX, usize::from)
+}
+
 /// A change of a context map, for `State::try_map`: which map, and in `new` its entries' new trees. None if
 /// it came to nothing.
 fn change_map(now: &State, rand: &mut Rng, costs: &mut Vec<u32>, new: &mut Vec<(usize, u8)>) -> Option<usize> {
@@ -389,8 +399,7 @@ fn change_map(now: &State, rand: &mut Rng, costs: &mut Vec<u32>, new: &mut Vec<(
     let trees = *map.iter().max().unwrap() as usize + 1;
     new.clear();
     let e = entries[rand.below(entries.len())];
-    // an empty tree there is, or a new one
-    let empty = (0..trees).find(|&t| entries.iter().all(|&e| map[e] as usize != t)).unwrap_or(trees);
+    let empty = empty_tree(map, &entries);
     match rand.below(32) {
         // two trees one
         0 => {
@@ -492,59 +501,197 @@ struct Chain {
     from: Coding,
 }
 
+/// An annealing under way.
+struct Walk<'a> {
+    page: &'a Page,
+    moves: Moves<'a>,
+    now: State,
+    /// the smallest coding met, and its bits
+    best: Coding,
+    least: u32,
+    w: Work,
+    edit: Edit,
+    window: Window,
+    next: Coding,
+    costs: Vec<u32>,
+    new: Vec<(usize, u8)>,
+}
+
 /// The smallest coding one annealing meets, and its bits with codes chosen closely.
 fn anneal(page: &Page, matches: &Matches, chain: &Chain, steps: usize) -> (u32, Coding) {
     let mut w = Work::default();
-    let mut moves = Moves { page, matches, rand: Rng::new(0x5eed + (chain.round << 16 | chain.number) as u64) };
+    let moves = Moves { page, matches, rand: Rng::new(0x5eed + (chain.round << 16 | chain.number) as u64) };
     let mut now = State::new(page, chain.from.clone(), &mut w);
-    let (mut best, mut least) = (now.c.clone(), u32::MAX);
-    let mut edit = Edit::default();
+    now.know_entries(page);
     let mut window = Window::default();
     window.own = Some(Own::default());
-    let mut next = now.c.clone();
-    let (mut costs, mut new) = (Vec::new(), Vec::new());
-    now.know_entries(page);
+    let (best, next) = (now.c.clone(), now.c.clone());
+    let mut walk = Walk { page, moves, now, best, least: u32::MAX, w, edit: Edit::default(), window, next, costs: Vec::new(), new: Vec::new() };
+    walk.hold(Reach::One);
     let hot = HEAT.0 * 0.5f64.powi(chain.round as i32);
-    for s in 0..steps {
-        if s % HOLD == 0 {
-            now.hold(if s == 0 { Reach::One } else { Reach::None }, &mut w);
-            if now.bits < least {
-                (best, least) = (now.c.clone(), now.bits);
-            }
-        }
+    let (mut s, mut trials) = (0, 0);
+    while s < steps {
         let t = hot * (HEAT.1 / HEAT.0).powf(s as f64 / steps as f64);
-        let bound = f64::from(now.bits) - t * moves.rand.f64().max(1e-300).ln();
-        let accept = |bits: u32| f64::from(bits) <= bound;
-        if moves.rand.below(WINDOWS) == 0 {
-            if !moves.window(&now, &mut window, &mut edit) || !now.try_edit(page, &edit, MARGIN.1, &mut w, accept) {
-                continue;
-            }
-        } else if moves.rand.below(MAPS) == 0 {
-            let Some(k) = change_map(&now, &mut moves.rand, &mut costs, &mut new) else { continue };
-            if map_guess(&now, k, &new, &mut costs) > MARGIN.2 || !now.try_map(k, &new, &mut w, accept) {
-                continue;
-            }
-        } else if moves.rand.below(BLOCKS) != 0 {
-            if !moves.parse(&now.c.copies, &mut edit) || !now.try_edit(page, &edit, MARGIN.0, &mut w, accept) {
-                continue;
-            }
-        } else {
-            next.clone_from(&now.c);
-            if !change_blocks(&mut next, page.data.len(), &mut moves.rand) {
-                continue;
-            }
-            let then = State::with(page, next.clone(), now.held().clone(), &mut w);
-            if !accept(then.bits) {
-                continue;
-            }
-            now = then;
-            now.know_entries(page);
+        for _ in 0..HOLD {
+            walk.step(t);
         }
-        #[cfg(test)]
-        assert_eq!(now.bits, State::with(page, now.c.clone(), now.held().clone(), &mut w).bits, "step {s}");
-        if now.bits < least {
-            (best, least) = (now.c.clone(), now.bits);
+        s += HOLD;
+        if s / TRIALS > trials {
+            trials = s / TRIALS;
+            s += walk.trial(t);
+        }
+        walk.hold(Reach::None);
+    }
+    (Meter { care: Care::Close, ..Meter::default() }.bits(page, &walk.best), walk.best)
+}
+
+impl Walk<'_> {
+    /// Codes chosen with care for the trees as they are.
+    fn hold(&mut self, reach: Reach) {
+        self.now.hold(reach, &mut self.w);
+        self.seen();
+    }
+
+    fn seen(&mut self) {
+        if self.now.bits < self.least {
+            self.best.clone_from(&self.now.c);
+            self.least = self.now.bits;
         }
     }
-    (Meter { care: Care::Close, ..Meter::default() }.bits(page, &best), best)
+
+    /// The most bits a change may lead to at the temperature `t`.
+    fn bound(&mut self, t: f64) -> f64 {
+        f64::from(self.now.bits) - t * self.moves.rand.f64().max(1e-300).ln()
+    }
+
+    /// One small change, made if the bits it leads to are taken at the temperature `t`.
+    fn step(&mut self, t: f64) {
+        let bound = self.bound(t);
+        let accept = |bits: u32| f64::from(bits) <= bound;
+        let Walk { page, moves, now, w, edit, .. } = self;
+        let done = if moves.rand.below(WINDOWS) == 0 {
+            moves.window(now, &mut self.window, edit) && now.try_edit(page, edit, MARGIN.1, w, accept)
+        } else if moves.rand.below(MAPS) == 0 {
+            change_map(now, &mut moves.rand, &mut self.costs, &mut self.new)
+                .is_some_and(|k| map_guess(now, k, &self.new, &mut self.costs) <= MARGIN.2 && now.try_map(k, &self.new, w, accept))
+        } else if moves.rand.below(BLOCKS) != 0 {
+            moves.parse(&now.c.copies, edit) && now.try_edit(page, edit, MARGIN.0, w, accept)
+        } else {
+            self.next.clone_from(&now.c);
+            change_blocks(&mut self.next, page.data.len(), &mut moves.rand) && self.become_next(accept)
+        };
+        if done {
+            #[cfg(test)]
+            assert_eq!(self.now.bits, State::with(self.page, self.now.c.clone(), self.now.held().clone(), &mut self.w).bits);
+            self.seen();
+        }
+    }
+
+    /// The coding `next`, if `accept` takes its bits.
+    fn become_next(&mut self, accept: impl Fn(u32) -> bool) -> bool {
+        let then = State::with(self.page, self.next.clone(), self.now.held().clone(), &mut self.w);
+        let taken = accept(then.bits);
+        if taken {
+            self.now = then;
+            self.now.know_entries(self.page);
+        }
+        taken
+    }
+
+    /// Changes the trees or the block types whatever it costs, and goes on from there: the parse
+    /// and the maps take some steps to suit them. All of it is undone if the bits then aren't taken
+    /// at the temperature `t`. Returns the steps made.
+    fn trial(&mut self, t: f64) -> usize {
+        let bound = self.bound(t);
+        let before = self.now.clone();
+        if !self.change_structure() {
+            return 0;
+        }
+        // the maps first, which matter the most to a new tree
+        for _ in 0..TRIAL / 10 {
+            let bits = self.now.bits;
+            if let Some(k) = change_map(&self.now, &mut self.moves.rand, &mut self.costs, &mut self.new) {
+                self.now.try_map(k, &self.new, &mut self.w, |b| b <= bits);
+            }
+        }
+        let over = |now: &State| f64::from(now.bits) - bound;
+        let first = over(&self.now);
+        let mut s = 0;
+        // (one that got rid of little of its cost in the first quarter won't make it)
+        while s < TRIAL && (s != TRIAL / 4 || over(&self.now) <= (first * 0.6).max(8.0)) {
+            self.step(t / 2.0);
+            s += 1;
+        }
+        self.hold(Reach::None);
+        if over(&self.now) > 0.0 {
+            self.now = before;
+        }
+        s
+    }
+
+    /// Two trees made one, one parted, a stretch given a block type of its own, or a block gone.
+    fn change_structure(&mut self) -> bool {
+        let Walk { page, moves: Moves { rand, .. }, now, w, new, next, .. } = self;
+        let kind = rand.below(3);
+        if kind < 2 {
+            let k = usize::from(rand.below(5) == 0);
+            let map = if k == 0 { &now.c.literal_map } else { &now.c.distance_map };
+            let entries: Vec<usize> = now.entries(k).collect();
+            let from = map[entries[rand.below(entries.len())]];
+            let of = entries.iter().copied().filter(|&e| map[e] == from);
+            new.clear();
+            if kind == 0 {
+                let to = map[entries[rand.below(entries.len())]];
+                new.extend(of.map(|e| (e, to)));
+            } else {
+                let (half, to) = (rand.next_u64(), empty_tree(map, &entries));
+                if to > 250 {
+                    return false;
+                }
+                new.extend(of.enumerate().filter(|(i, _)| half >> (i & 63) & 1 == 1).map(|(_, e)| (e, to as u8)));
+            }
+            return !new.is_empty() && now.try_map(k, new, w, |_| true);
+        }
+        next.clone_from(&now.c);
+        stretch_of_its_own(next, page.data.len() as u32, rand) && self.become_next(|_| true)
+    }
+}
+
+/// A block gone, or a stretch of the page given a block type of its own.
+fn stretch_of_its_own(c: &mut Coding, end: u32, rand: &mut Rng) -> bool {
+    // the literals' as often as the other two
+    let which = rand.below(4).saturating_sub(1);
+    let (types, blocks) = match which {
+        0 => (c.modes.len(), &mut c.literal_blocks),
+        1 => (c.command_blocks.iter().map(|b| b.1 as usize + 1).max().unwrap(), &mut c.command_blocks),
+        _ => (c.distance_map.len() / 4, &mut c.distance_blocks),
+    };
+    if blocks.len() > 1 && rand.below(3) == 0 {
+        blocks.remove(1 + rand.below(blocks.len() - 1));
+        return true;
+    }
+    let (a, b) = (rand.below(end as usize) as u32, rand.below(end as usize) as u32);
+    let (from, to) = (a.min(b), if rand.below(3) == 0 { end } else { a.max(b) });
+    if types >= 250 || to - from < end / 50 {
+        return false;
+    }
+    let at = |p: u32| blocks[blocks.partition_point(|x| x.0 <= p) - 1].1;
+    let (was, after) = (at(from), at(to.min(end - 1)));
+    let mut new: Blocks = blocks.iter().copied().filter(|x| x.0 < from || x.0 > to).collect();
+    new.push((from, types as u8));
+    if to < end {
+        new.push((to, after));
+    }
+    new.sort_unstable();
+    *blocks = new;
+    let was = was as usize;
+    match which {
+        0 => {
+            c.modes.push(c.modes[was]);
+            c.literal_map.extend_from_within(was * 64..(was + 1) * 64);
+        }
+        2 => c.distance_map.extend_from_within(was * 4..(was + 1) * 4),
+        _ => {}
+    }
+    true
 }
