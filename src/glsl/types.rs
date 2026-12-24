@@ -144,7 +144,7 @@ pub fn wgsl_spelling(canonical: &str) -> Option<String> {
         "bool" => "bool".into(),
         _ => {
             let k = canonical.chars().last()?;
-            let h = canonical.strip_suffix(k).filter(|_| matches!(k, '2' | '3' | '4'))?;
+            let h = canonical.strip_suffix(k).filter(|_| matches!(k, '2'..='4'))?;
             match h {
                 "vec" => format!("vec{k}f"),
                 "ivec" => format!("vec{k}i"),
