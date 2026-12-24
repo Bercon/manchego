@@ -7,6 +7,7 @@
 //! first, each kept only if the .cmd still gets smaller with the ones before it.
 
 use crate::glsl::ast::Node;
+use crate::search::links::Named;
 use crate::search::optimizer::{par_map, CostFn};
 use crate::annotations::GroupKind;
 use crate::search::state::{flip_operands, swap_choice, toggle_comma, MoveKind, PairKind, PolishLetters, SearchState};
@@ -30,6 +31,8 @@ pub enum Move {
     SortRuns(u8),
     /// two one-letter names trade letters (SearchState::letter_swaps)
     Letter(usize, usize),
+    /// these names given at once (links::assignments)
+    Names(std::sync::Arc<Vec<(Named, String)>>),
 }
 
 impl Move {
@@ -44,6 +47,7 @@ impl Move {
             Move::Page(..) => MoveKind::Page,
             Move::Pair(k, ..) => k.move_kind(),
             Move::Letter(..) => MoveKind::Letters,
+            Move::Names(_) => MoveKind::Copies,
         }
     }
 }
@@ -96,7 +100,8 @@ fn all_moves(state: &SearchState) -> Vec<Move> {
 pub fn try_apply(state: &mut SearchState, mv: Move) -> Option<Move> {
     match mv {
         Move::Pair(k, i, j) => state.swap_pair(k, i, j).then_some(mv),
-        // not its own inverse: undone by restoring the state
+        // not their own inverse: undone by restoring the state
+        Move::Names(ref names) => state.give_texts(names).then_some(mv),
         Move::SortRuns(_) => Some(apply(state, mv)),
         _ => Some(apply(state, mv)),
     }
@@ -128,6 +133,9 @@ pub fn apply(state: &mut SearchState, mv: Move) -> Move {
         }
         Move::Page(g, i, j) => state.swap_page(g, i, j),
         Move::Letter(p, q) => state.swap_letters(p, q),
+        Move::Names(ref names) => {
+            state.give_texts(names);
+        }
         Move::Parens => state.module.cond_parens = !state.module.cond_parens,
         Move::Alias(k) => {
             let undo = Move::Alias(state.alias);
@@ -245,6 +253,20 @@ fn descend_last(state: &mut SearchState, cost: &dyn CostFn, threads: usize, wide
             return (best, ms.into_iter().zip(costs).collect());
         }
     }
+}
+
+/// The improving ones of these moves made, best first, as a round of `descend` does; the new cost, and how many
+/// could be made.
+pub fn try_all(state: &mut SearchState, cost: &dyn CostFn, threads: usize, ms: &[Move], best: usize) -> (usize, usize) {
+    let base = &*state;
+    let costs = par_map(ms, threads, |mv| {
+        let mut s = base.clone();
+        try_apply(&mut s, mv.clone()).map_or(usize::MAX, |_| cost.cost(&mut s))
+    });
+    let mut improving: Vec<(usize, usize)> = costs.iter().enumerate().filter(|(_, c)| **c < best).map(|(k, &c)| (c, k)).collect();
+    improving.sort();
+    let order: Vec<usize> = improving.into_iter().map(|(_, k)| k).collect();
+    (keep_improving(state, cost, threads, ms, &order, best), costs.iter().filter(|&&c| c != usize::MAX).count())
 }
 
 /// The moves of `order` made one after another, each kept only if the cost falls below the best
