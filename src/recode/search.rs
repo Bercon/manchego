@@ -36,9 +36,11 @@ impl Effort {
 const ROUNDS: usize = 4;
 /// The temperature in bits, from the first step of a round to its last.
 const HEAT: (f64, f64) = (2.0, 0.2);
-/// One step in this many parses a window again; of the others one in MAPS changes a context map,
-/// one in BLOCKS the block types, and the rest make one small change of the parse.
+/// One step in this many parses a window again; of the others one in BORROWED (after the first
+/// round) says a stretch as another chain's end of the round before did, one in MAPS changes a
+/// context map, one in BLOCKS the block types, and the rest make one small change of the parse.
 const WINDOWS: usize = 3;
+const BORROWED: usize = 3;
 const MAPS: usize = 20;
 const BLOCKS: usize = 200;
 /// The most copies of a window, and its most bytes.
@@ -146,6 +148,8 @@ struct Moves<'a> {
     page: &'a Page,
     matches: &'a Matches,
     rand: Rng,
+    /// the copies of the codings the chains ended the round before with
+    others: &'a [Vec<Copy>],
 }
 
 impl Moves<'_> {
@@ -183,6 +187,42 @@ impl Moves<'_> {
         let noise = self.rand.below(NOISE + 1) as u32;
         now.parse_again(self.page, from, to, (noise, self.rand.next_u64()), &mut { self.matches }, window, e);
         copies[from..to] != e.new[..]
+    }
+
+    /// A stretch that another coding says otherwise, said as that does; false if there is none near
+    /// a random place.
+    fn borrow(&mut self, now: &State, e: &mut Edit) -> bool {
+        if self.others.is_empty() || now.c.copies.is_empty() {
+            return false;
+        }
+        let (a, b) = (&now.c.copies[..], &self.others[self.rand.below(self.others.len())][..]);
+        let mut i = self.rand.below(a.len());
+        let mut j = b.partition_point(|c| c.at < a[i].at);
+        let most = i + 64;
+        while i < a.len().min(most) && j < b.len() && a[i] == b[j] {
+            (i, j) = (i + 1, j + 1);
+        }
+        let at = |c: &[Copy], k: usize| c.get(k).map_or(u32::MAX, |c| c.at);
+        let end = |c: &[Copy], k: usize| if k == 0 { 0 } else { c[k - 1].end() };
+        // back and on to where no copy of either goes across
+        while i > 0 && end(a, i) > at(b, j) || j > 0 && end(b, j) > at(a, i) {
+            if end(a, i) > at(b, j) { i -= 1 } else { j -= 1 }
+        }
+        let (mut to, mut until) = (i, j);
+        for _ in 0..few(&mut self.rand) {
+            if at(a, to) <= at(b, until) { to += 1 } else { until += 1 }
+        }
+        (to, until) = (to.min(a.len()), until.min(b.len()));
+        while end(a, to) > at(b, until) || end(b, until) > at(a, to) {
+            if end(a, to) > at(b, until) { until += 1 } else { to += 1 }
+        }
+        if a[i..to] == b[j..until] || to + until > i + j + 40 {
+            return false;
+        }
+        (e.from, e.to) = (i, to);
+        e.new.clear();
+        e.new.extend_from_slice(&b[j..until]);
+        true
     }
 
     /// A random change of the parse; false if it came to nothing.
@@ -455,10 +495,12 @@ pub fn improve(page: &Page, starts: &[Coding], e: Effort) -> Coding {
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     let mut chains: Vec<Chain> = (0..e.chains).map(|k| Chain { round: 0, number: k, from: starts[k % starts.len()].clone() }).collect();
     let mut best: Option<(u32, Coding)> = None;
+    let mut others: Vec<Vec<Copy>> = Vec::new();
     for round in 1..=ROUNDS {
-        let mut ends = par_map(&chains, threads, |c| anneal(page, &matches, c, e.steps / ROUNDS));
+        let mut ends = par_map(&chains, threads, |c| anneal(page, &matches, &others, c, e.steps / ROUNDS));
         ends.sort_by_key(|x| x.0);
         let top = (ends.len() / 4).max(1);
+        others = ends.iter().map(|x| x.1.copies.clone()).collect();
         for (k, c) in chains.iter_mut().enumerate() {
             *c = Chain { round, number: k, from: ends[k % top].1.clone() };
         }
@@ -477,7 +519,7 @@ const TRIES: usize = 20_000;
 /// after it, so for what the bytes happen to be, each stream is a new draw. None if none is.
 pub fn another(page: &Page, from: &Coding, limit: u32, wanted: impl Fn(&[u8]) -> bool) -> Option<Vec<u8>> {
     let matches = Matches::new(&page.data);
-    let mut moves = Moves { page, matches: &matches, rand: Rng::new(0xa707) };
+    let mut moves = Moves { page, matches: &matches, rand: Rng::new(0xa707), others: &[] };
     let (mut m, mut w, mut edit, mut window) = (Meter::best(), Work::default(), Edit::default(), Window::default());
     let mut now = State::new(page, from.clone(), &mut w);
     // (the state's bits are those of the quick codes, a little more than the stream's)
@@ -518,9 +560,9 @@ struct Walk<'a> {
 }
 
 /// The smallest coding one annealing meets, and its bits with codes chosen closely.
-fn anneal(page: &Page, matches: &Matches, chain: &Chain, steps: usize) -> (u32, Coding) {
+fn anneal(page: &Page, matches: &Matches, others: &[Vec<Copy>], chain: &Chain, steps: usize) -> (u32, Coding) {
     let mut w = Work::default();
-    let moves = Moves { page, matches, rand: Rng::new(0x5eed + (chain.round << 16 | chain.number) as u64) };
+    let moves = Moves { page, matches, rand: Rng::new(0x5eed + (chain.round << 16 | chain.number) as u64), others };
     let mut now = State::new(page, chain.from.clone(), &mut w);
     now.know_entries(page);
     let mut window = Window::default();
@@ -571,6 +613,8 @@ impl Walk<'_> {
         let Walk { page, moves, now, w, edit, .. } = self;
         let done = if moves.rand.below(WINDOWS) == 0 {
             moves.window(now, &mut self.window, edit) && now.try_edit(page, edit, MARGIN.1, w, accept)
+        } else if !moves.others.is_empty() && moves.rand.below(BORROWED) == 0 {
+            moves.borrow(now, edit) && now.try_edit(page, edit, MARGIN.1, w, accept)
         } else if moves.rand.below(MAPS) == 0 {
             change_map(now, &mut moves.rand, &mut self.costs, &mut self.new)
                 .is_some_and(|k| map_guess(now, k, &self.new, &mut self.costs) <= MARGIN.2 && now.try_map(k, &self.new, w, accept))
