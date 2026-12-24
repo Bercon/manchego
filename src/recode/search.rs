@@ -19,7 +19,7 @@ pub struct Effort {
 
 impl Default for Effort {
     fn default() -> Effort {
-        Effort { chains: 16, steps: 200_000 }
+        Effort { chains: 8, steps: 600_000 }
     }
 }
 
@@ -27,7 +27,7 @@ impl Effort {
     /// For a build whose walks made this many steps: a fraction of the search's time, and a second
     /// or so without a search.
     pub fn after(steps: usize) -> Effort {
-        Effort { steps: (20 * steps).clamp(20_000, 1_000_000), ..Effort::default() }
+        Effort { steps: (60 * steps).clamp(60_000, 3_000_000), ..Effort::default() }
     }
 }
 
@@ -39,7 +39,7 @@ const HEAT: (f64, f64) = (2.0, 0.2);
 /// One step in this many parses a window again; of the others one in BORROWED (after the first
 /// round) says a stretch as another chain's end of the round before did, one in MAPS changes a
 /// context map, one in BLOCKS the block types, and the rest make one small change of the parse.
-const WINDOWS: usize = 3;
+const WINDOWS: usize = 16;
 const BORROWED: usize = 3;
 const MAPS: usize = 20;
 const BLOCKS: usize = 200;
@@ -52,12 +52,12 @@ const NOISE: usize = 8;
 const MARGIN: (i32, i32, i32) = (2, 8, 12);
 
 /// The trees' codes are chosen with care every so many steps, and held in between.
-const HOLD: usize = 500;
+const HOLD: usize = 2_000;
 
 /// After every so many steps comes a trial: a change of the trees or block types and up to TRIAL
 /// steps to make up for it.
-const TRIALS: usize = 2_000;
-const TRIAL: usize = 1_000;
+const TRIALS: usize = 4_000;
+const TRIAL: usize = 2_000;
 
 /// What could be copied at each position.
 pub struct Matches {

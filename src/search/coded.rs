@@ -104,7 +104,7 @@ pub fn search(start: SearchState, page: Arc<PageCost>, o: &Options, polish_only:
     let zip = compress::bootstrap_in_use() == compress::Bootstrap::Zip;
     let cost: Arc<dyn CostFn> = if zip { page.clone() } else { Arc::new(CodedCost { page: page.clone() }) };
     // the walks go on improving the first coding
-    let effort = Effort { steps: (4 * o.steps).clamp(4_000, 40_000), ..Effort::default() };
+    let effort = Effort { steps: (24 * o.steps).clamp(24_000, 240_000), ..Effort::default() };
     let mut state = if zip { start } else { with_coding(start, &page, effort) };
     if zip {
         page.tune_order(&state);
