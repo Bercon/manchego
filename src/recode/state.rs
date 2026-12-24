@@ -643,27 +643,6 @@ pub struct Work {
     pub seen: Seen,
 }
 
-/// n log2 n.
-static ENTROPY: std::sync::LazyLock<Vec<f32>> = std::sync::LazyLock::new(|| (0..1 << 16).map(|n| if n == 0 { 0.0 } else { n as f32 * (n as f32).log2() }).collect());
-
-/// What changes of the counts, made already, added to the entropy of the trees.
-fn drift(trees: &Trees, uses: &[Use]) -> f32 {
-    let f = |n: i32| ENTROPY[n as usize];
-    let mut sorted: Vec<(u8, u8, u16, i32)> = uses.iter().map(|u| (u.kind, u.tree, u.symbol, if u.more { 1 } else { -1 })).collect();
-    sorted.sort_unstable();
-    let mut sum = 0.0;
-    for tree in sorted.chunk_by(|a, b| (a.0, a.1) == (b.0, b.1)) {
-        let counts = &trees[tree[0].0 as usize][tree[0].1 as usize].counts;
-        for same in tree.chunk_by(|a, b| a.2 == b.2) {
-            let n = counts[same[0].2 as usize] as i32;
-            sum -= f(n) - f(n - same.iter().map(|x| x.3).sum::<i32>());
-        }
-        let all = counts.iter().sum::<u32>() as i32;
-        sum += f(all) - f(all - tree.iter().map(|x| x.3).sum::<i32>());
-    }
-    sum
-}
-
 impl Work {
     /// The bits of a tree's quick code, and whether it is the one from smoothed counts.
     fn quick(&mut self, h: &Histogram, kind: usize) -> (u32, bool) {
@@ -1100,9 +1079,9 @@ impl State {
     }
 
     /// Tries an edit of the parse: makes it if `accept` takes the bits it leads to, else leaves
-    /// everything as it was. `accept` gets the bits and `soft` times what the edit adds to the symbols' entropy. A change whose symbols alone cost `margin` bits more at the code
+    /// everything as it was. A change whose symbols alone cost `margin` bits more at the code
     /// lengths now isn't measured.
-    pub fn try_edit(&mut self, page: &Page, e: &Edit, margin: i32, w: &mut Work, soft: f32, accept: impl FnOnce(u32) -> bool) -> bool {
+    pub fn try_edit(&mut self, page: &Page, e: &Edit, margin: i32, w: &mut Work, accept: impl FnOnce(u32) -> bool) -> bool {
         let n = self.c.copies.len();
         let end = page.data.len() as u32;
         let from = if e.from == 0 { 0 } else { self.c.copies[e.from - 1].end() };
@@ -1201,8 +1180,7 @@ impl State {
             }
         }
         self.bits = self.total();
-        let over = if soft > 0.0 { (soft * drift(&self.trees, &w.uses)).round() as i32 } else { 0 };
-        let kept = touched.len() <= 16 && accept(self.bits.saturating_add_signed(over));
+        let kept = touched.len() <= 16 && accept(self.bits);
         if kept {
             self.c.copies.splice(e.from..e.to, e.new.iter().copied());
             self.rings.splice(e.from..k, w.rings.iter().copied());
