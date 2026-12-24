@@ -608,7 +608,8 @@ pub fn compress_page(html: &str, server: Option<Bootstrap>, coding: Option<&reco
         _ => recode::read(&stream, &data),
     };
     let Some(coding) = coding.filter(|_| data.len() <= recode::LONGEST) else { return Ok(stream) };
-    let coding = recode::improve(&page, &[coding], effort);
+    let starts: Vec<recode::Coding> = [Some(coding), recode::read(&stream, &data)].into_iter().flatten().collect();
+    let coding = recode::improve(&page, &starts, effort);
     let better = recode::Meter::best().stream(&page, &coding);
     let mut decoded = Vec::new();
     let right = brotli::BrotliDecompress(&mut &better[..], &mut decoded).is_ok() && decoded == data;
