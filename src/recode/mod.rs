@@ -618,6 +618,9 @@ impl Meter {
         if self.care == Care::Best {
             tidy(&mut self.tables, &mut n.literal_map, &mut n.literal_trees, &n.used_literal);
             tidy(&mut self.tables, &mut n.distance_map, &mut n.distance_trees, &n.used_distance);
+            // (the block switches' few codes aren't worth it)
+            let trees = [(&n.literal_trees, &n.literals, 256), (&n.command_split.types, &n.commands, 704), (&n.distance_trees, &n.distances, alphabet)];
+            self.tables.know(trees.iter().flat_map(|&(trees, h, alphabet)| trees.iter().map(move |&t| (&h[t as usize].counts[..], alphabet))));
         }
     }
 

@@ -2,6 +2,7 @@
 //! bits its description takes, and the description itself.
 
 use super::finest::{finest, skipped, Reach};
+use crate::search::optimizer::par_map;
 use std::collections::HashMap;
 
 /// The most symbols an alphabet here has (insert-and-copy lengths: 704).
@@ -437,6 +438,9 @@ pub enum Care {
     Best,
 }
 
+/// The most codes `Tables` remembers.
+const KNOWN: usize = 1 << 10;
+
 /// Buffers `Tables` reuses.
 #[derive(Default)]
 pub struct Tables {
@@ -505,11 +509,24 @@ impl Tables {
             return x.clone();
         }
         let x = self.chosen(real, alphabet, care);
-        if self.known.len() >= 1 << 10 {
+        if self.known.len() >= KNOWN {
             self.known.clear();
         }
         self.known.insert(key, x.clone());
         x
+    }
+
+    /// Chooses the best codes for these counts (and alphabets), all at once: `code` knows them then.
+    pub fn know<'a>(&mut self, all: impl Iterator<Item = (&'a [u32], usize)>) {
+        let mut new: Vec<(usize, Vec<u32>)> = all.map(|(real, alphabet)| (alphabet, real.to_vec())).filter(|key| !self.known.contains_key(key)).collect();
+        new.sort_unstable();
+        new.dedup();
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let codes = par_map(&new, threads, |(alphabet, real)| Tables::default().chosen(real, *alphabet, Care::Best));
+        if self.known.len() + new.len() > KNOWN {
+            self.known.clear();
+        }
+        self.known.extend(new.into_iter().zip(codes));
     }
 
     /// The bits of the description of a code of these lengths.

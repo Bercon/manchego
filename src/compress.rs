@@ -148,8 +148,9 @@ impl Bootstrap {
 
     /// For a page whose stream the short TCP header doesn't fit, as for its line break pair: a stream
     /// of a coding near `coding` that it does, the `.cmd` as small as this stream's bits would have it
-    /// (or a byte or so more, if there is none). None: the stream will do, or nothing helps.
-    fn refit(self, stream: &[u8], page: &recode::Page, coding: &recode::Coding) -> Option<Vec<u8>> {
+    /// (or a byte or so more, if there is none). None: the stream will do, or nothing helps. `meter`:
+    /// the one that wrote it.
+    fn refit(self, stream: &[u8], page: &recode::Page, coding: &recode::Coding, meter: &mut recode::Meter) -> Option<Vec<u8>> {
         let (short, any) = self.tcp()?;
         let bits = stream_bits(stream);
         let cost = self.bits(bits);
@@ -159,7 +160,7 @@ impl Bootstrap {
         let size = cost.div_ceil(8);
         (size..size + any.len() - short.len()).find_map(|size| {
             let wanted = |s: &[u8]| fits(short, s).is_some_and(|body| short.len() + body.len() <= size && decode_open(&body).is_some_and(|v| v == page.data));
-            recode::another(page, coding, (size * 8 - (cost - bits)) as u32, wanted)
+            recode::another(page, coding, meter, (size * 8 - (cost - bits)) as u32, wanted)
         })
     }
 }
@@ -609,14 +610,15 @@ pub fn compress_page(html: &str, server: Option<Bootstrap>, coding: Option<&reco
     };
     let Some(coding) = coding.filter(|_| data.len() <= recode::LONGEST) else { return Ok(stream) };
     let coding = recode::improve(&page, &[coding], effort);
-    let better = recode::Meter::best().stream(&page, &coding);
+    let mut meter = recode::Meter::best();
+    let better = meter.stream(&page, &coding);
     let mut decoded = Vec::new();
     let right = brotli::BrotliDecompress(&mut &better[..], &mut decoded).is_ok() && decoded == data;
     if !right {
         return Err("the written file's own encoder (recode) made a stream that isn't the page: a bug".into());
     }
     let stream = if better.len() < stream.len() { better } else { stream };
-    Ok(server.and_then(|b| b.refit(&stream, &page, &coding)).unwrap_or(stream))
+    Ok(server.and_then(|b| b.refit(&stream, &page, &coding, &mut meter)).unwrap_or(stream))
 }
 
 /// The .cmd file: the script in the metadata block, then the rest of the stream.
@@ -1093,7 +1095,7 @@ mod tests {
             for b in [Bootstrap::Tcp, Bootstrap::TcpFirefox] {
                 let short = b.tcp().unwrap().0;
                 let had = fits(short, &first).is_none();
-                let better = b.refit(&first, &page, &coding);
+                let better = b.refit(&first, &page, &coding, &mut recode::Meter::best());
                 assert_eq!(better.is_some(), had);
                 let (cmd, n) = b.write(better.as_ref().unwrap_or(&first)).unwrap();
                 cmd_stops(&cmd, n);

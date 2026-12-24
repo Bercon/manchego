@@ -58,26 +58,51 @@ fn form(map: &[u8], trees: usize, most: u32) -> (u32, Vec<u32>) {
     (rest, counts)
 }
 
-/// How a context map of `trees` clusters is sent: the bits, whether move-to-front, the zero runs.
-pub fn map_form(tables: &mut Tables, map: &[u8], trees: usize, care: Care) -> (u32, bool, u32) {
+/// A way to send a context map: its bits, all but the code's, and the counts that is for.
+struct Way {
+    bits: u32,
+    front: bool,
+    most: u32,
+    rest: u32,
+    counts: Vec<u32>,
+}
+
+/// The ways to send a context map of `trees` clusters, in bits of the quick codes.
+fn ways(tables: &mut Tables, map: &[u8], trees: usize) -> Vec<Way> {
     let mtf = move_to_front(map);
-    let mut forms = Vec::new();
+    let mut ways = Vec::new();
     for (front, m) in [(true, mtf.as_slice()), (false, map)] {
         let longest = m.split(|&v| v != 0).map(<[u8]>::len).max().unwrap_or(0) as u32;
         for most in 0..=if longest == 0 { 0 } else { longest.ilog2() } {
             let (rest, counts) = form(m, trees, most);
-            forms.push((rest + tables.bits(&counts, counts.len(), Care::Quick), front, most, rest, counts));
+            ways.push(Way { bits: rest + tables.bits(&counts, counts.len(), Care::Quick), front, most, rest, counts });
         }
     }
-    let least = forms.iter().map(|f| f.0).min().unwrap();
-    if care != Care::Quick {
-        for f in &mut forms {
-            f.0 = if f.0 <= least + FORMS { f.3 + tables.bits(&f.4, f.4.len(), care) } else { u32::MAX };
-        }
-    }
+    ways
+}
+
+/// Those of the ways that better codes may make the smallest.
+fn near(ways: &[Way]) -> impl Iterator<Item = &Way> {
+    let least = ways.iter().map(|w| w.bits).min().unwrap();
+    ways.iter().filter(move |w| w.bits <= least + FORMS)
+}
+
+/// How a context map of `trees` clusters is sent: the bits, whether move-to-front, the zero runs.
+pub fn map_form(tables: &mut Tables, map: &[u8], trees: usize, care: Care) -> (u32, bool, u32) {
+    let ways = ways(tables, map, trees);
     // (the first of the least)
-    let f = forms.iter().min_by_key(|f| f.0).unwrap();
-    (f.0, f.1, f.2)
+    let least = if care == Care::Quick {
+        ways.iter().map(|w| (w.bits, w.front, w.most)).min_by_key(|w| w.0)
+    } else {
+        near(&ways).map(|w| (w.rest + tables.bits(&w.counts, w.counts.len(), care), w.front, w.most)).min_by_key(|w| w.0)
+    };
+    least.unwrap()
+}
+
+/// Chooses the best codes `map_form` needs for these maps, all at once.
+fn know_forms<'a>(tables: &mut Tables, maps: impl Iterator<Item = &'a [u8]>, trees: usize) {
+    let all: Vec<Vec<Way>> = maps.map(|map| ways(tables, map, trees)).collect();
+    tables.know(all.iter().flat_map(|w| near(w)).map(|w| (&w.counts[..], w.counts.len())));
 }
 
 /// The changes `tidy` tries, and its temperature in bits from the first to the last.
@@ -103,7 +128,6 @@ pub fn tidy(tables: &mut Tables, map: &mut Vec<u8>, trees: &mut Vec<u8>, used: &
     let (least, mut front, mut most) = map_form(tables, map, many, Care::Quick);
     // the map now and its bits, the trees in the order of their numbers
     let (mut now, mut bits, mut order) = (map.clone(), least, trees.clone());
-    let mut best = (map_form(tables, map, many, Care::Best).0, now.clone(), order.clone());
     // the smallest by the quick codes, to be measured with the best ones
     let mut few: Vec<(u32, Vec<u8>, Vec<u8>)> = Vec::new();
     for t in 0..TRIES {
@@ -149,6 +173,8 @@ pub fn tidy(tables: &mut Tables, map: &mut Vec<u8>, trees: &mut Vec<u8>, used: &
             few.truncate(CLOSE);
         }
     }
+    know_forms(tables, few.iter().map(|x| &x.1[..]).chain([&map[..]]), many);
+    let mut best = (map_form(tables, map, many, Care::Best).0, map.clone(), trees.clone());
     for (_, map, order) in few {
         let bits = map_form(tables, &map, many, Care::Best).0;
         if bits < best.0 {

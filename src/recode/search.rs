@@ -518,11 +518,12 @@ const TRIES: usize = 20_000;
 
 /// The stream of a coding of the page near `from`: the first of those small changes of its parse
 /// lead to, none of more than `limit` bits, that is `wanted`. A change moves or alters every bit
-/// after it, so for what the bytes happen to be, each stream is a new draw. None if none is.
-pub fn another(page: &Page, from: &Coding, limit: u32, wanted: impl Fn(&[u8]) -> bool) -> Option<Vec<u8>> {
+/// after it, so for what the bytes happen to be, each stream is a new draw. None if none is. `m`: one
+/// with the best codes, which knows those of `from` from its stream.
+pub fn another(page: &Page, from: &Coding, m: &mut Meter, limit: u32, wanted: impl Fn(&[u8]) -> bool) -> Option<Vec<u8>> {
     let matches = Matches::new(&page.data);
     let mut moves = Moves { page, matches: &matches, rand: Rng::new(0xa707), others: &[] };
-    let (mut m, mut w, mut edit, mut window) = (Meter::best(), Work::default(), Edit::default(), Window::default());
+    let (mut w, mut edit, mut window) = (Work::default(), Edit::default(), Window::default());
     // the codes as written take a tenth of a second, those chosen closely a few milliseconds for a
     // few bits more: enough to tell the codings that can't fit
     let mut close = Meter { care: Care::Close, ..Meter::default() };
