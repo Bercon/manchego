@@ -11,7 +11,7 @@
 use crate::compress;
 use crate::recode::{self, Coded, Coding, Effort, Follower};
 use crate::search::optimizer::{announce_walks, par_map, run_walks, stopped, Checkpointed, CostFn, Options, Pool, Run};
-use crate::search::polish::{polish, take_parts};
+use crate::search::polish::polish;
 use crate::search::profile::{time, Step};
 use crate::search::links;
 use crate::search::state::{MoveKind, SearchState};
@@ -222,9 +222,8 @@ pub fn search(start: SearchState, page: Arc<PageCost>, o: &Options, polish_only:
 /// The best ends of the last round finished: their codings improved, all at once in the time of one,
 /// and the smallest taken, as how much that takes off differs more between the ends than their costs
 /// do. With the improved coding other changes of the page pay, and with those another coding, so
-/// the page is polished and given the parts of the other ends that make it smaller, and its coding
-/// improved again, until nothing is gained. The state with its final coding, and what it cost
-/// before it.
+/// the page is polished and its coding improved again, until nothing is gained. The state with its
+/// final coding, and what it cost before it.
 fn finish(mut ends: Vec<SearchState>, cost: &dyn CostFn, steps: usize, threads: usize) -> (SearchState, usize) {
     let coded = |s: &SearchState| s.coded.clone().unwrap();
     let effort = Effort::after(steps);
@@ -233,15 +232,9 @@ fn finish(mut ends: Vec<SearchState>, cost: &dyn CostFn, steps: usize, threads: 
     ends.retain(|s| met.insert(coded(s).data.clone()));
     // the smallest so far: its bits, what it cost before its coding was improved, the state
     let mut best: Option<(u32, usize, SearchState)> = None;
-    let mut others = Vec::new();
     for turn in 1..=TURNS {
         let polished = turn > 1 || steps >= POLISHED_FROM;
-        let mut costs: Vec<usize> = ends.iter_mut().map(|s| if polished { polish(s, cost, threads, true) } else { cost.cost(s) }).collect();
-        if turn == 1 {
-            others = ends.clone();
-        } else if take_parts(&mut ends[0], &others, cost, threads) < costs[0] {
-            costs[0] = polish(&mut ends[0], cost, threads, true);
-        }
+        let costs: Vec<usize> = ends.iter_mut().map(|s| if polished { polish(s, cost, threads, true) } else { cost.cost(s) }).collect();
         let pages: Vec<recode::Page> = ends.iter().map(|s| recode::Page::new(&coded(s).data)).collect();
         let codings: Vec<(usize, Coding)> = ends.iter().enumerate().map(|(k, s)| (k, coded(s).coding.clone())).collect();
         let (k, bits, coding) = recode::improve_any(&pages, &codings, effort);

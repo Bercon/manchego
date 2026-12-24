@@ -8,7 +8,6 @@ pub mod inlines;
 pub mod links;
 pub mod names;
 pub mod optimizer;
-pub mod parts;
 pub mod polish;
 pub mod printed;
 pub mod profile;

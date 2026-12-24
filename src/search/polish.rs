@@ -8,7 +8,6 @@
 
 use crate::glsl::ast::Node;
 use crate::search::optimizer::{par_map, CostFn};
-use crate::search::parts::{self, Part};
 use crate::annotations::GroupKind;
 use crate::search::state::{flip_operands, swap_choice, toggle_comma, MoveKind, PairKind, PolishLetters, SearchState};
 
@@ -240,64 +239,37 @@ fn descend_last(state: &mut SearchState, cost: &dyn CostFn, threads: usize, wide
             let pairs: Vec<Move> = state.pair_moves().into_iter().map(|(k, i, j)| Move::Pair(k, i, j)).collect();
             ms.extend(pairs);
         }
-        let make = |s: &mut SearchState, k: usize| try_apply(s, ms[k].clone()).is_some();
+        let base = &*state;
+        // the early stop: a move only matters at or below `best`, and the mildest ascent takes
+        // the least worsening, so moves predicted far above it needn't be finished (STOPPED)
+        let stop = crate::search::stop_bound(base, best, cost.stop_margin());
+        let costs = par_map(&ms, threads, |mv| {
+            let mut s = base.clone();
+            match try_apply(&mut s, mv.clone()) {
+                Some(_) if cost.hopeless(base, &s) => usize::MAX,
+                Some(_) => crate::search::with_stop_bound(stop, || cost.cost(&mut s)),
+                None => usize::MAX,
+            }
+        });
+        let mut improving: Vec<(usize, usize)> = costs.iter().enumerate().filter(|(_, c)| **c < best).map(|(k, &c)| (c, k)).collect();
+        improving.sort();
+        let order: Vec<usize> = improving.into_iter().map(|(_, k)| k).collect();
         let before = best;
-        let (now, costs) = try_all(state, cost, threads, ms.len(), &make, true, best);
-        best = now;
+        best = keep_improving(state, cost, threads, &ms, &order, best);
         if best == before {
             return (best, ms.into_iter().zip(costs).collect());
         }
     }
 }
 
-/// One round over the changes 0..`n`, which `make` makes (false: not valid in that state): all
-/// costed at once on the state, then the improving ones made best first, each kept only if the cost
-/// still falls with the ones before it. The new cost, and each change's on the state as it was
-/// (usize::MAX where not valid). `screened`: those a guess gives no hope aren't costed.
-fn try_all(state: &mut SearchState, cost: &dyn CostFn, threads: usize, n: usize, make: &Make, screened: bool, best: usize) -> (usize, Vec<usize>) {
-    let base = &*state;
-    // the early stop: a move only matters at or below `best`, and the mildest ascent takes
-    // the least worsening, so moves predicted far above it needn't be finished (STOPPED)
-    let stop = crate::search::stop_bound(base, best, cost.stop_margin());
-    let all: Vec<usize> = (0..n).collect();
-    let costs = par_map(&all, threads, |&k| {
-        let mut s = base.clone();
-        if !make(&mut s, k) || screened && cost.hopeless(base, &s) {
-            return usize::MAX;
-        }
-        crate::search::with_stop_bound(stop, || cost.cost(&mut s))
-    });
-    let mut improving: Vec<(usize, usize)> = costs.iter().enumerate().filter(|(_, c)| **c < best).map(|(k, &c)| (c, k)).collect();
-    improving.sort_unstable();
-    let order: Vec<usize> = improving.into_iter().map(|(_, k)| k).collect();
-    (keep_improving(state, cost, threads, make, &order, best), costs)
-}
-
-/// Makes the change of a number; false if it isn't valid in the state.
-type Make<'a> = dyn Fn(&mut SearchState, usize) -> bool + Sync + 'a;
-
-/// The parts of other ends of the search (search::parts) taken over, one or a few that go together
-/// at a time, each kept if the cost falls, until none helps. Returns the cost.
-pub fn take_parts(state: &mut SearchState, others: &[SearchState], cost: &dyn CostFn, threads: usize) -> usize {
-    let mut best = cost.cost(state);
-    loop {
-        let parts: Vec<(&SearchState, Part)> = others.iter().flat_map(|o| parts::differing(state, o).into_iter().map(move |p| (o, p))).collect();
-        let before = best;
-        best = try_all(state, cost, threads, parts.len(), &|s, k| parts::take(s, parts[k].0, &parts[k].1), false, best).0;
-        if best == before {
-            return best;
-        }
-    }
-}
-
-/// The changes of `order` made one after another, each kept only if the cost falls below the best
+/// The moves of `order` made one after another, each kept only if the cost falls below the best
 /// so far with the ones kept before it; returns the new best. The same moves are kept as when
 /// they are tried one at a time, but `threads` are costed at once, each on the current state: the
 /// first of them that improves is kept (those before it don't improve on this state, so one at a
 /// time they would have been dropped), and the next batch starts after it on the new state.
 /// Mostly a few of the improving moves are kept, so this takes a batch per kept move rather than
 /// a compression per move.
-fn keep_improving(state: &mut SearchState, cost: &dyn CostFn, threads: usize, make: &Make, order: &[usize], mut best: usize) -> usize {
+fn keep_improving(state: &mut SearchState, cost: &dyn CostFn, threads: usize, ms: &[Move], order: &[usize], mut best: usize) -> usize {
     let mut rest = order;
     while !rest.is_empty() {
         let n = rest.len().min(threads.max(1));
@@ -305,7 +277,7 @@ fn keep_improving(state: &mut SearchState, cost: &dyn CostFn, threads: usize, ma
         let stop = crate::search::stop_bound(base, best, cost.stop_margin());
         let tried = par_map(&rest[..n], threads, |&k| {
             let mut s = base.clone();
-            make(&mut s, k).then(|| (crate::search::with_stop_bound(stop, || cost.cost(&mut s)), s))
+            try_apply(&mut s, ms[k].clone()).map(|_| (crate::search::with_stop_bound(stop, || cost.cost(&mut s)), s))
         });
         let first = tried.into_iter().enumerate().find_map(|(i, t)| t.filter(|(c, _)| *c < best).map(|(c, s)| (i, c, s)));
         match first {
