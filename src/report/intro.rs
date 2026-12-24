@@ -6,7 +6,7 @@ use super::map::{key, seed_extend, SrcTok};
 use super::lex::lex_text;
 use super::{Kind, Lang, Layer, LayerData, Link, NameSpan, Report, Span};
 use crate::glsl::parse::Result;
-use crate::page::{build_page_with, readable_script, Aliases, JsNames, PageSources};
+use crate::page::{readable_script, Aliases, JsNames, PageSources};
 
 /// What the build knows about the page it made.
 pub struct Intro<'a> {
@@ -25,6 +25,8 @@ pub struct Intro<'a> {
     pub js_names: JsNames<'a>,
     pub uniforms: &'a [(String, String)],
     pub choices: &'a [Vec<usize>],
+    /// where the shader parts are in the page (shader_spans); None: they weren't found
+    pub spans: Option<&'a [PartSpan]>,
     /// the project's source files, as documents
     pub files: &'a [SourceFile],
     pub packed: Packed<'a>,
@@ -163,17 +165,19 @@ fn open(k: usize) -> char {
     char::from_u32(0xE100 + k as u32).unwrap()
 }
 
-/// Where each shader part is in the page: (start, end, part index). None when the page made with
+/// A shader part in the page: (start, end, part index).
+pub type PartSpan = (usize, usize, usize);
+
+/// Where each shader part is in `page`, made with `make` from the parts' code. None when the page made with
 /// sentinels isn't the page without them (a part's code isn't where a template literal keeps it).
-fn shader_spans(i: &Intro) -> Result<Option<Vec<(usize, usize, usize)>>> {
-    let marked: Vec<String> = i.code.iter().enumerate().map(|(k, c)| if c.is_empty() { c.clone() } else { format!("{}{c}{CLOSE}", open(k)) }).collect();
-    let (_, page) = build_page_with(i.src, &marked, false, i.aliases, i.js_names, i.uniforms, Some(i.choices))?;
+pub fn shader_spans(page: &str, code: &[String], make: impl Fn(&[String]) -> Result<String>) -> Result<Option<Vec<PartSpan>>> {
+    let marked: Vec<String> = code.iter().enumerate().map(|(k, c)| if c.is_empty() { c.clone() } else { format!("{}{c}{CLOSE}", open(k)) }).collect();
     // as the payload has it (the line break after <html>)
-    let page = String::from_utf8(crate::compress::page_bytes(&page)).map_err(|e| e.to_string())?;
-    let mut clean = String::with_capacity(page.len());
+    let marked = String::from_utf8(crate::compress::page_bytes(&make(&marked)?)).map_err(|e| e.to_string())?;
+    let mut clean = String::with_capacity(marked.len());
     let mut spans = Vec::new();
     let mut opened: Vec<(usize, usize)> = Vec::new();
-    for c in page.chars() {
+    for c in marked.chars() {
         match c as u32 {
             0xE000 => match opened.pop() {
                 Some((k, s)) => spans.push((s, clean.len(), k)),
@@ -183,7 +187,7 @@ fn shader_spans(i: &Intro) -> Result<Option<Vec<(usize, usize, usize)>>> {
             _ => clean.push(c),
         }
     }
-    if clean != i.page || !opened.is_empty() {
+    if clean != page || !opened.is_empty() {
         return Ok(None);
     }
     spans.sort();
@@ -407,9 +411,9 @@ fn parameter_links(report: &Report, links: &[(usize, Link)]) -> Vec<Link> {
 
 /// The report of the build's page.
 pub fn intro_report(i: &Intro) -> Result<Report> {
-    let spans = shader_spans(i)?;
+    let spans = i.spans;
     let embedded: Vec<(usize, usize, Lang, String)> =
-        spans.iter().flatten().map(|&(s, e, k)| (s, e, i.shader_lang, format!("{} shader", i.parts[k]))).collect();
+        spans.iter().copied().flatten().map(|&(s, e, k)| (s, e, i.shader_lang, format!("{} shader", i.parts[k]))).collect();
     let mut report = Report::new(i.title, i.page, &embedded);
     if spans.is_none() {
         report.notes.push("The shader parts weren't found in the page: they show as the script's strings, without their names.".into());
@@ -470,7 +474,7 @@ pub fn intro_report(i: &Intro) -> Result<Report> {
     let mut links: Vec<(usize, Link)> = Vec::new();
     for r in 0..report.regions.len() {
         let region = &report.regions[r];
-        let part = spans.iter().flatten().position(|&(s, e, _)| s == region.start && e == region.end).map(|n| spans.as_ref().unwrap()[n].2);
+        let part = spans.iter().copied().flatten().position(|&(s, e, _)| s == region.start && e == region.end).map(|n| spans.as_ref().unwrap()[n].2);
         let readable = match (region.lang, part) {
             (Lang::Glsl | Lang::Wgsl, Some(k)) => Some((i.readable.map_or(i.code[k].as_str(), |rd| rd[k].as_str()), i.shader_lang)),
             (Lang::Js, _) => script.as_deref().map(|s| (s, Lang::Js)),

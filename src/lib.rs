@@ -29,6 +29,7 @@ pub mod page;
 pub mod report;
 pub mod rng;
 pub mod search;
+pub mod spare;
 pub mod js;
 pub mod js_sites;
 pub mod log;

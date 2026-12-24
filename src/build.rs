@@ -820,7 +820,8 @@ pub fn finish_build(project: &Project, o: &Options, p: Prepared, searched: Optio
         None => (aliases.map_or_else(|| best_aliases(&src, &code, &uniforms), Ok)?, Vec::new()),
     };
     let how = if names.is_empty() { JsNames::AsWritten } else { JsNames::Given(&names) };
-    let (js, page) = build_page_with(&src, &code, false, &aliases, how, &uniforms, Some(&state.page_choices))?;
+    let make = |code: &[String]| build_page_with(&src, code, false, &aliases, how, &uniforms, Some(&state.page_choices));
+    let (js, page) = make(&code)?;
     if !src.annotations.is_empty() {
         crate::js::check_parses(&js).map_err(|e| format!("the script with the annotation groups as chosen: {e}"))?;
     }
@@ -845,11 +846,25 @@ pub fn finish_build(project: &Project, o: &Options, p: Prepared, searched: Optio
     let effort = crate::recode::Effort::after(searched.as_ref().map_or(0, |s| s.history.last().unwrap().0));
     let server = project.server;
     let zip = server == compress::Bootstrap::Zip;
+    let text = |page: &str| String::from_utf8(compress::page_bytes(page)).map_err(|e| e.to_string());
+    let mut spans = crate::report::intro::shader_spans(&text(&page)?, &code, |c| make(c).map(|p| p.1))?;
+    let (mut page, mut coding) = (page, searched.as_ref().and_then(|s| s.coding.clone()));
+    if project.spare_bytes
+        && let (Some(at), Some(from)) = (&spans, &coding)
+    {
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+        if let Some(more) = crate::spare::put_in(&text(&page)?, at, program.lang, from, threads) {
+            crate::note!("Spare bytes: {} put in, {} -> {} bits", more.bytes, more.before, more.bits);
+            // (without the line break page_bytes puts there)
+            page = more.page.replace("<html>\n", "<html>");
+            (spans, coding) = (Some(more.spans), Some(more.coding));
+        }
+    }
     // the page's Brotli stream: a ZIP has none, but for the backup beside it
     let stream = if zip && !project.safe {
         Vec::new()
     } else {
-        compress::compress_page(&page, (bootstrapped && !zip).then_some(server), searched.as_ref().and_then(|s| s.coding.as_ref()), effort)?
+        compress::compress_page(&page, (bootstrapped && !zip).then_some(server), coding.as_ref(), effort)?
     };
     let (cmd, header) = if zip { crate::zip::cmd(&compress::page_bytes(&page))? } else { server.write(&stream)? };
     if zip && header != crate::zip::HEADER {
@@ -867,7 +882,7 @@ pub fn finish_build(project: &Project, o: &Options, p: Prepared, searched: Optio
         None
     };
     let part_names: Vec<String> = project.parts.iter().map(|p| p.name.clone()).collect();
-    let payload = String::from_utf8(compress::page_bytes(&page)).map_err(|e| e.to_string())?;
+    let payload = text(&page)?;
     let heat = if zip { None } else { crate::heat::heat(payload.as_bytes(), &stream) };
     let trace = zip.then(|| crate::heat::trace(payload.as_bytes(), &cmd[header..]));
     let packed = if zip { cmd.len() - header } else { stream.len() };
@@ -884,6 +899,7 @@ pub fn finish_build(project: &Project, o: &Options, p: Prepared, searched: Optio
         js_names: how,
         uniforms: &uniforms,
         choices: &state.page_choices,
+        spans: spans.as_deref(),
         files: &files,
         packed: trace.as_ref().map_or(crate::report::intro::Packed::Brotli(heat.as_ref()), crate::report::intro::Packed::Ppmd),
     };

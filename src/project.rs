@@ -274,6 +274,7 @@ pub struct OptConfig {
     pub local_group_moves: Option<f64>,
     pub clone_names: bool,
     pub literal_spellings: bool,
+    pub spare_bytes: bool,
     pub letter_moves: f64,
     pub webgl_aliases: AliasesConfig,
 }
@@ -291,6 +292,7 @@ impl Default for OptConfig {
             local_group_moves: None,
             clone_names: true,
             literal_spellings: true,
+            spare_bytes: true,
             letter_moves: 0.1,
             webgl_aliases: AliasesConfig::default(),
         }
@@ -877,6 +879,8 @@ pub struct Project {
     pub clone_names: bool,
     /// literal spellings as search choices
     pub literal_spellings: bool,
+    /// spaces and zeros put in where they make the found page smaller (crate::spare)
+    pub spare_bytes: bool,
     /// the weight of the moves that trade two one-letter shader names' letters, and whether the
     /// polish makes them (0: off)
     pub letter_moves: f64,
@@ -1177,6 +1181,7 @@ impl Project {
             local_group_moves: opt.local_group_moves.map(|x| check_share(x, "opt.local_group_moves")).transpose()?,
             clone_names: opt.clone_names,
             literal_spellings: opt.literal_spellings,
+            spare_bytes: opt.spare_bytes,
             letter_moves: check_weight(opt.letter_moves, "opt.letter_moves")?,
             names: src.names.0,
             js_tokens,

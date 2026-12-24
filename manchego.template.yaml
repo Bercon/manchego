@@ -143,6 +143,10 @@ opt:
     # Float literals with an exponent may also print without it, as a choice for the search.
     literal_spellings: true
 
+    # Spaces, and zeros of numbers (`.5`, `1.`), put into the page the search found where they make
+    # it smaller.
+    spare_bytes: true
+
     # The weight of the moves that trade two one-letter shader names' letters everywhere (a used
     # letter with an unused one renames every name that has it); above 0 the polish makes them
     # too. 0: off. The other moves' weights are in docs/SETTINGS.md (opt.skip_moves), 0.1 is

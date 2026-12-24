@@ -103,6 +103,16 @@ pub fn check_parses(js: &str) -> Result<()> {
     Ok(())
 }
 
+/// Whether two scripts are the same but for how they are written: as printed from what is parsed.
+pub fn same_script(a: &str, b: &str) -> bool {
+    let print = |js: &str| {
+        let allocator = Allocator::default();
+        let parsed = Parser::new(&allocator, js, SourceType::script()).parse();
+        (!parsed.diagnostics.has_errors()).then(|| Codegen::new().with_options(CodegenOptions::minify()).build(&parsed.program).code)
+    };
+    a == b || print(a).is_some_and(|x| Some(x) == print(b))
+}
+
 /// The compressor's option sets the build picks from (opt.js.compress_variants): name, join_vars,
 /// sequences. Oxc's smallest first. They differ in how statements join: `var a=1,b=2` or two
 /// declarations, `a(),b()` or `a();b()`, which Brotli may like either way.
