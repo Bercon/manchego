@@ -249,8 +249,8 @@ choices and the finish. Builds of the nine examples on three seeds, 27 a row, ag
 
 100k steps now save 14.7 bytes a page over 20k (18 on the 4 KB intros), 27 of 27 smaller. Chrome compiles the shaders of all 54 pages of
 the first and the last row. **The clock doesn't follow the processor time:** alone on 32 threads a default build takes longer than before
-(core_critical 17.6 s for 15.9, feenikslintu 21.1 for 17.8, virgo_1302 23.3 for 16.2), as the final stage has eight chains
-and so uses eight threads.
+(core_critical 17.6 s for 15.9, feenikslintu 21.1 for 17.8, virgo_1302 23.3 for 16.2), as the final stage had eight chains
+and so used eight threads; since then it has 24 ([Build speed](#build-speed)).
 
 One after another on the merged code at 20k steps: the encoder −13.5 ±1.4, the names −40.1 ±5.5 on top of it, the
 passes −3.4 ±1.1 on top of both, the annotated groups −1.2 ±0.6.
@@ -606,6 +606,27 @@ Measured and left out:
   - *A stale page key fixed:* a move tried and undone left the state's page key at the undone
     page, so a walk starting there took its first unchanged moves for changes. On the nine
     examples at 10k steps only CORE CRITICAL changed (3858 to 3852 bytes, another walk won).
+- **The final stage on more threads** (December 2026): default builds alone on 32 threads take 17% less time, core_critical
+  18.4 s for 21.0, virgo_1302 20.4 for 27.0, feenikslintu 22.0 for 25.7, newton_protocol 15.1 for 18.2. The pages of 27
+  builds come to the same total. The processor time is 1.11×, so with 8 threads or fewer a build takes longer than before.
+  - *24 chains of half the length* instead of eight. On 27 fixed codings, against eight chains (positive is bigger):
+
+    | Chains | Length of each | Bytes a page | Time alone |
+    |---:|---:|---:|---:|
+    | 32 | 1/4 | +1.1 ±0.3 | |
+    | 16 | 1/2 | +0.3 ±0.3 | 0.53× |
+    | 16 | 2/3 | +0.3 ±0.3 | 0.71× |
+    | 32 | 5/12 | +0.3 ±0.3 | 0.61× |
+    | **24** | **1/2** | **−0.1 ±0.3** | **0.59×** |
+    | 32 | 1/2 | 0.0 ±0.2 | 0.80× |
+
+    At the effort of a 100k build 24 were level too, 0.0 ±0.2. More rounds of shorter chains (8 of 32) were worse, +1.7 ±0.4.
+  - *A stream's codes chosen at once,* the same bytes: writing virgo_1302's stream took 0.3 s instead of 3.7.
+  - *A redraw goes back to the found coding* when a change leads over the limit. It used to drift to codings that can't fit:
+    one virgo_1302 gave up after 7 s and took the longer header. Two of 27 builds are smaller, none bigger.
+  - *Didn't pay:* redraws side by side. Each thread had to choose the same codes again, and builds took longer.
+- **The tests with mimalloc too** (December 2026), as the program has it: `cargo test --release` takes 1 minute instead of 15 with the
+  final stage's 24 chains. With the system allocator the builds of 26 tests at once mostly waited for memory, 226 s before those chains.
 - **The mid-walk polishes on all the search's threads** instead of the walk's own 4 (the walk's
   threads are idle meanwhile, so the polishing walk takes more of the machine): 10% less time over
   18 builds at 20k steps (the nine examples, two seeds), core_critical and highway_4k 17–18%, the

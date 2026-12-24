@@ -19,7 +19,7 @@ encoder, and quality 11 makes them one after another, each from an estimate of t
    costs now, a copy moved, cut, taken from another distance or written as literals, a block type's
    border moved, types split and joined, a context given another code. Each change is measured by the
    size of the stream it gives, the codes' own descriptions included.
-   - *Eight chains* run at once, in four rounds. Each round goes on from the best ends of the one before, and the
+   - *24 chains* run at once, in four rounds. Each round goes on from the best ends of the one before, and the
      chains take stretches of the parse from each other.
    - *Held codes.* A code chosen with care takes too long to choose for every change, and one chosen in no time
      is a few bits off, more or fewer as it happens. So the careful ones are held while their counts change

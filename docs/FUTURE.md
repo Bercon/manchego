@@ -65,8 +65,8 @@ one by one, each measured with `--steps 1` builds first:
 
 ### 5. Faster candidates
 
-- **The final stage on all threads.** It has eight chains, so a default build on 32 threads waits for eight of them: virgo_1302
-  takes 23 s, 9 of them in the walks. Two of the stage's three calls are also short but took 2 s each, mostly fixed cost.
+- **The coding the search starts from** takes 1.5 s on eight threads. 24 chains of half the length save 0.7 s, but the pages
+  were 2.4 ±1.3 bytes bigger over 44 builds: worth another try only with more seeds.
 - **Relax together the paths that share their last distances** in the window's parse: about 5% of a carry.
 - **The polish's last round,** which only confirms that nothing helps any more, is about half of a polish.
 

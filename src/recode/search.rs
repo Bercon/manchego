@@ -19,7 +19,7 @@ pub struct Effort {
 
 impl Default for Effort {
     fn default() -> Effort {
-        Effort { chains: 8, steps: 600_000 }
+        Effort { chains: 24, steps: 300_000 }
     }
 }
 
@@ -27,7 +27,7 @@ impl Effort {
     /// For a build whose walks made this many steps: a fraction of the search's time, and a second
     /// or so without a search.
     pub fn after(steps: usize) -> Effort {
-        Effort { steps: (60 * steps).clamp(60_000, 3_000_000), ..Effort::default() }
+        Effort { steps: (30 * steps).clamp(30_000, 1_500_000), ..Effort::default() }
     }
 }
 
