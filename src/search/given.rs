@@ -187,7 +187,9 @@ impl SearchState {
     /// The share of the names, the script's too, that the search can change.
     pub(crate) fn free_names(&mut self) -> f64 {
         let fixed = self.fixed_names();
-        let free = (0..self.names.len()).filter(|&hole| !self.holds(&fixed, hole)).count() + (0..self.js_names.len()).filter(|&v| !self.js_fixed(v)).count();
+        let holes = (0..self.names.len()).filter(|&hole| self.shader_on(self.kind_of(hole)) && !self.holds(&fixed, hole)).count();
+        let vars = if self.js_on(MoveKind::JsNames) { (0..self.js_names.len()).filter(|&v| !self.js_fixed(v)).count() } else { 0 };
+        let free = holes + vars;
         free as f64 / (self.names.len() + self.js_names.len()).max(1) as f64
     }
 

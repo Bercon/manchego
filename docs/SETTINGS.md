@@ -337,6 +337,8 @@ The kinds are the same in every language: `statements` moves a shader's statemen
 | `clusters` | | names copied from one another get another name together; 15% of the walks' steps. Only in the default search |
 | `short_names` | `short_name_release` | releases a name `keep_short_names` keeps, or gives it back; drawn only with `short_name_release` above 0, as that share of all the moves |
 
+With `module_names`, `local_names`, `fields` or `js_names` off, `copies` and `clusters` leave those names alone too. A module-scope or local name can still change to make room for another, and `letters` still trades the letters of all shader names.
+
 A move kind in the list is off for good: with `swizzles` off the swizzles print as written, and with `commas` off there are no comma bodies. Turn a move off when it costs bytes on average at the step counts you use: each move kind makes the space larger, and a larger space needs more steps. On INCENDIUM at 50 000 steps:
 - turning on `fields` cost 11.5 bytes, and `js_names` 10 (with the search of December 2026 `fields` pays in long searches: [EXPERIMENTS.md](EXPERIMENTS.md#freer-names-on-incendium-december-2026));
 - `operands` saved 1;

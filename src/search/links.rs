@@ -112,11 +112,11 @@ impl SearchState {
         }
     }
 
-    /// Whether moves of this kind are made in the name's language.
+    /// Whether moves of this kind may rename it: they are made in its language, and so are its own kind's.
     fn renames(&self, kind: MoveKind, who: Named) -> bool {
         match who {
-            Named::Hole(_) => self.shader_on(kind),
-            Named::Var(_) => self.js_on(kind),
+            Named::Hole(h) => self.shader_on(kind) && self.shader_on(self.kind_of(h)),
+            Named::Var(_) => self.js_on(kind) && self.js_on(MoveKind::JsNames),
         }
     }
 
@@ -495,7 +495,7 @@ impl SearchState {
                 past_a_copy(self, spots, rand);
                 MoveKind::Copies
             }
-            3 if self.letter_moves > 0.0 => {
+            3 if self.letter_moves > 0.0 && self.shader_on(MoveKind::Letters) => {
                 let n = self.a.holes.singles.len();
                 self.trade_letters(rand.below(n), rand.below(n));
                 MoveKind::Letters
@@ -503,7 +503,13 @@ impl SearchState {
             _ => {
                 let k = rand.below(self.names.len() + self.js_names.len());
                 let kind = if k < self.names.len() { self.kind_of(k) } else { MoveKind::JsNames };
-                if kind == MoveKind::JsNames { self.apply_move(kind, rand) } else { self.give_one(kind, rand) }
+                // (one that is off changes nothing: free_names leaves its names out)
+                match kind {
+                    MoveKind::JsNames if self.js_on(kind) => self.apply_move(kind, rand),
+                    MoveKind::JsNames => {}
+                    _ if self.shader_on(kind) => self.give_one(kind, rand),
+                    _ => {}
+                }
                 kind
             }
         }
@@ -539,10 +545,15 @@ mod tests {
     use crate::search::optimizer::CostFn;
 
     fn start(example: &str) -> (Arc<PageCost>, SearchState) {
+        start_with(example, &[])
+    }
+
+    /// An example's start, with settings of its project file changed.
+    fn start_with(example: &str, overrides: &[(String, String)]) -> (Arc<PageCost>, SearchState) {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples").join(example).join("manchego.yaml");
         let mut o = Options { log_passes: false, ..Options::default() };
         o.search.threads = 1;
-        let p = prepare(&Project::load(&path).unwrap(), &o).unwrap();
+        let p = prepare(&Project::load_with(&path, overrides).unwrap(), &o).unwrap();
         let setup = setup_search(p.state.clone(), &p.src, p.rename, p.clone_names, &o).unwrap();
         let mut state = with_coding(setup.start, &setup.cost, crate::recode::Effort { steps: 500, ..Default::default() });
         state.give_names();
@@ -653,6 +664,41 @@ mod tests {
         let (all, some) = (kinds(&state), kinds(&skipping(&["copies", "clusters"])));
         for k in [MoveKind::Copies, MoveKind::Clusters] {
             assert!(all.contains(&k) && !some.contains(&k), "{k:?}");
+        }
+    }
+
+    /// opt.skip_moves: no rename drawn changes a name whose kind is off, but to make room for another's.
+    #[test]
+    fn skipped_names_are_not_renamed() {
+        // (INCENDIUM has fields; its project file skips them and keeps its letters)
+        let free = [("opt.skip_moves", "letters"), ("opt.keep_short_names", "false"), ("opt.short_name_release", "0")].map(|(k, v)| (k.to_string(), v.to_string()));
+        let (page, state) = start_with("incendium", &free);
+        let spots = spots(&page, &state).unwrap();
+        for (key, kind) in [("js_names", MoveKind::JsNames), ("fields", MoveKind::Fields), ("local_names", MoveKind::LocalNames), ("module_names", MoveKind::ModuleNames)] {
+            // how many of the renames change names of the kind
+            let changes = |mut s: SearchState| -> usize {
+                let was = (s.names.clone(), s.js_names.clone());
+                let mut rand = Rng::new(5);
+                let mut n = 0;
+                for k in 0..4_000 {
+                    if k % 8 == 0 {
+                        a_cluster(&mut s, &spots, &mut rand);
+                    } else {
+                        s.a_rename(&spots, &mut rand);
+                    }
+                    let of_kind = |h: usize| s.kind_of(h) == kind && s.names[h] != was.0[h];
+                    n += usize::from(if kind == MoveKind::JsNames { s.js_names != was.1 } else { (0..s.names.len()).any(of_kind) });
+                    s.names.copy_from_slice(&was.0);
+                    s.js_names.copy_from_slice(&was.1);
+                }
+                n
+            };
+            let mut skipped = state.clone();
+            skipped.configure(&[key.to_string()], true).unwrap();
+            let (on, off) = (changes(state.clone()), changes(skipped));
+            // (a module name and a local can be in each other's way)
+            let most = if matches!(kind, MoveKind::JsNames | MoveKind::Fields) { 0 } else { on / 2 };
+            assert!(on > 20 && off <= most, "{key}: {on} on, {off} off");
         }
     }
 
