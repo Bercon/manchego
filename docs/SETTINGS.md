@@ -11,7 +11,7 @@ All of manchego's settings in one place: the keys of the project file (`manchego
 - [Project and sources](#project-and-sources): `api`, `budget`, `parameters`, `html`, `js`, `shaders`
 - [output](#output): `dir`, `name`, `title`, `bootstrap`, `server`
 - [source](#source): `substituted_letters`, `names`, `webgl_context`, `js_pure_calls`
-- [opt](#opt): `js.*`, `html.minify`, `skip_passes`, `skip_moves`, `keep_short_names`, `short_name_release`, `group_local_names`, `local_group_moves`, `clone_names`, `literal_spellings`, `letter_moves`, `webgl_aliases`
+- [opt](#opt): `js.*`, `html.minify`, `skip_passes`, `skip_moves`, `keep_short_names`, `short_name_release`, `group_local_names`, `local_group_moves`, `clone_names`, `literal_spellings`, `spare_bytes`, `letter_moves`, `webgl_aliases`
 - [brotli](#brotli): `zopfli_passes`, `zopfli_candidates`, `refine_iterations`; the experiments `splitter_rounds`, `splitter_seed`, `keep_best_pass`, `zopfli_damping`, `context_literal_costs`, `context_map_search`
 - [search](#search): `steps`, `seed`, `walks`, `queue`, `threads`, `polish`, `mildest_ascent`, `early_stop`
 - [experimental](#experimental): `restart`, `strains`, `strain_share`, `mid_polish_letters`
@@ -324,6 +324,7 @@ The kinds are the same in every language: `statements` moves a shader's statemen
 | `page` | 0.15 | the page's and script's `/*@REORDER*/` and `/*@ALTERNATIVE*/` groups |
 | `keys` | 0.10 | the script's object literal key order (`{size:n,usage:136}` / `{usage:136,size:n}`) |
 | `letters` | `letter_moves` | two of the shaders' one-letter names trade letters everywhere ([opt.letter_moves](#optletter_moves)); off with `letter_moves` 0 |
+| `inlines` | 0.10 | a shader local used twice or more prints as its name or as its value, one use or all of them; undeclared where no name is left. Only where the value is the local's to the bit |
 | `short_names` | `short_name_release` | releases a name `keep_short_names` keeps, or gives it back; drawn only with `short_name_release` above 0, as that share of all the moves |
 
 A move kind in the list is off for good: with `swizzles` off the swizzles print as written, and with `commas` off there are no comma bodies. Turn a move off when it costs bytes on average at the step counts you use: each move kind makes the space larger, and a larger space needs more steps. On INCENDIUM at 50 000 steps:
@@ -375,6 +376,10 @@ Use it unless a measurement says otherwise: on INCENDIUM with scrambled local na
 ### `opt.literal_spellings`
 
 Default `true`. A float literal with an exponent may also print without it (`1e-4` or `.0001`), and the search chooses between them as a `choices` move. Turn it off to keep every literal spelled as the printer writes it, for example when comparing with another minifier.
+
+### `opt.spare_bytes`
+
+Default `true`. After a search at the final coding, puts spaces between tokens and the zeros of `.5` and `1.` into the page where they make it smaller: a copy that would end there runs on. The page's markup, scripts and shaders keep their tokens. It took 1.0 bytes a page off for 2.5% more processor time (27 builds of 20k steps).
 
 ### `opt.letter_moves`
 
@@ -621,6 +626,7 @@ One token has one value. When the shaders and the script need different values, 
 | `opt.keep_short_names`, `opt.short_name_release` | `false`, `0` | [opt](#optkeep_short_names) |
 | `opt.group_local_names`, `opt.local_group_moves` | `false`, unset | [opt](#optgroup_local_names) |
 | `opt.clone_names`, `opt.literal_spellings` | `true` | [opt](#optclone_names) |
+| `opt.spare_bytes` | `true` | [opt](#optspare_bytes) |
 | `opt.letter_moves` | `0.1` | [opt](#optletter_moves) |
 | `opt.webgl_aliases.mode`, `.letters`, `.loop_var`, `.candidates` | `chrome_firefox`, `2`, `j`, `6` | [opt](#optwebgl_aliases) |
 | `brotli.zopfli_passes`, `.zopfli_candidates`, `.refine_iterations` | `3`, `5`, `1000` | [brotli](#brotli) |

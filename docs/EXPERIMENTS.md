@@ -230,10 +230,86 @@ knits_n_sips, newton_protocol) in bits, one seed; two runs of one setting differ
 - **Twice the steps still pay:** 178,706 bits at 10k, 178,492 at 20k and 178,115 at 40k, so the last doubling is
   worth 8 bytes a page.
 - **The final stage's effort:** 200k steps a chain take 73.5 bytes a page off the encoder's stream of six
-  such pages, 400k 75.7 and 1M 77.8. A build gives it 20 times the walks' steps, up to 1M.
+  such pages, 400k 75.7 and 1M 77.8. A build gave it 20 times the walks' steps, up to 1M (now more: see [below](#twenty-experiments-on-the-coded-pages-december-2026)).
 - **Other distance parameters** (NPOSTFIX 0–3 with NDIRECT 0–15 of each) never make the finished
   coding smaller on seven pages. Another context mode for the literals, its maps annealed again, saves 4 bits on
   one page and costs up to 1,278 on the others.
+
+### Twenty experiments on the coded pages (December 2026)
+
+Twenty ideas for smaller Brotli pages, and what came up on the way: the final stage, the names, the passes'
+choices and the finish. Builds of the nine examples on three seeds, 27 a row, against the version before
+(1d79f0e). A gain is the mean over the pages with its standard error.
+
+| Build | Steps | Bytes a page | Smaller / same / bigger | Processor time |
+|---|---:|---:|---|---:|
+| All that was kept | 20k | −57.4 ±5.9 | 27 / 0 / 0 | 0.87× |
+| The same on seeds 300, 400 and 500, which nothing was chosen on | 20k | −58.8 ±6.1 | 27 / 0 / 0 | 0.85× |
+| All that was kept | 100k | −61.8 ±6.7 | 27 / 0 / 0 | 0.91× |
+
+100k steps now save 14.7 bytes a page over 20k (18 on the 4 KB intros), 27 of 27 smaller. Chrome compiles the shaders of all 54 pages of
+the first and the last row. **The clock doesn't follow the processor time:** alone on 32 threads a default build takes longer than before
+(core_critical 17.6 s for 15.9, feenikslintu 21.1 for 17.8, virgo_1302 23.3 for 16.2), as the final stage has eight chains
+and so uses eight threads.
+
+One after another on the merged code at 20k steps: the encoder −13.5 ±1.4, the names −40.1 ±5.5 on top of it, the
+passes −3.4 ±1.1 on top of both, the annotated groups −1.2 ±0.6.
+
+**The final stage (kept).** Measured on 27 fixed codings, so without the search's noise, each on top of the ones before:
+
+| Change | Bytes a page |
+|---|---:|
+| Code lengths and their description chosen together, by a shortest path (`finest`) | −5.8 |
+| Careful codes held while the counts change (`held`) | −2.6 |
+| Codes merged or parted, block types added, with 2,000 steps to make up for it | −2.0 |
+| Eight chains of 60 times the walks' steps (up to 3M) instead of 16 of 20 times (up to 1M), with smaller moves | about −2 |
+| Chains take stretches of the parse from each other | −1.3 |
+| Contexts clustered anew | −0.7 |
+| A stretch parsed at what its symbols cost without it | −0.6 |
+| The maps' free entries and code numbers for the smallest maps | −0.4 |
+
+**The names (kept).** Each measured on whole builds before the merge:
+- **Each symbol on its own name,** any one its scopes allow: −25.9 ±4.1. The rankings had never reached most legal
+  namings: a function's locals always got the first letters its module names left. Uses of capitals fell to a third or less on
+  some intros (newton_protocol 126 to 50, knits_n_sips 60 to 7), so two-letter names were not built.
+- **Renames where a copy breaks off:** −7.1 ±1.3. 20–24% of the copies' ends are at two names that differ. Such a
+  rename improves the page 2–7 times as often as a random one. As a quarter of the steps instead of a tenth: −5.3.
+- **Renames screened by a guess:** 32 drawn, the one guessed cheapest costed, −3.6 ±1.4 on top. The guess takes 0.3 µs and
+  its correlation with the cost is 0.72–0.80. 100 draws, other temperatures and other shares were level.
+- **Names copied from each other renamed together:** −3.0 ±1.1, the best of three settings on the same seeds.
+
+**The passes and the page (kept),** on top of the encoder and the names:
+- **A shader local or its value, chosen at each use** (the `inlines` move): −2.3 ±1.1, and −6.0 ±1.1 without the names.
+- **Spare spaces and zeros** (`opt.spare_bytes`): −1.0 ±0.3 for 2.5% more time.
+- **Counts by difference** in `follow`, and walks of one thread that cost their candidates themselves: the same pages,
+  0.93–0.98× the processor time.
+- **Members of `/*@REORDER*/` groups moved, not only traded,** also in the polish: 29 bytes over the six builds of the two
+  examples that have such groups. The same for ordinary statement runs: 2.2 ±1.0 bytes a page bigger.
+
+**What lost, or gained nothing:**
+- **Held codes in the page search too:** −2.0 ±1.2 with the encoder alone, −0.4 ±1.2 at 1.07× the time with the names in.
+  Taken out again. The walks' own costs were 12 bits lower with them, but the written pages were the same size.
+- **Several ends finished,** polish and final stage in turns, and parts taken from the other ends: −1.7 ±0.7 together on the old
+  code. On the merged one, from the same ends: the best 2 ends +0.4 ±0.3 and the best 8 +1.5 ±0.5 against the best alone, two
+  turns +0.2 ±0.3 and four +1.1 ±0.3 against one, the parts 0.0 ±0.2. One long final stage does it better. Not measured on the
+  merged code at 100k steps; on the old code all three together gained 1.9 ±0.7 there.
+- **Walks from all groupings of the local names:** −0.9 ±0.9 at 1.10× the time, on the old code.
+- **All orders of small groups of linked names in the polish:** −0.4 ±0.4 for 8,600 assignments a page. The polish leaves
+  them near their best.
+- **A second move in a fifth of the candidates:** +2.6 ±0.8. **Weights from the moves' statistics:** level.
+- **A candidate given up early:** +3.8 ±1.4, for no time saved.
+- **Equivalent spellings as choices.** As single edits on nine finished pages: argument flips 5 smaller of 155, halves 1
+  of 36, `i++` 2 of 199, braces 2 of 162, split declarations 1 of 166, quotes 1 of 260, line breaks 0 of 5,486.
+- **In the final stage:** a smoothed cost, starts from the encoder's own stream, moves of NPOSTFIX and NDIRECT, and rare symbols
+  removed (perhaps half a byte).
+- **The starts, taken away:** without the clone names +4.5 ±1.4, without the consistent start +6.1 ±2.2 (at 5k steps).
+
+**Bugs found on the way:**
+- **One seed could give two pages** (since 1.0.0): the script variables' partners were summed in a hash map's order, another
+  one in each process. So "the same page" in comparisons from before December 2026 is off by a few bytes now and then.
+- **Two uniforms could get one name** in the script (`e` to `r`, then `r` to `a`). All the fluid_dynamics_101 builds looked at
+  had it, hidden by a sampler whose value is 0.
+- **WGSL:** a local could be replaced by its value past a write through a pointer or a `textureStore`. No example was affected.
 
 ## Search algorithms
 

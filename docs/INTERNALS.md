@@ -34,6 +34,16 @@ The build step by step, what it writes, the report, the code and the tests.
 
    **The cost.** A candidate costs the bits of its final coding (`search.cost: coded`, `src/search/coded.rs`). The written file is a coding of our own of the page ([BROTLI.md](BROTLI.md#the-written-files-own-coding)), so the search looks for a page and its coding together.
    - *Carried over.* Each state keeps its page's coding. A candidate's page differs from its parent's in a few places: the copies outside them stay, the edited stretches are parsed again by what each symbol costs in the parent, and the exact size of the new stream is the cost. That takes under a millisecond.
+   - *Names of their own.* The rankings give each symbol the first free name, so two locals of a function never share one
+     and a function's locals always take the first letters its module names leave. From the coded search's start each symbol
+     has a name of its own (`search::given`), any one its scopes allow: two symbols conflict only where one would hide a use
+     of the other. A symbol takes a name that is in use by a chain: the ones in its way take its old name, and so on, which
+     always ends in valid names.
+   - *Renames the page asks for* (`search::links`). The coding says where each copy ends, and often it ends at two names
+     that differ. Half the steps draw 32 renames, guess from the parent's coding what each costs (its literals, the copies
+     it breaks and joins), and cost the one guessed best. Another 15% rename names that are copied from each other together.
+   - *A local or its value* (`search::inlines`). Each use of a shader local used twice or more prints its name or its value,
+     where the two are the same to the bit. The declaration goes when no use prints the name.
    - *Better codings on the way.* A move that leaves the page as it was parses a few random stretches again instead, so the coding improves while the page does.
 
    With `output.server: zip` the cost is the page's bits packed with [PPMd](PPMD.md), which has one coding of a page per order and so nothing to carry over. `src/ppmd.rs` counts them from the candidate's first change on.
@@ -52,6 +62,9 @@ The build step by step, what it writes, the report, the code and the tests.
    - *The polish* is quick (single changes, on the smallest walk) or wide (all of the above, on the three smallest; from 100k steps, [search.polish](SETTINGS.md#searchpolish)). Then the changes that worsen the page least are each made and polished again ([search.mildest_ascent](SETTINGS.md#searchmildest_ascent)).
 
    What each of these gained is in [EXPERIMENTS.md](EXPERIMENTS.md#search-algorithms).
+   **Spare bytes** (`src/spare.rs`, `opt.spare_bytes`). On the page the search found, a space between two tokens or the zero of
+   `.5` and `1.` is put in wherever the coding gets smaller by it: a copy runs on, or a literal costs less. The page is only taken
+   if its markup, its parsed scripts and its shaders' tokens are the same.
 5. **Page** (`src/page/`, `src/js.rs`).
    - The script's `DEBUG` and `DROP` blocks are resolved. With `opt.js.minify: true` Oxc then compresses the script and renames its variables, top level included, and `gl.CONSTANT` (WebGPU: `GPUBufferUsage.STORAGE` and the other flag constants) becomes its number. Without it the script is kept as written, except that a WebGPU script's flag constants still become numbers. Either way the top-level `var`, `let` and `const` then lose their keyword (`opt.js.drop_top_level_vars`, a function's locals keep theirs).
    - The minified shaders go in place of their markers, and comments and whitespace are stripped (a token-level stripper that leaves template literals alone).
@@ -119,12 +132,13 @@ The names come from aligning each region's tokens with a print of the same code 
 | `src/project.rs` | the project file, source assembly, token expressions |
 | `src/glsl/` | `parse`, `print` (minimal and pretty, alternatives, print choices), `ast` (arena tree), `resolve` (scopes, overloads), `types`, `effects`, `dec` (exact decimals for folds); the passes `dce`, `inline`, `fold`, `simplify`, `reuse`; `minify` runs them and the greedy passes |
 | `src/wgsl/` | WGSL `parse`, `print` (WGSL's parenthesis rules, `f(a<b,c>d)` kept from reading as a template), `names` (keywords, reserved words, predeclared names) and the WGSL tests |
-| `src/search/` | `state` (the searched choices), `names` (the short names, as numbers), `printed` (the declarations' texts with holes for the names, kept from candidate to candidate), `clones` (clone naming), `coded` (the search at the final coding), `optimizer` (the walks, each over its own thread pool), `polish`, `checkpoint` (walk states saved and resumed), `profile` (`--debug profile`) |
+| `src/search/` | `state` (the searched choices), `names` (the short names, as numbers), `printed` (the declarations' texts with holes for the names, kept from candidate to candidate), `clones` (clone naming), `coded` (the search at the final coding), `given` (each symbol's own name), `links` (the renames the page's copies ask for, and the guess of a rename's cost), `inlines` (a local or its value), `optimizer` (the walks, each over its own thread pool), `polish`, `checkpoint` (walk states saved and resumed), `profile` (`--debug profile`) |
 | `src/page/` | page templating (`mod`), JavaScript stripping (`strip`), WebGL aliases (`aliases`) and the browsers' property orders (`orders`) |
 | `src/js.rs`, `src/webgl_constants.rs`, `src/webgpu_constants.rs` | the script minifier (Oxc), the WebGL constant table and the WebGPU flag constants |
 | `src/js_sites.rs` | the places in the minified script the search may change: statement runs, operands, commas, literals, object keys |
 | `src/compress.rs` | Brotli (rust-brotli, driven directly with a per-thread pool of the encoder's tables that skips the clearing the encoder doesn't need, byte-identical to the stock writer), the encoder setting (`brotli:`) and the bootstraps |
-| `src/recode/` | the written file's own coding: a stream read into its choices (`read`), its exact size and the stream (`mod`, `codes`), the changes that make it smaller (`state`, `search`), and a coding carried over to an edited page (`follow`) |
+| `src/recode/` | the written file's own coding: a stream read into its choices (`read`), its exact size and the stream (`mod`, `codes`), the smallest codes with their descriptions (`finest`), codes held while the counts change (`held`), the context maps (`maps`), the changes that make it smaller (`state`, `search`), and a coding carried over to an edited page (`follow`) |
+| `src/spare.rs` | the spaces and zeros put into the found page |
 | `vendor/brotli` | rust-brotli 9.1.5 with more encoder parameters, and faster for the same streams (`vendor/brotli/MANCHEGO.md`) |
 | `src/ppmd.rs` | PPMd variant I, the compressor of `output.server: zip`: a page's size at an order, for a variant of a page from its first change on (`Packer`), and its stream |
 | `src/zip.rs` | the ZIP `.cmd`: its two headers, the CRC, and the cost of a page in one |
@@ -153,7 +167,7 @@ Dependencies: `brotli` (rust-brotli), `num-bigint` / `num-traits` / `num-integer
 
 ## Tests
 
-`cargo test --release` runs everything in a few seconds:
+`cargo test --release` runs everything in a few minutes:
 - **The examples** (`tests/examples.rs`): every example built with `--no-search` must give its page in `tests/snapshots/` byte for byte, and its `.cmd` size; so must a short, deterministic search of `minimal`. Short searches with annotations, uniform moves, moves turned off and names kept, and on two more examples, must succeed and never come out bigger. After a change meant to change the output, `MANCHEGO_BLESS=1 cargo test --release --test examples` rewrites the snapshots: check the diff.
 - **The parser** (`src/glsl/parse_tests.rs`): the preprocessor, the tokenizer, the parser and the resolver, as tables of source and print or error.
 - **The passes** (`src/glsl/pass_tests.rs`): `dce`, `simplify`, `inline`, `reuse` and the greedy passes' rewrites one rule at a time, as tables of statements and result. `PROBE_IN=cases.txt PROBE_PASSES=dce,simplify cargo test --lib probe_cases -- --nocapture` prints rows for new cases (`parse_tests::probe` and `wgsl::tests::probe` do the same for the parsers); check each before adding it.

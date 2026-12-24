@@ -17,10 +17,18 @@ encoder, and quality 11 makes them one after another, each from an estimate of t
    literal context map searched) back into its choices.
 2. **Changes** them, at random and annealed: a stretch of the page parsed again by what each symbol
    costs now, a copy moved, cut, taken from another distance or written as literals, a block type's
-   border moved, types split and joined, a context given another code. Each change is measured by the exact
-   size of the stream it gives, the codes' own descriptions included. Sixteen chains run at once.
-3. **Writes** the stream, with every code's symbol counts smoothed for the smallest description and
-   symbols together, and decodes it to check that it is the page.
+   border moved, types split and joined, a context given another code. Each change is measured by the
+   size of the stream it gives, the codes' own descriptions included.
+   - *Eight chains* run at once, in four rounds. Each round goes on from the best ends of the one before, and the
+     chains take stretches of the parse from each other.
+   - *Held codes.* A code chosen with care takes too long to choose for every change, and one chosen in no time
+     is a few bits off, more or fewer as it happens. So the careful ones are held while their counts change
+     a little, and chosen again every 2,000 steps.
+   - *Trials.* Now and then codes are merged or parted, or a block type added, whatever it costs, with up to
+     2,000 steps to make up for it. Otherwise their number would stay what the encoder chose.
+3. **Writes** the stream, each code's lengths and their description chosen together by a shortest path
+   (`finest`), the context maps' free entries and code numbers for the smallest maps (`maps`), and decodes it to
+   check that it is the page.
 
 It takes a few seconds at the end of a build. Any Brotli decoder reads the stream.
 
