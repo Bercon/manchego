@@ -89,8 +89,7 @@ Not about size or speed, in no order:
 - **Several top-level script parts,** like the shaders. One part plus `/*@INCLUDE*/` works today; a
   split needs minifying, the name search and the aliases across the parts, then splitting again,
   which Oxc's sequences and joined declarations make unreliable.
-- **WebGPU:** extension syntax, `entryPoint` names in the script, type inference (typed folds,
-  `reuse` of untyped `var`s).
+- **WebGPU:** extension syntax, `entryPoint` names in the script, `reuse` of untyped `var`s.
 - **GLSL:** uniform blocks, arrays of structs, non-literal array sizes, structs inside functions.
 - **The costliest source lines:** use the heat map to tell the author which parts of the source cost
   the most.

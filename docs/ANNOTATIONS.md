@@ -75,7 +75,7 @@ float h = (e /*| e*1. */);
 col *= x * x /*| pow2(x) */;
 ```
 
-Each comment holds exactly one expression. The comments end the whole expression before them, so put it in parentheses when it is part of a larger one.
+The search picks whichever compresses best. The source as written uses the first one, so other tools compile it unchanged. Each comment holds exactly one expression. The comments end the whole expression before them, so put it in parentheses when it is part of a larger one.
 
 ## NAME and KEEP
 
@@ -95,7 +95,7 @@ let counter /*@NAME Q*/ = 0, device /*@KEEP*/;
 
 The annotation names the identifier just before it, so it must follow a name. One annotation is enough: it covers every place the name is written.
 
-- **Shaders**: module-scope names, locals and struct fields. The script's `$name`s follow the shader names.
+- **Shaders**: module-scope names, locals and struct fields. The script's `$name`s follow the shader names. Locals written with the same name in one function (two loops' `i`) may keep it in both.
 - **Script**: a declared variable, or an undeclared global the script assigns. It is renamed before anything else, and neither Oxc's mangler nor the search renames it afterwards. This works with and without `opt.js.minify`.
 - **Page markup** has no variables, so an annotation there is an error.
 
@@ -116,7 +116,7 @@ with (g) {
 }
 ```
 
-The page has the call bare: `bf(34962,cB())`, or the full name where the method gets no alias. The method follows right after the annotation, starting with its `.`; the annotation takes nothing inside it. See the WebGL aliases in [WRITING_INTROS.md](WRITING_INTROS.md#conventions).
+The page has the call bare: `bf(34962,cB())`, or the full name where the method gets no alias. The method follows right after the annotation, starting with its `.`; the annotation takes nothing inside it. See the [WebGL aliases](WRITING_INTROS.md#webgl-aliases).
 
 ## INCLUDE
 
@@ -144,4 +144,4 @@ if (!g.getShaderParameter(s, 35713)) throw g.getShaderInfoLog(s);
 
 They are cut out of the text before anything parses it, so a block may hold anything, even half a statement, and blocks nest. A marker alone on its line takes the line with it. They work in the script and the shader files, not in the markup.
 
-Placeholders such as `CODE_WEBGL_ALIASES;` and `CODE_MAIN` are plain words in the script, not comments; [WRITING_INTROS.md](WRITING_INTROS.md#conventions) explains them.
+Placeholders such as `CODE_WEBGL_ALIASES;` and `CODE_MAIN` are plain words in the script, not comments; [WRITING_INTROS.md](WRITING_INTROS.md#placeholders) explains them.

@@ -83,7 +83,7 @@ pub enum Node {
     Comma { left: Id, right: Id },
     // -- statements (Assign and IncDec are expressions too: `a=b=c`, `sin(s+=.7)`, `x[i++]`)
     /// One declarator (statement or module scope). kind: "", "const", "uniform".
-    /// gone: not printed, as all its uses print its value (search::links)
+    /// gone: not printed, as all its uses print its value (search::inlines)
     VarDecl { kind: &'static str, name: String, ty: Id, init: Option<Id>, section: Option<Section>, gone: bool },
     Assign { lhs: Id, op: &'static str, rhs: Id },
     /// prefix: `++i` (the new value) rather than `i++`; a statement is always postfix.
@@ -399,7 +399,7 @@ pub fn children(n: &Node) -> Vec<Id> {
     out
 }
 
-pub fn for_each_child(n: &Node, mut f: impl FnMut(Id)) {
+fn for_each_child(n: &Node, mut f: impl FnMut(Id)) {
     match n {
         Node::Type { .. } | Node::Ident { .. } | Node::Literal(_) | Node::Keyword { .. } | Node::Mark { .. } => {}
         Node::Unary { expr, .. } => f(*expr),
@@ -494,7 +494,7 @@ pub fn for_each_child(n: &Node, mut f: impl FnMut(Id)) {
 }
 
 /// Replace every child id of a node by f(child), in source order.
-pub fn map_children(n: &mut Node, mut f: impl FnMut(Id) -> Id) {
+fn map_children(n: &mut Node, mut f: impl FnMut(Id) -> Id) {
     match n {
         Node::Type { .. } | Node::Ident { .. } | Node::Literal(_) | Node::Keyword { .. } | Node::Mark { .. } => {}
         Node::Unary { expr, .. } => *expr = f(*expr),

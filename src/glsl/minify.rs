@@ -1,7 +1,7 @@
 //! The shader passes: the parts parsed as one module, then
 //!   dce           dead code removal (dce.rs)
 //!   inline        functions called once inlined (inline.rs)
-//!   simplify      size rewrites alternating with dead code removal (simplify.rs)
+//!   simplify      size rewrites alternating with dead code removal (simplify/)
 //!   inline-multi  functions called from several places inlined where the .cmd gets smaller
 //!   inline-locals locals used several times substituted where the .cmd gets smaller
 //!   reuse         a dead local takes over a later one of the same type (reuse.rs)
@@ -114,7 +114,7 @@ fn node_at(m: &Module, key: &(String, usize)) -> Id {
     walk(m, *body)[key.1]
 }
 
-pub fn inline_multi_calls(tree: Module, cost: &TreeCost, threads: usize, log: bool) -> Module {
+fn inline_multi_calls(tree: Module, cost: &TreeCost, threads: usize, log: bool) -> Module {
     let common: HashSet<String> = tree
         .decls
         .iter()
@@ -134,7 +134,7 @@ pub fn inline_multi_calls(tree: Module, cost: &TreeCost, threads: usize, log: bo
     )
 }
 
-pub fn inline_multi_locals(tree: Module, cost: &TreeCost, threads: usize, log: bool) -> Module {
+fn inline_multi_locals(tree: Module, cost: &TreeCost, threads: usize, log: bool) -> Module {
     greedy(
         tree,
         cost,
@@ -170,6 +170,7 @@ pub fn float_loops(tree: Module, cost: &TreeCost, threads: usize, log: bool) -> 
 }
 
 /// The minified tree of the parts ((name, source): common first, then the programs).
+#[cfg(test)]
 pub fn minify_tree(sources: &[(String, String)], passes: &[&str], cost: Option<&TreeCost>, threads: usize, log: bool) -> Result<Module> {
     minify_program(&Program::default(), sources, passes, cost, threads, log)
 }
@@ -184,7 +185,7 @@ pub struct Program {
     pub script_names: Vec<String>,
 }
 
-/// minify_tree in either language. WGSL runs only the passes checked for it so far.
+/// minify_tree in either language.
 pub fn minify_program(
     program: &Program,
     sources: &[(String, String)],
@@ -196,8 +197,7 @@ pub fn minify_program(
     let parts: Vec<(&str, &str)> = sources.iter().map(|(n, t)| (n.as_str(), t.as_str())).collect();
     let mut tree = parse_program_lang(program.lang, &parts, &program.substituted_letters)?;
     std::sync::Arc::make_mut(&mut tree.info).script_names = program.script_names.clone();
-    let wgsl_passes: &[&str] = &["dce", "inline", "simplify", "inline-multi", "inline-locals", "reuse", "float-loops"];
-    let on = |p: &str| passes.contains(&p) && (program.lang == Lang::Glsl || wgsl_passes.contains(&p));
+    let on = |p: &str| passes.contains(&p);
     if on("dce") {
         dce::remove_dead_code(&mut tree);
     }

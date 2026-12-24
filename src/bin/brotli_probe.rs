@@ -56,11 +56,16 @@ fn read_page(path: &Path) -> Vec<u8> {
     b
 }
 
+/// The page bytes of a file, their line break after `<html>` as the build puts it.
+fn built_page(path: &str) -> Vec<u8> {
+    compress::page_bytes(&String::from_utf8_lossy(&read_page(Path::new(path))).replace("<html>\n", "<html>"))
+}
+
 fn name(path: &Path) -> String {
     path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned())
 }
 
-/// What a call writes.
+/// What a call asks of the pool, and writes.
 fn alloc(pages: &[String]) {
     if pages.is_empty() {
         fail("alloc: no PAGE");
@@ -183,7 +188,7 @@ fn parse_setting(yaml: &str) -> compress::Encoder {
     e
 }
 
-/// the pages' sizes under encoder settings.
+/// The pages' sizes under encoder settings.
 fn sizes(args: &[String]) {
     let mut settings: Vec<(String, compress::Encoder)> = Vec::new();
     let mut threads = 1;
@@ -282,7 +287,7 @@ fn recode(args: &[String]) {
     }
     let (mut sums, mut wins, began) = ([0i64; 4], [0; 2], std::time::Instant::now());
     for p in &pages {
-        let data = compress::page_bytes(&String::from_utf8_lossy(&read_page(Path::new(p))).replace("<html>\n", "<html>"));
+        let data = built_page(p);
         let first = compress::smallest_stream(&data);
         let bits = |s: &[u8]| compress::stream_bits(s) as i64;
         let Some(coding) = recode::read(&first, &data) else { fail(&format!("{p}: not read")) };
@@ -327,7 +332,7 @@ fn follow(pages: &[String]) {
     let mut rand = manchego::rng::Rng::new(1);
     let mut f = recode::Follower::default();
     for p in pages {
-        let data = compress::page_bytes(&String::from_utf8_lossy(&read_page(Path::new(p))).replace("<html>\n", "<html>"));
+        let data = built_page(p);
         let page = recode::Page::new(&data);
         let c = recode::improve(&page, &[recode::read(&compress::smallest_stream(&data), &data).unwrap()], recode::Effort { chains: 8, steps: 40_000 });
         let base = recode::Coded::new(&data, c, &mut f);

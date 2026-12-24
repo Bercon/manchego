@@ -2,7 +2,7 @@
 //!
 //!   manchego [PROJECT] [options]
 //!
-//! The command line: parses the options, runs the build (src/build.rs) and writes its outputs.
+//! The command line: parses the options, runs the build (src/build/) and writes its outputs.
 
 #![allow(clippy::field_reassign_with_default)]
 
@@ -11,13 +11,13 @@ use manchego::compress;
 use manchego::export;
 use manchego::project::{ExperimentalConfig, ExportConfig, Project, SearchConfig, SearchCost, Steps};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 /// mimalloc instead of the system allocator (the default feature `mimalloc`): the search's
 /// candidates clone and drop many small trees, and the builds run 4.5% faster.
 #[cfg(feature = "mimalloc")]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
-use std::time::Instant;
 
 const USAGE: &str = "usage: manchego [PROJECT] [options]
 
@@ -202,10 +202,9 @@ fn debug_items(args: &Args) -> Vec<String> {
     list
 }
 
-fn run(args: Args) {
-    let began = Instant::now();
-    let project = ok(Project::load_with(&args.project, &args.overrides));
-    let debug = debug_items(&args);
+/// The build's options from the command line's, without the search's own (build::search_options);
+/// fails on options that don't go together.
+fn build_options(args: &Args, project: &Project, debug: &[String]) -> build::Options {
     let mut o = build::Options::default();
     let resume = args.value("--resume").map(PathBuf::from);
     // with --resume, --steps 0 is the polish of the checkpoint's walks alone
@@ -238,20 +237,23 @@ fn run(args: Args) {
             fail(&format!("--debug {d}: a search's, and no search"));
         }
     }
-    // settings that change nothing in this build
+    o
+}
+
+/// Warns of the settings that change nothing in this build.
+fn warn_unread(project: &Project, cost: SearchCost, no_search: bool) {
     let zip = project.server == compress::Bootstrap::Zip;
-    let cost = build::search_cost(&project);
     let mut unread = SearchConfig { cost, ..project.search }.unread();
     if cost == SearchCost::Coded && project.experimental != ExperimentalConfig::default() {
         unread.push("experimental");
     }
-    if o.no_search {
+    if no_search {
         unread.clear();
     }
     if zip {
         // (PPMd's cost of a page stops early too)
         unread.retain(|u| *u != "search.early_stop");
-        if project.search.cost != cost && !o.no_search {
+        if project.search.cost != cost && !no_search {
             unread.push("search.cost");
         }
         // (the _safe.cmd beside a ZIP is a Brotli one)
@@ -264,6 +266,15 @@ fn run(args: Args) {
         let why = if zip { format!("output.server zip packs the page with PPMd, which doesn't read {them}") } else { format!("only the search with search.cost brotli reads {them}") };
         println!("Warning: {} change{s} nothing: {why}", unread.join(", "));
     }
+}
+
+fn run(args: Args) {
+    let began = Instant::now();
+    let project = ok(Project::load_with(&args.project, &args.overrides));
+    let debug = debug_items(&args);
+    let mut o = build_options(&args, &project, &debug);
+    let cost = build::search_cost(&project);
+    warn_unread(&project, cost, o.no_search);
     let every = o.search.checkpoint_every;
     o.search = build::search_options(&project, o.resume.is_some());
     o.search.checkpoint_every = every;
@@ -307,7 +318,7 @@ fn run(args: Args) {
     let encoder = project.brotli;
     ok(compress::set_encoder(encoder));
     compress::set_bootstrap(project.server);
-    if encoder != compress::Encoder::default() && !zip {
+    if encoder != compress::Encoder::default() && project.server != compress::Bootstrap::Zip {
         manchego::note!("Brotli: {encoder} (default: {})", compress::Encoder::default());
     }
     if !o.no_search || export_req.is_some() {
@@ -315,6 +326,39 @@ fn run(args: Args) {
     }
     let out = ok(build(&project, &o));
 
+    let data_dir = out_dir.join("data");
+    let report_path = out_dir.join(format!("{}_report.html", project.name));
+    write_outputs(&out, &project, debug.iter().any(|d| d == "history"));
+    let budget = project.budget;
+    let size = out.entry.len();
+    let fit = match size.cmp(&budget) {
+        std::cmp::Ordering::Less => format!("{} under the {budget} budget", budget - size),
+        std::cmp::Ordering::Equal => format!("exactly the {budget} budget"),
+        std::cmp::Ordering::Greater => format!("{} OVER the {budget} budget", size - budget),
+    };
+    let took = format!("Build took {:.0} s, final size {size} bytes ({fit})", began.elapsed().as_secs_f64());
+    manchego::note!("{took}");
+    write(&data_dir.join("build.log"), manchego::log::take().as_bytes());
+    if let Some(safe_cmd) = &out.safe_cmd
+        && safe_cmd.len() > budget
+    {
+        println!("Warning: {} is {} bytes over the budget", safe_path(&project).display(), safe_cmd.len() - budget);
+    }
+    if !quiet {
+        println!("Wrote files to {}", out_dir.display());
+        println!("Report: {}", file_url(&report_path));
+    }
+    println!("{took}");
+    if let Some(req) = export_req {
+        // a Ctrl+C that stopped the search doesn't stop the export
+        manchego::search::optimizer::STOP.store(false, std::sync::atomic::Ordering::Relaxed);
+        ok(export::export(&out.page, &export_cfg, &req, &manchego::search::optimizer::stopped));
+    }
+}
+
+/// The build's files, into the output folder; `history`: data/history.csv too.
+fn write_outputs(out: &build::Output, project: &Project, history: bool) {
+    let out_dir = &project.out_dir;
     // the root holds what one runs and reads; everything else goes to data/, rewritten whole
     let data_dir = out_dir.join("data");
     if data_dir.is_dir() {
@@ -328,7 +372,7 @@ fn run(args: Args) {
         write(&data_dir.join(name), data.as_bytes());
     }
     write(&data_dir.join("debug.html"), &out.debug_page);
-    if let (true, Some(csv)) = (debug.iter().any(|d| d == "history"), &out.history_csv) {
+    if let (true, Some(csv)) = (history, &out.history_csv) {
         write(&data_dir.join("history.csv"), csv);
         manchego::note!("Wrote {} (the search's best and current cost over the steps)", data_dir.join("history.csv").display());
     }
@@ -360,7 +404,7 @@ fn run(args: Args) {
     } else {
         let _ = std::fs::remove_file(&launch_path);
     }
-    let safe_path = out_dir.join(format!("{}_safe.cmd", project.name));
+    let safe_path = safe_path(project);
     match &out.safe_cmd {
         Some(safe_cmd) => {
             write(&safe_path, safe_cmd);
@@ -380,30 +424,11 @@ fn run(args: Args) {
         write(&data_dir.join("search.svg"), svg);
         manchego::note!("Wrote {} (the search's size over the steps)", data_dir.join("search.svg").display());
     }
-    let size = out.entry.len();
-    let fit = match size.cmp(&budget) {
-        std::cmp::Ordering::Less => format!("{} under the {budget} budget", budget - size),
-        std::cmp::Ordering::Equal => format!("exactly the {budget} budget"),
-        std::cmp::Ordering::Greater => format!("{} OVER the {budget} budget", size - budget),
-    };
-    let took = format!("Build took {:.0} s, final size {size} bytes ({fit})", began.elapsed().as_secs_f64());
-    manchego::note!("{took}");
-    write(&data_dir.join("build.log"), manchego::log::take().as_bytes());
-    if let Some(safe_cmd) = &out.safe_cmd
-        && safe_cmd.len() > budget
-    {
-        println!("Warning: {} is {} bytes over the budget", safe_path.display(), safe_cmd.len() - budget);
-    }
-    if !quiet {
-        println!("Wrote files to {}", out_dir.display());
-        println!("Report: {}", file_url(&report_path));
-    }
-    println!("{took}");
-    if let Some(req) = export_req {
-        // a Ctrl+C that stopped the search doesn't stop the export
-        manchego::search::optimizer::STOP.store(false, std::sync::atomic::Ordering::Relaxed);
-        ok(export::export(&out.page, &export_cfg, &req, &manchego::search::optimizer::stopped));
-    }
+}
+
+/// The conservative .cmd's file, for `output.bootstrap: cmd_safe`.
+fn safe_path(project: &Project) -> PathBuf {
+    project.out_dir.join(format!("{}_safe.cmd", project.name))
 }
 
 /// --clean: everything in the output folder goes, the folder stays. Refused when the folder holds

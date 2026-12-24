@@ -72,7 +72,7 @@ pub fn parse_frames(list: &str, fps: f64) -> Result<Vec<u64>> {
 }
 
 /// The page with the shim in front.
-pub fn instrument(page: &[u8], cfg: &ExportConfig) -> Vec<u8> {
+fn instrument(page: &[u8], cfg: &ExportConfig) -> Vec<u8> {
     let clock = serde_yaml_ng::to_value(cfg.clock).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
     let config = format!("{{fps:{},clock:'{clock}'}}", cfg.fps);
     let shim = SHIM.replace("__MX_CONFIG__", &config);
@@ -315,7 +315,7 @@ fn report_errors(page: &mut cdp::Page) -> Result<()> {
 }
 
 /// A WAV file's length in seconds (its data chunk over its byte rate).
-pub fn wav_seconds(b: &[u8]) -> Option<f64> {
+fn wav_seconds(b: &[u8]) -> Option<f64> {
     if b.len() < 12 || &b[0..4] != b"RIFF" || &b[8..12] != b"WAVE" {
         return None;
     }
@@ -402,16 +402,15 @@ impl Server {
     }
 }
 
-fn serve(stream: TcpStream, page: &[u8], audio: &Mutex<Option<Vec<u8>>>) -> std::io::Result<()> {
-    let mut r = BufReader::new(stream.try_clone()?);
-    let mut line = String::new();
-    r.read_line(&mut line)?;
+/// Reads HTTP headers to their end (an empty line, or the connection's end): the Content-Length, 0
+/// without one.
+fn content_length(r: &mut impl BufRead) -> std::io::Result<usize> {
     let mut length = 0;
     loop {
         let mut h = String::new();
         r.read_line(&mut h)?;
         if h.trim().is_empty() {
-            break;
+            return Ok(length);
         }
         if let Some((k, v)) = h.split_once(':')
             && k.eq_ignore_ascii_case("content-length")
@@ -419,6 +418,13 @@ fn serve(stream: TcpStream, page: &[u8], audio: &Mutex<Option<Vec<u8>>>) -> std:
             length = v.trim().parse().unwrap_or(0);
         }
     }
+}
+
+fn serve(stream: TcpStream, page: &[u8], audio: &Mutex<Option<Vec<u8>>>) -> std::io::Result<()> {
+    let mut r = BufReader::new(stream.try_clone()?);
+    let mut line = String::new();
+    r.read_line(&mut line)?;
+    let length = content_length(&mut r)?;
     let mut w = stream;
     let mut parts = line.split_whitespace();
     let (method, path) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
@@ -521,18 +527,7 @@ fn http_get(port: u16, path: &str) -> Result<String> {
     write!(s, "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n").map_err(|e| e.to_string())?;
     // Chrome keeps the connection open: the body by its Content-Length
     let mut r = BufReader::new(s);
-    let mut length = 0;
-    loop {
-        let mut h = String::new();
-        if r.read_line(&mut h).map_err(|e| e.to_string())? == 0 || h.trim().is_empty() {
-            break;
-        }
-        if let Some((k, v)) = h.split_once(':')
-            && k.eq_ignore_ascii_case("content-length")
-        {
-            length = v.trim().parse().unwrap_or(0);
-        }
-    }
+    let length = content_length(&mut r).map_err(|e| e.to_string())?;
     let mut body = vec![0; length];
     r.read_exact(&mut body).map_err(|e| format!("DevTools {path}: {e}"))?;
     String::from_utf8(body).map_err(|e| e.to_string())

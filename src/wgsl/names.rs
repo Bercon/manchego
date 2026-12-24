@@ -5,7 +5,7 @@
 use crate::wgsl::parse::KEYWORDS;
 
 /// WGSL's reserved words (the spec's list; none of them can be a name).
-pub const RESERVED: &[&str] = &[
+const RESERVED: &[&str] = &[
     "NULL", "Self", "abstract", "active", "alignas", "alignof", "as", "asm", "asm_fragment", "async", "attribute", "auto",
     "await", "become", "cast", "catch", "class", "co_await", "co_return", "co_yield", "coherent", "column_major",
     "common", "compile", "compile_fragment", "concept", "const_cast", "consteval", "constexpr", "constinit", "crate",
@@ -24,7 +24,7 @@ pub const RESERVED: &[&str] = &[
 ];
 
 /// Predeclared types (the templated ones by their name before `<`).
-pub const TYPES: &[&str] = &[
+const TYPES: &[&str] = &[
     "bool", "f16", "f32", "i32", "u32", "vec2", "vec3", "vec4", "vec2f", "vec3f", "vec4f", "vec2h", "vec3h", "vec4h",
     "vec2i", "vec3i", "vec4i", "vec2u", "vec3u", "vec4u", "mat2x2", "mat2x3", "mat2x4", "mat3x2", "mat3x3", "mat3x4",
     "mat4x2", "mat4x3", "mat4x4", "mat2x2f", "mat2x3f", "mat2x4f", "mat3x2f", "mat3x3f", "mat3x4f", "mat4x2f",
@@ -33,7 +33,7 @@ pub const TYPES: &[&str] = &[
 ];
 
 /// Builtin functions.
-pub const FUNCTIONS: &[&str] = &[
+const FUNCTIONS: &[&str] = &[
     "bitcast", "all", "any", "select", "arrayLength", "abs", "acos", "acosh", "asin", "asinh", "atan", "atanh", "atan2",
     "ceil", "clamp", "cos", "cosh", "countLeadingZeros", "countOneBits", "countTrailingZeros", "cross", "degrees",
     "determinant", "distance", "dot", "dot4U8Packed", "dot4I8Packed", "exp", "exp2", "extractBits", "faceForward",
@@ -55,7 +55,7 @@ pub const FUNCTIONS: &[&str] = &[
 /// Enumerants: address spaces, access modes, texel formats, builtin values, interpolation,
 /// attribute names. Context dependent in WGSL (a name may take them), but the template types and
 /// attributes are kept as text, so they are never generated or declared.
-pub const ENUMERANTS: &[&str] = &[
+const ENUMERANTS: &[&str] = &[
     "function", "private", "workgroup", "uniform", "storage", "handle", "read", "write", "read_write", "rgba8unorm",
     "rgba8snorm", "rgba8uint", "rgba8sint", "rgba16uint", "rgba16sint", "rgba16float", "r32uint", "r32sint",
     "r32float", "rg32uint", "rg32sint", "rg32float", "rgba32uint", "rgba32sint", "rgba32float", "bgra8unorm",

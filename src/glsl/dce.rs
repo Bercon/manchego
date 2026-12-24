@@ -13,7 +13,7 @@ use crate::glsl::resolve::{is_entry, Resolver};
 use crate::glsl::tree::{map_expr_children, map_stmt_exprs};
 use std::collections::{HashMap, HashSet};
 
-pub const LONG_DIGITS: u64 = 4;
+const LONG_DIGITS: u64 = 4;
 const PREC: u64 = 40;
 
 pub fn remove_dead_code(m: &mut Module) {
@@ -24,7 +24,7 @@ pub fn is_bool(m: &Module, e: Id, value: Option<bool>) -> bool {
     matches!(m.node(e), Node::Ident { name } if (name == "true" || name == "false") && value.is_none_or(|v| name == if v { "true" } else { "false" }))
 }
 
-pub fn bool_node(m: &mut Module, v: bool) -> Id {
+fn bool_node(m: &mut Module, v: bool) -> Id {
     m.add(Node::Ident { name: if v { "true" } else { "false" }.to_string() })
 }
 
@@ -37,7 +37,7 @@ pub fn is_long(l: &Literal) -> bool {
 }
 
 /// Printed length of a literal with a signed value.
-pub fn text_len(l: &Literal) -> usize {
+fn text_len(l: &Literal) -> usize {
     format_literal(&Literal { value: l.value.abs(), is_float: l.is_float, hex_text: l.hex_text.clone() }).len() + l.value.is_negative() as usize
 }
 
@@ -97,7 +97,7 @@ pub fn signed_node(m: &mut Module, l: &Literal) -> Id {
     }
 }
 
-fn is_float_one(m: &Module, e: Id) -> bool {
+pub fn is_float_one(m: &Module, e: Id) -> bool {
     matches!(m.node(e), Node::Literal(l) if l.is_float && l.value == Dec::from_i64(1))
 }
 

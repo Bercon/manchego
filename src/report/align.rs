@@ -9,7 +9,8 @@
 //! short strings) of the same kind score less and become a renaming. Inputs too long for that
 //! give no names rather than a slow build.
 
-use super::Kind;
+use super::lex::lex_text;
+use super::{Kind, Lang, Report};
 
 /// A token to align: its kind and text.
 pub type Tok<'a> = (Kind, &'a str);
@@ -94,11 +95,38 @@ pub fn pairs(page: &[Tok], readable: &[Tok]) -> Option<Vec<(usize, usize)>> {
     Some(out)
 }
 
+/// Whether a token is code: neither whitespace nor a comment.
+pub(super) fn significant(k: Kind) -> bool {
+    !matches!(k, Kind::Ws | Kind::Comment)
+}
+
+/// Whether a string token is a whole literal (`` `u_time` ``), not a piece of one cut around a
+/// shader part.
+fn whole_literal(t: &str) -> bool {
+    let b = t.as_bytes();
+    b.len() >= 2 && matches!(b[0], b'`' | b'"' | b'\'') && b[b.len() - 1] == b[0]
+}
+
+/// A token to align. Only whole literals may pair as a renaming: a piece of one is plain text.
+fn alignable(kind: Kind, text: &str) -> Tok<'_> {
+    (if kind == Kind::Str && !whole_literal(text) { Kind::Text } else { kind }, text)
+}
+
+/// The code tokens of the page's region `r`, for aligning: their indices in the report, and each.
+pub(super) fn region_tokens(report: &Report, r: usize) -> (Vec<usize>, Vec<Tok<'_>>) {
+    let mine: Vec<usize> = (0..report.tokens.len()).filter(|&t| report.tokens[t].region as usize == r && significant(report.tokens[t].kind)).collect();
+    let toks = mine.iter().map(|&t| &report.tokens[t]).map(|t| alignable(t.kind, &report.page[t.start..t.end])).collect();
+    (mine, toks)
+}
+
+/// The code tokens of a readable print, for aligning.
+pub(super) fn text_tokens(text: &str, lang: Lang) -> Vec<Tok<'_>> {
+    lex_text(text, lang).iter().filter(|t| significant(t.kind)).map(|t| alignable(t.kind, &text[t.start..t.end])).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::report::lex::lex_text;
-    use crate::report::Lang;
 
     fn toks(text: &str, lang: Lang) -> Vec<(Kind, String)> {
         lex_text(text, lang).iter().filter(|t| !matches!(t.kind, Kind::Ws | Kind::Comment)).map(|t| (t.kind, text[t.start..t.end].to_string())).collect()

@@ -3,7 +3,7 @@
 //! literal chains, builtins of float literals, c ? x : x).
 
 use crate::glsl::ast::{is_stmt_choice, tree_eq, Id, Literal, Module, Node};
-use crate::glsl::dce::{arith_value, is_long, lit, signed_node};
+use crate::glsl::dce::{arith_value, is_float_one, is_long, lit, signed_node};
 use crate::glsl::dec::{shortest_f32, Dec};
 use crate::glsl::effects::Effects;
 use crate::glsl::parse::is_builtin_type;
@@ -15,12 +15,8 @@ fn zero_literal(m: &Module, e: Id) -> bool {
     matches!(m.node(e), Node::Literal(l) if l.hex_text.is_none() && l.value.is_zero())
 }
 
-fn one_float(m: &Module, e: Id) -> bool {
-    matches!(m.node(e), Node::Literal(l) if l.is_float && l.value == Dec::from_i64(1))
-}
-
 /// A float literal (or a negated one) as a literal with a signed value, else None.
-pub fn literal_value(m: &Module, e: Id) -> Option<Literal> {
+fn literal_value(m: &Module, e: Id) -> Option<Literal> {
     match m.node(e) {
         Node::Literal(l) if l.is_float => Some(l.clone()),
         Node::Unary { op: "-", expr } => match m.node(*expr) {
@@ -52,16 +48,14 @@ fn float_component(m: &Module, a: Id) -> Option<Literal> {
 }
 
 pub struct Folder {
-    pub t: ScopedTypes,
-    pub fx: Effects,
-    pub changed: bool,
-    /// the size search's swizzle finder is in search/state.rs; here every fold is on
-    pub folds: bool,
+    t: ScopedTypes,
+    fx: Effects,
+    changed: bool,
 }
 
 impl Folder {
     pub fn new(m: &Module) -> Folder {
-        Folder { t: ScopedTypes::new(m, &m.decls), fx: Effects::new(m, &m.decls), changed: false, folds: true }
+        Folder { t: ScopedTypes::new(m, &m.decls), fx: Effects::new(m, &m.decls), changed: false }
     }
 
     fn ty(&self, m: &Module, e: Id) -> Option<String> {
@@ -106,7 +100,7 @@ impl Folder {
             let n = m.add(Node::Literal(lit(Dec::zero(), whole == "float")));
             return self.fold(n);
         }
-        if op == "/" && one_float(m, right) && self.ty(m, left).as_deref() == Some(&whole) {
+        if op == "/" && is_float_one(m, right) && self.ty(m, left).as_deref() == Some(&whole) {
             return self.fold(left);
         }
         if matches!(op, "+" | "-" | "*")

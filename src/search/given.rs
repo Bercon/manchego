@@ -22,7 +22,6 @@ use crate::rng::Rng;
 use crate::search::names::{Fixed, Holes, AS_WRITTEN};
 use crate::search::state::{MoveKind, SearchState};
 use std::collections::HashMap;
-use std::sync::Arc;
 
 /// The scopes of a function: each one's outer scope, and per node the scope it is in.
 struct Scopes<'m> {
@@ -332,13 +331,6 @@ impl SearchState {
                 self.give(hole, to as u32);
             }
         }
-    }
-
-    /// The fixed names as they are now (names.rs).
-    fn fixed_names(&mut self) -> Arc<Fixed> {
-        let fixed = self.fixed.take().filter(|f| f.is_for(self)).unwrap_or_else(|| Arc::new(Fixed::new(self)));
-        self.fixed = Some(fixed.clone());
-        fixed
     }
 }
 

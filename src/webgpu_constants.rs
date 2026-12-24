@@ -2,7 +2,7 @@
 //! GPUColorWrite; the WebGPU spec), for replacing `GPUBufferUsage.STORAGE` in the script with its
 //! value.
 
-pub const WEBGPU_CONSTANTS: &[(&str, &[(&str, i64)])] = &[
+const WEBGPU_CONSTANTS: &[(&str, &[(&str, i64)])] = &[
     (
         "GPUBufferUsage",
         &[

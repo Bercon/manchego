@@ -1,31 +1,10 @@
 //! A Brotli stream's choices read back (RFC 7932).
 
 use super::codes::{codes, symbol_bits, LENGTH_ORDER};
-use super::{distance_alphabet, Blocks, Coding, Copy, Word, BLOCK, COPY, INSERT};
-use brotli_decompressor::dictionary::{kBrotliDictionary, kBrotliDictionaryOffsetsByLength, kBrotliDictionarySizeBitsByLength};
-use brotli_decompressor::transform::{kNumTransforms, TransformDictionaryWord};
-
-/// The bits of an index among the dictionary's words of a length (0: none of it).
-pub fn word_bits(len: usize) -> u32 {
-    kBrotliDictionarySizeBitsByLength.get(len).map_or(0, |&b| u32::from(b))
-}
-
-/// The bytes a dictionary word makes; None if there is no such word.
-pub fn word_bytes(w: Word) -> Option<Vec<u8>> {
-    let len = w.len as usize;
-    let bits = word_bits(len);
-    if bits == 0 {
-        return None;
-    }
-    let (index, transform) = (w.id & ((1 << bits) - 1), w.id >> bits);
-    if transform as i32 >= kNumTransforms {
-        return None;
-    }
-    let at = kBrotliDictionaryOffsetsByLength[len] as usize + index as usize * len;
-    let mut out = [0u8; 256];
-    let n = TransformDictionaryWord(&mut out, &kBrotliDictionary[at..at + len], len as i32, transform as i32);
-    Some(out[..n as usize].to_vec())
-}
+use super::dictionary::word_bytes;
+use super::maps::clusters;
+use super::symbols::{context, distance_alphabet, distance_context, BLOCK, COPY, FIRST_RING, INSERT};
+use super::{Blocks, Coding, Copy, Word};
 
 struct Reader<'a> {
     bytes: &'a [u8],
@@ -256,13 +235,12 @@ pub fn read(stream: &[u8], data: &[u8]) -> Option<Coding> {
     let distance_map = context_map(&mut r, 4 * types[2].many)?;
     let alphabet = distance_alphabet(postfix, direct);
     let mut some = |n: usize, alphabet: usize| (0..n).map(|_| Decoder::read(&mut r, alphabet)).collect::<Option<Vec<_>>>();
-    let trees = |m: &[u8]| m.iter().max().map_or(1, |&x| x as usize + 1);
-    let literals = some(trees(&literal_map), 256)?;
+    let literals = some(clusters(&literal_map), 256)?;
     let commands = some(types[1].many, 704)?;
-    let distances = some(trees(&distance_map), alphabet)?;
+    let distances = some(clusters(&distance_map), alphabet)?;
     let mut blocks: [Blocks; 3] = Default::default();
     let mut copies = Vec::new();
-    let mut ring = [4u32, 11, 15, 16];
+    let mut ring = FIRST_RING;
     let mut pos = 0usize;
     while pos < data.len() {
         let t = types[1].next(&mut r, pos, &mut blocks[1])?;
@@ -274,7 +252,7 @@ pub fn read(stream: &[u8], data: &[u8]) -> Option<Coding> {
         let len = copy.0 + r.get(copy.1)?;
         for _ in 0..inserted {
             let t = types[0].next(&mut r, pos, &mut blocks[0])?;
-            let ctx = super::context(modes[t], if pos > 0 { data[pos - 1] } else { 0 }, if pos > 1 { data[pos - 2] } else { 0 });
+            let ctx = context(modes[t], if pos > 0 { data[pos - 1] } else { 0 }, if pos > 1 { data[pos - 2] } else { 0 });
             let b = literals[literal_map[t * 64 + ctx as usize] as usize].get(&mut r)?;
             if data.get(pos).copied() != Some(b as u8) {
                 return None;
@@ -288,7 +266,7 @@ pub fn read(stream: &[u8], data: &[u8]) -> Option<Coding> {
             0
         } else {
             let t = types[2].next(&mut r, pos, &mut blocks[2])?;
-            distances[distance_map[t * 4 + (len as usize - 2).min(3)] as usize].get(&mut r)? as u32
+            distances[distance_map[t * 4 + distance_context(len)] as usize].get(&mut r)? as u32
         };
         let distance = match d {
             0..=3 => ring[d as usize],

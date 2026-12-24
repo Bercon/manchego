@@ -4,8 +4,8 @@
         --steps 300000 --seeds 1-10 --target 4020 --csv bench.csv \
         -c default: -c "restart:--experimental.restart 20000"
 
-Each -c is NAME:ARGS (ARGS: extra manchego options, may be empty; a -e there overrides
-the common --steps: to compare configs of different speed at equal wall time, give the slower one
+Each -c is NAME:ARGS (ARGS: extra manchego options, may be empty; a --steps there overrides
+the common one: to compare configs of different speed at equal wall time, give the slower one
 fewer steps, from the steps/s the runs print). Every run uses all threads;
 runs never overlap, so don't build or benchmark anything else meanwhile.
 
@@ -33,7 +33,8 @@ import tempfile
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+from bench import MANCHEGO, executable
+
 FIELDS = ["config", "args", "seed", "cmd", "search_best", "steps", "search_seconds", "wall_seconds", "distinct_per_s", "hit_seconds"]
 
 
@@ -46,15 +47,14 @@ def seeds(text):
 
 
 def binary():
-    for name in ("manchego.exe", "manchego"):
-        p = ROOT / "target" / "release" / name
-        if p.exists():
-            return p
-    sys.exit("search_bench: build it first: cargo build --release")
+    exe = executable(MANCHEGO)
+    if not exe.exists():
+        sys.exit("search_bench: build it first: cargo build --release")
+    return exe
 
 
-def run(exe, project, steps, seed, extra, target, keep=None):
-    """One run; keep: a path to copy its history CSV to."""
+def run(exe, project, steps, seed, extra, target):
+    """One run."""
     with tempfile.TemporaryDirectory() as tmp:
         hist = Path(tmp) / "data" / "history.csv"
         # a config may set its own steps (e.g. to match another's wall time) or walks
@@ -73,9 +73,6 @@ def run(exe, project, steps, seed, extra, target, keep=None):
         size = re.search(r"\.cmd \((\d+) bytes", out)
         distinct = re.search(r"([\d.]+) distinct pages/s", out)
         rows = list(csv.DictReader(hist.open()))
-        if keep:
-            Path(keep).parent.mkdir(parents=True, exist_ok=True)
-            Path(keep).write_bytes(hist.read_bytes())
     hit = None
     if target is not None:
         hit = next((float(r["seconds"]) for r in rows if int(r["best"]) <= target), None)
@@ -114,7 +111,7 @@ def summary(name, rows, target):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--project", required=True)
-    ap.add_argument("--steps", type=int, default=15000, help="steps (manchego -e STEPS/1000, one walk) for every config without its own -e")
+    ap.add_argument("--steps", type=int, default=15000, help="the steps of the one walk, for every config without its own --steps")
     ap.add_argument("--seeds", default="1-5", help="e.g. 1-10 or 1,3,5-7")
     ap.add_argument("--target", type=int, help="a .cmd size for the hit rate and ERT")
     ap.add_argument("--csv", help="append every run here")

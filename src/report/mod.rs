@@ -19,10 +19,13 @@
 //! All offsets are byte offsets into the page (UTF-8); the viewer maps them to characters.
 
 pub mod align;
+pub mod bootstrap;
 pub mod data;
 pub mod intro;
+mod layers;
 pub mod lex;
 pub mod layout;
+mod links;
 pub mod map;
 
 use serde_json::{json, Value};
@@ -323,10 +326,6 @@ impl Report {
         id
     }
 
-    pub fn stat(&mut self, label: &str, value: impl ToString, note: &str) {
-        self.stat_box(vec![StatItem::new(value, label)], note);
-    }
-
     pub fn stat_box(&mut self, items: Vec<StatItem>, note: &str) {
         self.stats.push(Stat { items, note: note.into() });
     }
@@ -344,7 +343,7 @@ impl Report {
     }
 
     /// The report's data, as the viewer reads it.
-    pub fn to_json(&self) -> Value {
+    fn to_json(&self) -> Value {
         // tokens cover the text in order, so each is its length (the starts add up)
         let tokens: Vec<Value> = self.tokens.iter().flat_map(|t| [json!(t.end - t.start), json!(t.kind as u8), json!(t.soft), json!(t.region)]).collect();
         let regions: Vec<Value> = self
@@ -441,7 +440,7 @@ impl Report {
     /// report.html: the viewer with the data in it.
     pub fn to_html(&self) -> String {
         // inside <script type="application/json"> nothing may close the element: a '<' is only
-        // ever inside a JSON string, where < means the same
+        // ever inside a JSON string, where \u003c means the same
         let data = self.to_json().to_string().replace('<', "\\u003c");
         VIEWER_HTML
             .replace("/*TITLE*/", &escape_html(&self.title))
@@ -478,7 +477,7 @@ fn dictionary() -> Value {
 }
 
 /// Brotli's transforms: (prefix, type, suffix), the type as in dictionary().
-pub fn dict_transforms() -> Vec<(Vec<u8>, u8, Vec<u8>)> {
+fn dict_transforms() -> Vec<(Vec<u8>, u8, Vec<u8>)> {
     use brotli_decompressor::transform::{kNumTransforms, kTransforms};
     // a transform's prefix and suffix: what it puts around a word of bytes it never writes
     (0..kNumTransforms)
@@ -588,7 +587,7 @@ mod tests {
         let s = page.find("uniform float").unwrap();
         let e = page.find("}`").unwrap() + 1;
         let mut r = Report::new("demo", page, &[(s, e, Lang::Glsl, "scene shader".into())]);
-        r.stat(".cmd", "512 B", "an example");
+        r.stat_box(vec![StatItem::new("512 B", ".cmd")], "an example");
         let at = |w: &str| page.find(w).unwrap();
         r.add_layer(Layer {
             id: "names".into(),

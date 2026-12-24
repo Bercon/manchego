@@ -330,7 +330,7 @@ impl<'m> Resolver<'m> {
     }
 
     /// The overload a call picks: the declaration whose parameter types are the argument types.
-    pub fn overload_of(&self, call: Id) -> Result<usize> {
+    fn overload_of(&self, call: Id) -> Result<usize> {
         let Node::Call { callee, args } = self.m.node(call) else { unreachable!() };
         let name = self.m.type_name(*callee);
         let types: Vec<Option<String>> = args.iter().map(|&a| type_of(self, self.m, a)).collect();
@@ -453,7 +453,7 @@ impl<'m> Resolver<'m> {
                     r?;
                     let around = self.scopes.last_mut().unwrap();
                     for name in inner.keys() {
-                        let key = if name.starts_with(' ') { name.clone() } else { alt_key(name) };
+                        let key = if name.starts_with('\0') { name.clone() } else { alt_key(name) };
                         around.insert(key, usize::MAX);
                     }
                 }
@@ -488,7 +488,7 @@ impl<'m> Resolver<'m> {
 
 /// A scope's mark for a name a statement ALTERNATIVE in it declares (no name holds a NUL).
 fn alt_key(name: &str) -> String {
-    format!(" {name}")
+    format!("\0{name}")
 }
 
 /// The resolver's scopes and overloads for the type inference.

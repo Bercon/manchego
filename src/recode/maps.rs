@@ -3,6 +3,11 @@
 use super::codes::{Care, Tables};
 use crate::rng::Rng;
 
+/// The number of clusters a context map names.
+pub fn clusters(map: &[u8]) -> usize {
+    map.iter().max().map_or(1, |&x| x as usize + 1)
+}
+
 /// A context map's symbols: runs of zeros up to 2^most long as one symbol with extra bits.
 pub fn map_symbols(map: &[u8], most: u32) -> Vec<(usize, u32, u32)> {
     let mut out = Vec::new();

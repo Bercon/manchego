@@ -25,7 +25,7 @@ use std::collections::{BTreeMap, HashMap};
 
 /// The length of the equal runs that link locals, in tokens. 4 merges too much, 8 too little
 /// (INCENDIUM, docs/EXPERIMENTS.md).
-pub const K: usize = 6;
+const K: usize = 6;
 
 /// Equal runs with more copies than this link each copy to the next MAX_COPIES only.
 const MAX_COPIES: usize = 64;
@@ -64,17 +64,15 @@ fn movable(state: &SearchState, name: &str) -> bool {
     !(state.pinned.contains_key(name) || state.kept_names.contains(name) || (state.keep_short && name.len() == 1))
 }
 
-/// The links between the movable locals: (sym, sym) -> weight, sym < sym, two functions. With
-/// `short`, the one-letter names keep_short_names keeps count as movable too (partners).
-pub fn links(state: &SearchState, func_of: &[usize], k: usize, rand: Option<&mut Rng>, short: bool) -> BTreeMap<(usize, usize), f64> {
+/// The links between the movable locals: (sym, sym) -> weight, sym < sym, two functions.
+fn links(state: &SearchState, func_of: &[usize], rand: Option<&mut Rng>) -> BTreeMap<(usize, usize), f64> {
     let a = &state.a;
     let mut s = state.clone();
     s.apply_names();
     let mut placeholder: HashMap<String, usize> = HashMap::new();
     for (sym, local) in a.locals.iter().enumerate() {
         let name = &local.name;
-        let free = movable(state, name) || (short && !state.pinned.contains_key(name) && !state.kept_names.contains(name));
-        if func_of[sym] == usize::MAX || !free {
+        if func_of[sym] == usize::MAX || !movable(state, name) {
             continue;
         }
         let name = format!("L{sym}_");
@@ -106,8 +104,8 @@ pub fn links(state: &SearchState, func_of: &[usize], k: usize, rand: Option<&mut
         local.push(usize::MAX);
     }
     let mut runs: HashMap<&[u32], Vec<usize>> = HashMap::new();
-    for i in 0..stream.len().saturating_sub(k - 1) {
-        let run = &stream[i..i + k];
+    for i in 0..stream.len().saturating_sub(K - 1) {
+        let run = &stream[i..i + K];
         if run.contains(&0) && run.iter().all(|&t| t < 1_000_000) {
             runs.entry(run).or_default().push(i);
         }
@@ -116,7 +114,7 @@ pub fn links(state: &SearchState, func_of: &[usize], k: usize, rand: Option<&mut
     runs.sort(); // deterministic
     let mut w: BTreeMap<(usize, usize), f64> = BTreeMap::new();
     for (run, at) in &runs {
-        let offsets: Vec<usize> = (0..k).filter(|&o| run[o] == 0).collect();
+        let offsets: Vec<usize> = (0..K).filter(|&o| run[o] == 0).collect();
         let share = 1.0 / (at.len() - 1).min(MAX_COPIES) as f64;
         for x in 0..at.len() {
             for y in x + 1..at.len().min(x + 1 + MAX_COPIES) {
@@ -153,7 +151,7 @@ fn functions(state: &SearchState) -> Vec<usize> {
 pub fn clone_groups(state: &SearchState, rand: Option<&mut Rng>) -> Vec<Vec<(usize, usize)>> {
     let a = &state.a;
     let func_of = functions(state);
-    let w = links(state, &func_of, K, rand, false);
+    let w = links(state, &func_of, rand);
     let mut groups: Vec<Vec<(usize, usize)>> = Vec::new();
     for g in &a.name_groups {
         let fixed: Vec<(usize, usize)> = g.iter().copied().filter(|&(_, sym)| !movable(state, &a.locals[sym].name)).collect();

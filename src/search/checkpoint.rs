@@ -164,7 +164,7 @@ pub fn load_state(start: &SearchState, saved: &SavedState) -> Result<SearchState
         && saved.alias < s.alias_choices
         && (saved.names.is_empty() || saved.names.len() == s.names.len())
         && (saved.letters.is_empty() || {
-            let n = crate::search::state::single_names(crate::glsl::program::names_for(&s.module)).len();
+            let n = crate::search::names::single_names(crate::glsl::program::names_for(&s.module)).len();
             let mut sorted = saved.letters.clone();
             sorted.sort_unstable();
             sorted.iter().enumerate().all(|(k, &l)| l as usize == k) && sorted.len() == n

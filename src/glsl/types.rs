@@ -6,7 +6,7 @@
 use crate::glsl::ast::{Id, Module, Node};
 use crate::glsl::parse::is_builtin_type;
 
-pub const SWIZZLE_SETS: [&str; 3] = ["xyzw", "rgba", "stpq"];
+const SWIZZLE_SETS: [&str; 3] = ["xyzw", "rgba", "stpq"];
 
 const SAME_AS_FIRST: &[&str] = &[
     "radians", "degrees", "sin", "cos", "tan", "asin", "acos", "atan", "pow", "exp", "log", "exp2", "log2", "sqrt",
@@ -18,7 +18,7 @@ const SAME_AS_FIRST: &[&str] = &[
     "inverseSqrt", "saturate", "fma", "atan2", "select", "dpdx", "dpdy", "quantizeToF16",
 ];
 
-pub fn builtin_var_type(name: &str) -> Option<&'static str> {
+fn builtin_var_type(name: &str) -> Option<&'static str> {
     Some(match name {
         "gl_FragCoord" | "gl_FragColor" | "gl_Position" => "vec4",
         "gl_PointCoord" => "vec2",
@@ -45,7 +45,7 @@ pub fn vec_size(t: &str) -> usize {
     }
 }
 
-pub fn scalar_of(t: &str) -> &str {
+fn scalar_of(t: &str) -> &str {
     match &t[..t.len().saturating_sub(1)] {
         "vec" => "float",
         "ivec" => "int",
@@ -79,13 +79,13 @@ pub fn swizzle_indices(name: &str) -> Option<Vec<u8>> {
 
 /// The type of a WGSL integer literal without a suffix: abstract, it takes the type of what it
 /// meets (`x*2` is an f32 for an f32 x).
-pub const ABSTRACT_INT: &str = "{int}";
+const ABSTRACT_INT: &str = "{int}";
 
 /// A WGSL type as the inference names it, GLSL's way: `f32` float, `vec3f` / `vec3<f32>` vec3,
 /// `vec2i` ivec2, `vec4u` uvec4, `vec3<bool>` bvec3, `mat4x4f` mat4, `mat2x3f` mat2x3,
 /// `array<T,N>` T[N]. A constructor whose element type comes from its arguments (`vec3(..)`) and
 /// f16 are none (`?vec3`): no fold applies to them. Other names (functions, structs) as they are.
-pub fn wgsl_canonical(name: &str) -> String {
+fn wgsl_canonical(name: &str) -> String {
     let n: String = name.chars().filter(|c| !c.is_whitespace()).collect();
     let scalar = |t: &str| -> Option<&'static str> {
         Some(match t {
@@ -136,7 +136,7 @@ pub fn wgsl_canonical(name: &str) -> String {
 
 /// A type the inference names (GLSL's way) as WGSL writes it: vec3 vec3f, ivec2 vec2i, bvec3
 /// vec3<bool>, float f32, mat4 mat4x4f. None for the others.
-pub fn wgsl_spelling(canonical: &str) -> Option<String> {
+fn wgsl_spelling(canonical: &str) -> Option<String> {
     Some(match canonical {
         "float" => "f32".into(),
         "int" => "i32".into(),
@@ -168,7 +168,7 @@ pub fn spelled(m: &Module, canonical: &str) -> String {
     if m.lang == crate::glsl::ast::Lang::Wgsl { wgsl_spelling(canonical).unwrap_or_else(|| canonical.to_string()) } else { canonical.to_string() }
 }
 
-pub fn arith_type(a: Option<String>, b: Option<String>) -> Option<String> {
+fn arith_type(a: Option<String>, b: Option<String>) -> Option<String> {
     let (a, b) = (a?, b?);
     if a == b {
         return Some(a);

@@ -2,7 +2,7 @@
 
 All of manchego's settings in one place: the keys of the project file (`manchego.yaml`), the sections of `parameters.yaml`, and the command-line options. Each entry says what the setting does, its default, what it changes in the output, and when to use it.
 
-[manchego.template.yaml](../manchego.template.yaml) and [parameters.template.yaml](../parameters.template.yaml) list the same keys with their defaults; a test checks the first against the code. `manchego --help` lists the options. [INTERNALS.md](INTERNALS.md) explains the build these settings steer.
+[manchego.template.yaml](../manchego.template.yaml) and [parameters.template.yaml](../parameters.template.yaml) list the same keys with their defaults; tests check them against the code. `manchego --help` lists the options. [INTERNALS.md](INTERNALS.md) explains the build these settings steer.
 
 ## Contents
 
@@ -13,7 +13,7 @@ All of manchego's settings in one place: the keys of the project file (`manchego
 - [source](#source): `substituted_letters`, `names`, `webgl_context`, `js_pure_calls`
 - [opt](#opt): `js.*`, `html.minify`, `skip_passes`, `skip_moves`, `keep_short_names`, `short_name_release`, `group_local_names`, `local_group_moves`, `clone_names`, `literal_spellings`, `spare_bytes`, `letter_moves`, `webgl_aliases`
 - [brotli](#brotli): `zopfli_passes`, `zopfli_candidates`, `refine_iterations`; the experiments `splitter_rounds`, `splitter_seed`, `keep_best_pass`, `zopfli_damping`, `context_literal_costs`, `context_map_search`
-- [search](#search): `steps`, `seed`, `walks`, `queue`, `threads`, `polish`, `mildest_ascent`, `early_stop`
+- [search](#search): `cost`, `steps`, `seed`, `walks`, `queue`, `threads`, `polish`, `mildest_ascent`, `early_stop`
 - [experimental](#experimental): `restart`, `strains`, `strain_share`, `mid_polish_letters`
 - [export](#export): the `export` section, `--export`, `--video`, `--audio`, `--no-audio`, `--export-frames`, `--headed`, `--chrome`
 - [parameters.yaml](#parametersyaml): `constants`, `tokens`
@@ -86,11 +86,15 @@ The details go to `data/build.log`: each rewrite of the measured shader passes, 
 
 ### `--checkpoints DIR`, `--checkpoint-every N`, `--resume FILE`
 
-For developing the search and the polish, not for normal builds. `--checkpoints DIR` writes every walk's best state to `DIR/step_<N>.json` at the end of the walks, and with `--checkpoint-every N` (`25k`) also every N steps. Each walk's current state (DLAS's, which drifts on ties between improvements) is saved beside its best, with its cost (`current`); a resume uses the best, and checkpoints without `current` (older ones) load as before. `--resume FILE` starts the walks from a checkpoint's walks instead of the search's start (walk i from the checkpoint's walk i); with `--steps 0` there are no walks, only the polish of the checkpoint's walks.
+For developing the search and the polish, not for normal builds. `--checkpoints DIR` writes the search's states to `DIR/step_<N>.json`, and `--resume FILE` starts from a checkpoint instead of the search's start. What a checkpoint holds depends on [`search.cost`](#searchcost):
+- **`coded`** (the default): the best state after each round of walks and at the end. `--checkpoint-every` changes nothing. A resume starts from the best of the checkpoint's walks.
+- **`brotli`**: every walk's best state at the end of the walks, and with `--checkpoint-every N` (`25k`) also every N steps. Each walk's current state (DLAS's, which drifts on ties between improvements) is saved beside its best, with its cost (`current`); a resume uses the best, and checkpoints without `current` (older ones) load as before. Walk i goes on from the checkpoint's walk i.
+
+With `--steps 0` a resume has no walks, only the polish.
 
 A matured state is a quick start for trying a feature that works on such states, such as a final polish: one long build with checkpoints, and then each try takes only the time of the feature. It shows what a feature does to a matured state, not how fast the search would reach it.
 
-A checkpoint holds a state as its difference from the search's start. The start depends on the project, its settings and the code, so resume with the same ones. The build checks that each walk costs what it cost when saved, and refuses a checkpoint that doesn't. The polish alone of a build's last checkpoint gives that build's page again. The rebuild command of a resumed build includes `--resume`.
+A checkpoint holds a state as its difference from the search's start. The start depends on the project, its settings and the code, so resume with the same ones. The build checks that each walk costs what it cost when saved, and refuses a checkpoint that doesn't. With `cost: brotli` the polish alone of a build's last checkpoint gives that build's page again. The rebuild command of a resumed build includes `--resume`.
 
 ### `--debug LIST`
 
@@ -99,7 +103,7 @@ For measuring the search, not for normal builds. Comma-separated:
 - `profile`: times each step of the candidates (clone, mutate, print, page, cache, Brotli or PPMd) and prints the profile;
 - `history`: writes `data/history.csv`, the search's best and current cost over steps and seconds, for plotting and for `tools/search_bench.py`. `data/search.svg` plots the same for every searched build;
 - `no-cost-cache`: compresses every candidate, also pages already costed. The cache returns exactly Brotli's sizes (keyed by a 128-bit hash of the page), so the search is the same without it, only slower. For checking the cache.
-- `walks`: prints every walk's final cost in bits (its best, before the polish) on a line `Walk costs (bits): ...`, and its steps on a line `Walk steps: ...`, also with `--quiet`. For `tools/arms_bench.py`, which runs paired arms of an experiment (fresh or resumed builds, blocks of seeds) and reports the best walk's total, the mean walk's total and the sign split against a baseline arm.
+- `walks`: prints every walk's final cost in bits (its best, before the polish) on a line `Walk costs (bits): ...`, and its steps on a line `Walk steps: ...`, also with `--quiet`. With `search.cost: coded` each line has one number, for the whole search with its polish. For `tools/arms_bench.py`, which runs paired arms of an experiment (fresh or resumed builds, blocks of seeds) and reports the best walk's total, the mean walk's total and the sign split against a baseline arm.
 
 ## Project and sources
 
@@ -236,7 +240,7 @@ What the build may change to make the intro smaller. None of it can break the in
 
 Default `false`. Runs Oxc on the script: constant folding, dead code removal, shorter statements, one-letter names for every variable (top level included), and `gl.CONSTANT` becomes its number. Without it the script is kept as written, stripped of comments and whitespace; a WebGPU script's flag constants (`GPUBufferUsage.STORAGE`) still become numbers.
 
-Use it for a readable script. Leave it off for a hand-minified one: Oxc's output is not always smaller after Brotli. On INCENDIUM's hand-minified script it cost 4.5 bytes on average ([EXPERIMENTS.md](EXPERIMENTS.md)). It also changes which script names the search may rename: without it, top-level variables keep their names, since the HTML may name them (`onclick="f()"`).
+Use it for a readable script. Leave it off for a hand-minified one: Oxc's output is not always smaller after Brotli. On INCENDIUM's hand-minified script it cost 4.5 bytes on average. It also changes which script names the search may rename: without it, top-level variables keep their names, since the HTML may name them (`onclick="f()"`).
 
 ### `opt.js.compress_variants`
 
@@ -275,17 +279,17 @@ Default `false`. Squeezes the markup outside the script: spaces go after `:` `;`
 
 ### `opt.skip_passes`
 
-Default: no pass skipped. The shader passes not run, as a list: `skip_passes: [reuse, float-loops]`. The passes rewrite the parsed shader tree before the search, in this order. Every printed program is parsed again and must give the same tree. The passes marked *measured* try each candidate rewrite and keep it only if the compressed page gets smaller.
+Default: no pass skipped. The shader passes not run, as a list: `skip_passes: [reuse, float-loops]`. The passes rewrite the parsed shader tree before the search, in this order. The ones marked *measured* try each candidate rewrite, greedily, and keep it only if the compressed page gets smaller.
 
 | Pass | What it does |
 |---|---|
 | `dce` | folds constants; drops dead branches and loops, code after `return`, unused locals, and everything no `main` (entry point) reaches |
 | `inline` | inlines functions called once: as an expression, as statements, or through `out` parameters |
-| `simplify` | typed rewrites: zero terms, literal chains, literal vector arithmetic, swizzle constructors, exact builtins, `if (c) return a; return b;` to `?:`, single-use locals, constant calls, `x = x + e` to `x += e`; repeated with `dce` until nothing changes |
+| `simplify` | typed rewrites (GLSL has no implicit conversions): zero terms, literal chains, literal vector arithmetic, swizzle constructors, exact builtins, `if (c) return a; return b;` to `?:`, single-use locals, constant calls, `x = x + e` to `x += e`; repeated with `dce` until nothing changes |
 | `inline-multi` | *measured*: inlines a function called from several places |
 | `inline-locals` | *measured*: substitutes a local used several times |
 | `reuse` | a dead local takes over a later local of the same type, saving declarations |
-| `float-loops` | *measured*: makes an `int` loop counter a `float`, so `float(i)` becomes `i` (WGSL: `var i=0.`, `f32(i)` becomes `i`, `i++` becomes `i+=1`) |
+| `float-loops` | *measured*: makes an `int` loop counter a `float`, so `float(i)` becomes `i` (WGSL: `var i=0` becomes `var i=0.`, `f32(i)` becomes `i`, and `i++` becomes `i+=1`, since `++` takes only integers) |
 | `rename` | short names, chosen by the search |
 
 Without `rename` the shader names stay as written, and the name moves (`module_names`, `local_names`, `fields`) are off.
@@ -304,7 +308,11 @@ Default: every move on. The search changes one thing at a time and keeps the cha
 - `glsl.kind`, `wgsl.kind` or `js.kind` turns it off in that language only. With `skip_moves: [js.statements]`, the shaders' statements still move but the script's don't.
 - The language must have such moves (`js.swizzles` and `wgsl.commas` are errors), and `glsl` / `wgsl` must be the shaders' language.
 
-Each move kind is drawn with a fixed weight (relative, they are not normalized here). After the search a greedy polish tries every single flip of operand order, alternatives, comma bodies, swizzle letters and alias choice; the wide polish (from 100k steps, or `--polish`) then also every pair swap of the names and orders (`module_names`, `local_names`, `fields`, `js_names`, `decls`, `statements`) and every relocation (a declaration to another place, a script variable to another name, a local to another name group); it makes only the move kinds that are on.
+Each move kind is drawn with a fixed weight (relative, they are not normalized here). The default search draws only some of its steps so; the others are renames the page asks for and moves of the polish ([INTERNALS.md](INTERNALS.md#the-walks-moves)).
+
+After the walks a greedy polish makes the move kinds that are on:
+- the quick one tries every single flip of operand order, alternatives, comma bodies, swizzle letters and alias choice, and every letter trade;
+- the wide one ([search.polish](#searchpolish)) then also every pair swap of the names and orders (`module_names`, `local_names`, `fields`, `js_names`, `decls`, `statements`) and every relocation (a declaration to another place, a script variable to another name, a local to another name group).
 
 The kinds are the same in every language: `statements` moves a shader's statement runs and the script's alike, and each place is as likely, whichever language it is in. The build finds the script's places (`src/js_sites.rs`) in the minified script. They are groups like the author's `/*@REORDER*/` and `/*@ALTERNATIVE*/` groups, but each moves with its own kind.
 
@@ -316,7 +324,7 @@ The kinds are the same in every language: `statements` moves a shader's statemen
 | `fields` | 0.05 | struct field names |
 | `statements` | 0.20 | the order inside runs of independent statements (the script's too, with its comma-separated expressions and a declaration's declarators), and the members of `/*@REORDER*/` groups |
 | `choices` | 0.10 | which alternative prints: `(a /*\| b */)`, `/*@ALTERNATIVE*/`, literal spellings, an integral constructor argument as an int or a float, WGSL's optional condition parentheses, WGSL's `if` returns or `select`; the script's numbers with an exponent (`1e3` / `1000`) and string quotes (`'a'` / `"a"` / `` `a` ``) |
-| `operands` | 0 | the operand order of commutative operators (`a*b` / `b*a`, `a<b` / `b>a`; GLSL `^^`, GLSL ES 3.00 and WGSL also `&`, `\|`, `^`; a GLSL ES 1.00 loop condition keeps its order; in the script also `==`, `===`, `!=`, `!==` and `+` of two numbers, when neither operand writes); never drawn by the random search, which did worse with it, but flipped by the polish |
+| `operands` | 0 | the operand order of commutative operators (`a*b` / `b*a`, `a<b` / `b>a`; GLSL `^^`, GLSL ES 3.00 and WGSL also `&`, `\|`, `^`; a GLSL ES 1.00 loop condition keeps its order; in the script also `==`, `===`, `!=`, `!==` and `+` of two numbers, when neither operand writes); never drawn by its weight, as the random search did worse with it, but flipped by the polish and by the walks' moves of the polish |
 | `commas` | 0.03 | comma bodies (`{a;b;}` / `a,b;`), in the script also `a(),b()` / `a();b()`; none in WGSL |
 | `swizzles` | 0.01 | swizzle letter sets (`xyzw` / `rgba` / `stpq`; WGSL `xyzw` / `rgba`) |
 | `js_names` | 0.25 | the script's variable names, together with the shader's |
@@ -383,7 +391,7 @@ Default `true`. After a search at the final coding, puts spaces between tokens a
 
 ### `opt.letter_moves`
 
-Default `0.1`; `0` turns it off. The weight of the `letters` move kind (as in the [table](#optskip_moves); `choices` is 0.1). The search's names are ranks: the i-th symbol takes the i-th free short name, so the ranks alone never change which letters appear. With this above 0 the state also holds a permutation of the one-letter names, and a `letters` move picks a letter the shaders print and trades it with another: with an unused letter every name with the first letter gets the second (Pakettic's rename), with a used one the two trade in every scope at once. The quick polish (also the mid-walk ones) then tries every such trade: about 52 for each letter in use. Letters a fixed name keeps (`source.names`, `/*@NAME*/`, `keep_short_names`) stay out. The script's names keep their own letters.
+Default `0.1`; `0` turns it off. The weight of the `letters` move kind (as in the [table](#optskip_moves); `choices` is 0.1). The search's names are ranks: the i-th symbol takes the i-th free short name, so the ranks alone never change which letters appear (the default search's walks go on with [a name of its own](INTERNALS.md#the-search-step-by-step) for each symbol). With this above 0 the state also holds a permutation of the one-letter names, and a `letters` move picks a letter the shaders print and trades it with another: with an unused letter every name with the first letter gets the second (Pakettic's rename), with a used one the two trade in every scope at once. The quick polish (also the mid-walk ones) then tries every such trade: about 52 for each letter in use. Letters a fixed name keeps (`source.names`, `/*@NAME*/`, `keep_short_names`) stay out. The script's names keep their own letters.
 
 Checkpoints save the permutation; one saved without it loads as no permutation.
 
@@ -402,7 +410,7 @@ WebGL method aliases, TeapotTracer's `for(j in g)g[j[0]+j[6]]=g[j]`, written whe
 
   Pick the widest mode the intro must run in. A competition that judges in Chrome only can use `chrome`.
 
-  Inside `with (context)` the calls are written `/*@WEBGL*/.method(...)` and come out bare ([WRITING_INTROS.md](WRITING_INTROS.md#conventions), WebGL aliases). Then no alias may be a keyword, and the script's names are kept off the context's properties and the loop's keys. The name search keeps its own names off them, and the build skips any letter choice whose keys include a name the search doesn't rename.
+  Inside `with (context)` the calls are written `/*@WEBGL*/.method(...)` and come out bare ([WRITING_INTROS.md](WRITING_INTROS.md#webgl-aliases)). Then no alias may be a keyword, and the script's names are kept off the context's properties and the loop's keys. The name search keeps its own names off them, and the build skips any letter choice whose keys include a name the search doesn't rename.
 - **`letters`**, default `2`. Letters in an alias: `2`, `3`, or `auto`, which tries both and keeps the smaller page. Three letters let more methods have a key of their own, but every call is a letter longer.
 - **`loop_var`**, default `j`. The loop's variable, a global the loop leaves the last name in. Change it if the script uses `j`.
 - **`candidates`**, default `6`. How many letter choices the build keeps per group (two or three letters, starting at the first letter or not), best by the estimate, before compressing each. The search switches between all of them. More candidates can make the unsearched page smaller: with `letters: auto` and `candidates: 100`, knits_n_sips lost 18 bytes and core_critical and highway_4k 2 each. But in a 50 000-step search on knits_n_sips the search never left the 2-letter choice it started with, so the searched size didn't change ([EXPERIMENTS.md](EXPERIMENTS.md#names)).
@@ -411,7 +419,7 @@ WebGL method aliases, TeapotTracer's `for(j in g)g[j[0]+j[6]]=g[j]`, written whe
 
 ## brotli
 
-The effort of Brotli's quality 11. The same setting serves the search's costs, the polish and the written file, so the search fits the page to the encoder that writes it; the written file also tries its streams with 4 rounds of `context_map_search` and keeps the smallest. The encoder is rust-brotli 9.1.5 with three of its constants made parameters (`vendor/brotli/MANCHEGO.md`). The defaults search harder than the crate's own (2, 5 and 100, which give its streams byte for byte). The decoder is the browser's, so any setting stays valid.
+The effort of Brotli's quality 11. One setting serves every Brotli call of a build: the shader passes' measurements, the search's start, the streams that its first coding and the written file's are made from, and with `search.cost: brotli` each candidate and the polish. The written file also tries its streams with 4 rounds of `context_map_search` and keeps the smallest. The encoder is rust-brotli 9.1.5 with three of its constants made parameters (`vendor/brotli/MANCHEGO.md`). The defaults search harder than the crate's own (2, 5 and 100, which give its streams byte for byte). The decoder is the browser's, so any setting stays valid.
 
 - **`zopfli_passes`**, default `3` (stock 2), at least 1. The optimal parse's passes, each with costs from the one before.
 - **`zopfli_candidates`**, default `5`, at least 1. The match candidates per position the optimal parse weighs.
@@ -424,13 +432,13 @@ The effort of Brotli's quality 11. The same setting serves the search's costs, t
 - **`keep_best_pass`**, default `false`. The smallest stream over 1 to `zopfli_passes` passes instead of the last pass's: a stream per pass count, so that many times the time.
 - **`zopfli_damping`**, default `0`. The passes after the first take (damping × the previous pass's costs + the new) / (damping + 1); `3` is Shrinkler's blend.
 - **`context_literal_costs`**, default `false`. The passes after the first cost each literal by the clustered histogram of its block type and context in the previous pass's metablock, as the stream codes it, instead of one order-0 histogram. A metablock built per pass.
-- **`context_map_search`**, default `0`. Rounds of an exact local search of the literal context map: single (block type, context) entries move to another cluster or a new one while the metablock as written gets smaller. Many metablock writes per stream, so about three times a build's time as the search's cost. The written file tries 4 rounds whatever this is.
+- **`context_map_search`**, default `0`. Rounds of an exact local search of the literal context map: single (block type, context) entries move to another cluster or a new one while the metablock as written gets smaller. Many metablock writes per stream, so about three times a build's time with `search.cost: brotli`. The written file tries 4 rounds when this is 0.
 
-Higher values are slower per step and may compress better. The defaults beat stock on five of the nine examples. They made the `--no-search` builds 58 bytes smaller in total, and cost about 20–25% more time per step ([BROTLI.md](BROTLI.md)). `--brotli.zopfli_passes 2 --brotli.refine_iterations 100` gives stock rust-brotli. The build prints the setting when it is not the default.
+Higher values are slower and may compress better. Measured with the search at Brotli's cost, the defaults beat stock on five of the nine examples. They made the `--no-search` builds 58 bytes smaller in total, and cost about 20–25% more time per step ([BROTLI.md](BROTLI.md#past-quality-11)). `--brotli.zopfli_passes 2 --brotli.refine_iterations 100` gives stock rust-brotli. The build prints the setting when it is not the default.
 
 ## search
 
-The build runs the passes, then the search: many walks at once, in rounds, each round from the best pages of the one before, with a polish before the first and after the last ([INTERNALS.md](INTERNALS.md#the-build)). It writes the smallest page.
+The build runs the passes, then the search: many walks at once, in rounds, each round from the best pages of the one before, with a polish before the first and after the last ([INTERNALS.md](INTERNALS.md#4-size-search)). It writes the smallest page.
 
 Ctrl+C during the search stops every walk; the build then polishes and writes the best state so far, with a warning that the command doesn't give that page again. A second Ctrl+C quits at once.
 
@@ -465,7 +473,7 @@ Default `auto`. A walk's candidates in flight. Each candidate is a mutation of t
 
 With `cost: coded`, `auto` is `1`: a walk a thread. Fewer and longer walks at queue 8 end level at the same time.
 
-With `cost: brotli`, queue 4 beats 8 and 32 per step, and 1 is about the same as 4 ([EXPERIMENTS.md](EXPERIMENTS.md)). There `auto` is `8` for a build of 50k steps or fewer, and its walks make 1.85 times the steps asked plus 15k (52k for 20k; at most 10 times): with the default walks (threads / queue) that is half as many walks, each deeper, in about the time of the queue-4 build (over the examples together; one page can take from about 0.8 to 1.6 times as long). The build prints when it chose this; `--queue 4` gives the queue-4 build. On fresh builds of the nine examples (three seeds), `auto` came to 241 bytes smaller in total than `--queue 4` at 5k steps in 1.06× the time, 117 smaller at 20k and level at 50k (12 smaller), both in 0.99×; at 200k steps the same trade lost 74 bytes, and the checkpoints put the crossing at about 50–60k steps ([EXPERIMENTS.md](EXPERIMENTS.md#re-measured-on-todays-search-december-2026)). The other settings that follow the steps (the wide polish, the mildest ascent's moves) go by the steps asked, not the walks' own. A resumed build (`--resume`) keeps queue 4, as its checkpoint's walks were made with.
+With `cost: brotli`, queue 4 beats 8 and 32 per step, and 1 is about the same as 4 ([EXPERIMENTS.md](EXPERIMENTS.md#what-the-measurements-established)). There `auto` is `8` for a build of 50k steps or fewer, and its walks make 1.85 times the steps asked plus 15k (52k for 20k; at most 10 times): with the default walks (threads / queue) that is half as many walks, each deeper, in about the time of the queue-4 build (over the examples together; one page can take from about 0.8 to 1.6 times as long). The build prints when it chose this; `--queue 4` gives the queue-4 build. On fresh builds of the nine examples (three seeds), `auto` came to 241 bytes smaller in total than `--queue 4` at 5k steps in 1.06× the time, 117 smaller at 20k and level at 50k (12 smaller), both in 0.99×; at 200k steps the same trade lost 74 bytes, and the checkpoints put the crossing at about 50–60k steps ([EXPERIMENTS.md](EXPERIMENTS.md#re-measured-on-todays-search-december-2026)). The other settings that follow the steps (the wide polish, the mildest ascent's moves) go by the steps asked, not the walks' own. A resumed build (`--resume`) keeps queue 4, as its checkpoint's walks were made with.
 
 ### `search.threads`
 
@@ -477,13 +485,13 @@ Default unset: all hardware threads. The worker threads, shared out among the wa
 - `quick`: the smallest walk's end, with every single change (operand order, alternatives, comma bodies, swizzle letters, alias choice) until none helps.
 - `wide`: after that, also every pair swap of the names and orders and every relocation ([opt.skip_moves](#optskip_moves)). It does this on the three smallest walks and keeps the smallest. A 20 000-step walk tries only a few of these moves from where it ends.
 
-On the nine examples at the default steps (seed 0), `wide` came to 111 bytes smaller in total (28 545 against 28 656), at 790 s of build time against 563 s. Its time depends on the size of the page and not on the steps, up to about another 20 000-step search, so `auto` leaves it out of shorter builds. On longer ones it is cheaper and still pays: resumed from checkpoints of 200k-step builds (three seeds), it beat spending its time on more steps at every step tried, by 61 bytes in total over the 27 builds at 200k, for about 12 s each ([EXPERIMENTS.md](EXPERIMENTS.md)). Command line: `--polish` (`wide`), `--no-polish` (`quick`).
+On the nine examples at the default steps (seed 0), `wide` came to 111 bytes smaller in total (28 545 against 28 656), at 790 s of build time against 563 s. Its time depends on the size of the page and not on the steps, up to about another 20 000-step search, so `auto` leaves it out of shorter builds. On longer ones it is cheaper and still pays: resumed from checkpoints of 200k-step builds (three seeds), it beat spending its time on more steps at every step tried, by 61 bytes in total over the 27 builds at 200k, for about 12 s each ([EXPERIMENTS.md](EXPERIMENTS.md#the-final-polish)). Command line: `--polish` (`wide`), `--no-polish` (`quick`).
 
 ### `search.mildest_ascent`
 
 *brotli only*. Default unset: 10 after the quick polish, 20 after the wide one; `0` turns it off. After the polish, a step uphill and down again. The polish ends where no single change helps. Of the single changes its last round tried, the 10 (or 20) that worsen the page least are each made alone, and each is followed by the quick polish: first with the changed part held, then everything. The smallest result is kept when it beats the polish; otherwise the polish's page stays. It is deterministic, so the rebuild command gives the same page.
 
-From the polished 200k-step builds of the nine examples (three seeds) it took 29 bytes off the 27 pages: smaller on 9, the same on 18, bigger on none, at about a fifth more polish time. On fresh 20k builds (three seeds) it took off 5 bytes (smaller on 8, bigger on 1) at 6% more build time. With the wide polish 20 moves are the default: on 54 polished 200k pages (two sets of checkpoints, three seeds each) they took 19 bytes more off than 10 (smaller on 10, bigger on none) for about 5 s more a build, under 1% of a 200k build ([EXPERIMENTS.md](EXPERIMENTS.md)). The build log lists the moves and their costs.
+From the polished 200k-step builds of the nine examples (three seeds) it took 29 bytes off the 27 pages: smaller on 9, the same on 18, bigger on none, at about a fifth more polish time. On fresh 20k builds (three seeds) it took off 5 bytes (smaller on 8, bigger on 1) at 6% more build time. With the wide polish 20 moves are the default: on 54 polished 200k pages (two sets of checkpoints, three seeds each) they took 19 bytes more off than 10 (smaller on 10, bigger on none) for about 5 s more a build, under 1% of a 200k build ([EXPERIMENTS.md](EXPERIMENTS.md#the-final-polish)). The build log lists the moves and their costs.
 
 ### `search.early_stop`
 
@@ -509,7 +517,7 @@ Default `all`. The letter swaps ([opt.letter_moves](#optletter_moves)) that the 
 
 ## export
 
-`--export DIR`, `--video FILE` and `--audio FILE.wav` record the built intro after the build, in Chrome or Edge, a frame at a time on a virtual clock. The recording is deterministic. The project's `export` section holds its settings, each overridable by path (`--export.duration 30`). Without one of the three outputs there is no export, and any other export option or override is an error. [How the recording works](#how-the-recording-works) explains the clock and its limits.
+`--export DIR`, `--video FILE` and `--audio FILE.wav` record the built intro after the build, in Chrome or Edge, a frame at a time on a virtual clock. The project's `export` section holds its settings, each overridable by path (`--export.duration 30`). Without one of the three outputs there is no export, and any other export option or override is an error. [How the recording works](#how-the-recording-works) explains the clock and its limits.
 
 ### How the recording works
 

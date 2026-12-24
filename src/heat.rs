@@ -55,11 +55,6 @@ impl Heat {
     pub fn total_bits(&self) -> f64 {
         self.bits.iter().map(|&b| b as f64).sum()
     }
-    /// Mean bits per byte over `lo..hi` (clamped to the page), 0 for an empty range.
-    pub fn mean(&self, lo: usize, hi: usize) -> f64 {
-        let (lo, hi) = (lo.min(self.bits.len()), hi.min(self.bits.len()));
-        if hi <= lo { 0.0 } else { self.bits[lo..hi].iter().map(|&b| b as f64).sum::<f64>() / (hi - lo) as f64 }
-    }
 }
 
 /// How PPMd codes a page in a ZIP .cmd.

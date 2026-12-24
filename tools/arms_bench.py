@@ -24,11 +24,11 @@ step_AT.json (--resume) for --steps more steps, on --seed SEED. A seed is a bloc
 any drift of the machine hits them alike.
 
 Each build runs with --quiet --debug walks, which prints every walk's final cost in bits and its
-steps. Rows go to OUT/results.csv as they finish: arm, seed, example, final size (bytes), wall
-time (s), the walks' costs (bits) and steps, and the experiments' diagnostic lines (notes: the
-mildest ascent's). A rerun skips the rows already there, so the
-benchmark can be stopped and continued (and arms or seeds added later). At the end, or with
---summary alone, it prints per arm:
+steps (the default search.cost: coded has one of each, of the whole search). Rows go to
+OUT/results.csv as they finish: arm, seed, example, final size (bytes), wall time (s), the walks'
+costs (bits) and steps, and the experiments' diagnostic lines (notes: the mildest ascent's). A rerun
+skips the rows already there, so the benchmark can be stopped and continued (and arms or seeds added
+later). At the end, or with --summary alone, it prints per arm:
   - the total of the final pages, of the best walk and of the mean walk (bytes: bits / 8, before
     the polish), and the total wall time;
   - against the baseline, for the final page and for the mean walk: the paired difference, the
@@ -40,35 +40,19 @@ quiet machine (the wall times are only comparable then).
 """
 
 import argparse
-import csv
 import math
 import os
 import re
 import shlex
-import subprocess
 import sys
-import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-EXAMPLES = ["kornell_box", "fluid_dynamics_101", "highway_4k", "core_critical", "newton_protocol",
-            "virgo_1302", "knits_n_sips", "feenikslintu", "incendium"]
-# the 4K intros: search experiments on resumed builds leave the two 1K intros out
-EXAMPLES_4K = EXAMPLES[2:]
+from bench import EXAMPLES, EXAMPLES_4K, MANCHEGO, ROOT, Results, build, count, executable, stopwatch
+
 FIELDS = ["arm", "seed", "example", "size", "wall", "walk_costs", "walk_steps", "notes"]
 # lines of the build's output kept in the notes column: the experiments' diagnostics
 NOTES = re.compile(r"^Mildest ascent: .*$", re.M)
 ENV = re.compile(r"[A-Z][A-Z0-9_]*=")
-
-
-def count(text):
-    t = text.strip().lower()
-    mult = 1
-    if t.endswith("k"):
-        t, mult = t[:-1], 1000
-    elif t.endswith("m"):
-        t, mult = t[:-1], 1000000
-    return int(float(t) * mult)
 
 
 def parse_arm(text):
@@ -78,23 +62,17 @@ def parse_arm(text):
     return name, shlex.split(args, posix=True)
 
 
-def build(exe, example, out_dir, args):
+def build_arm(exe, example, out_dir, args):
     """One build: (final size, wall seconds, walk costs in bits, walk steps, notes)."""
     env = dict(a.split("=", 1) for a in args if ENV.match(a))
     args = [a for a in args if not ENV.match(a)]
-    cmd = [str(exe), str(ROOT / "examples" / example), "--quiet", "--debug", "walks",
-           "--output.dir", str(out_dir)] + args
-    began = time.perf_counter()
-    p = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, env={**os.environ, **env})
-    wall = time.perf_counter() - began
-    out = p.stdout + p.stderr
-    m = re.search(r"final size (\d+) bytes", out)
+    size, wall, out = build(exe, example, out_dir, ["--debug", "walks"] + args, {**os.environ, **env})
     costs = re.search(r"^Walk costs \(bits\): ([\d ]+)$", out, re.M)
     steps = re.search(r"^Walk steps: ([\d ]+)$", out, re.M)
-    if p.returncode != 0 or not m or not costs or not steps:
-        sys.exit(f"failed: {' '.join(cmd)}\n{p.stdout}\n{p.stderr}")
+    if not costs or not steps:
+        sys.exit(f"failed: no walk costs from {exe} {example} {' '.join(args)}\n{out}")
     notes = " | ".join(n.group(0).strip() for n in NOTES.finditer(out))
-    return int(m.group(1)), wall, costs.group(1).split(), steps.group(1).split(), notes
+    return size, wall, costs.group(1).split(), steps.group(1).split(), notes
 
 
 def sign_p(smaller, bigger):
@@ -172,7 +150,7 @@ def summary(rows, arms, baseline):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", default="target/arms_bench")
-    ap.add_argument("--exe", default=str(ROOT / "target" / "release" / "manchego.exe"))
+    ap.add_argument("--exe", default=str(MANCHEGO))
     ap.add_argument("--arm-exe", action="append", default=[], help="NAME=PATH: the binary of arm NAME (default --exe)")
     ap.add_argument("--arm", action="append", default=[], help="NAME=ARGS, repeatable; the first is the baseline")
     ap.add_argument("--baseline", help="the arm the others are compared with (default: the first)")
@@ -194,32 +172,24 @@ def main():
         sys.exit(f"--baseline {a.baseline}: not an arm")
     out = (ROOT / a.out).resolve() if not Path(a.out).is_absolute() else Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    results = out / "results.csv"
-    rows = list(csv.DictReader(results.open())) if results.exists() else []
+    results = Results(out / "results.csv", FIELDS)
+    rows = results.rows
     if rows and "notes" not in rows[0]:
-        sys.exit(f"{results}: written by an older version of this tool (no notes column); use another --out")
+        sys.exit(f"{results.path}: written by an older version of this tool (no notes column); use another --out")
     if a.summary:
         summary(rows, names, baseline)
         return
     if not arms:
         sys.exit("no arms (--arm NAME=ARGS)")
-    exe = Path(a.exe)
-    if not exe.exists():
-        exe = exe.with_suffix("")
+    exe = executable(a.exe)
     examples = {"4k": EXAMPLES_4K, "all": EXAMPLES}.get(a.examples, a.examples.split(","))
     for e in examples:
         if not (ROOT / "examples" / e).is_dir():
             sys.exit(f"--examples: no example {e}")
     common = shlex.split(a.common, posix=True)
     done = {(r["arm"], int(r["seed"]), r["example"]) for r in rows}
-    new = not results.exists()
-    f = results.open("a", newline="")
-    w = csv.DictWriter(f, fieldnames=FIELDS)
-    if new:
-        w.writeheader()
-        f.flush()
-    began = time.perf_counter()
-    stamp = lambda: f"[{(time.perf_counter() - began) / 3600:5.2f} h]"
+    results.open()
+    stamp = stopwatch()
     offsets = {n: int(k) for n, k in (o.split("=", 1) for o in a.seed_offset)}
     exes = {n: Path(p) for n, p in (o.split("=", 1) for o in a.arm_exe)}
     for seed in (int(s) for s in a.seeds.split(",")):
@@ -239,18 +209,15 @@ def main():
                 # an arm's own --steps (an equal-time arm) replaces the benchmark's
                 own = base if "--steps" not in args else [x for i, x in enumerate(base) if x != "--steps" and (i == 0 or base[i - 1] != "--steps")]
                 seeded = ["--seed", str(seed + offsets.get(arm, 0))] + own
-                size, wall, costs, steps, notes = build(exes.get(arm, exe), ex, out / "runs" / arm / str(seed) / ex, seeded + common + args)
+                size, wall, costs, steps, notes = build_arm(exes.get(arm, exe), ex, out / "runs" / arm / str(seed) / ex, seeded + common + args)
                 row = {"arm": arm, "seed": seed, "example": ex, "size": size, "wall": f"{wall:.1f}",
                        "walk_costs": " ".join(costs), "walk_steps": " ".join(steps), "notes": notes}
-                w.writerow(row)
-                f.flush()
-                rows.append({k: str(v) for k, v in row.items()})
+                results.add(row)
                 done.add((arm, seed, ex))
                 best = min(int(c) for c in costs) / 8
                 print(f"{stamp()} seed {seed} {ex} {arm}: {size} bytes (best walk {best:.1f}) in {wall:.0f} s", flush=True)
                 if notes:
                     print(f"    {notes}", flush=True)
-    f.close()
     summary(rows, names, baseline)
 
 

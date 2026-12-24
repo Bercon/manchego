@@ -418,7 +418,7 @@ fn number_end(b: &[u8], mut i: usize, to: usize, js: bool) -> usize {
 // ---------------------------------------------------------------- GLSL, WGSL, CSS
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum CLang {
+enum CLang {
     Glsl,
     Wgsl,
     Css,
@@ -479,7 +479,7 @@ const C_PUNCT: &[&str] = &[
     "^=",
 ];
 
-pub fn lex_c(page: &str, from: usize, to: usize, lang: CLang, out: &mut Vec<Token>) {
+fn lex_c(page: &str, from: usize, to: usize, lang: CLang, out: &mut Vec<Token>) {
     let b = page.as_bytes();
     let mut i = from;
     let mut prev_kind = Kind::Ws;

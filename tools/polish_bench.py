@@ -13,6 +13,8 @@ checkpoint (--resume):
          walks make in the wide polish's extra time (its wall time minus quick's, at the walks'
          own rate up to that checkpoint). So wide and extra take about the same time.
 A resumed walk starts its acceptance history afresh, and its moves come from its seed again.
+It measures the search at Brotli's cost: the examples' project files must set search.cost: brotli, as
+the default search always polishes wide and keeps its best state alone.
 
 Rows go to OUT/results.csv as they finish; a rerun skips the rows already there, so the benchmark
 can be stopped and continued. The checkpoints stay in OUT/checkpoints. At the end (or with
@@ -24,40 +26,11 @@ Only the standard library; Python 3.9+.
 """
 
 import argparse
-import csv
 import json
-import re
-import subprocess
-import sys
-import time
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-EXAMPLES = ["kornell_box", "fluid_dynamics_101", "highway_4k", "core_critical", "newton_protocol",
-            "virgo_1302", "knits_n_sips", "feenikslintu", "incendium"]
+from bench import EXAMPLES, MANCHEGO, ROOT, Results, build, count, executable, stopwatch
+
 FIELDS = ["seed", "example", "step", "mode", "extra_steps", "size", "wall"]
-
-
-def count(text):
-    t = text.strip().lower()
-    mult = 1
-    if t.endswith("k"):
-        t, mult = t[:-1], 1000
-    elif t.endswith("m"):
-        t, mult = t[:-1], 1000000
-    return int(float(t) * mult)
-
-
-def build(exe, example, out_dir, args):
-    """One build: (final .cmd size, wall seconds)."""
-    cmd = [str(exe), str(ROOT / "examples" / example), "--quiet", "--output.dir", str(out_dir)] + args
-    began = time.perf_counter()
-    p = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
-    wall = time.perf_counter() - began
-    m = re.search(r"final size (\d+) bytes", p.stdout + p.stderr)
-    if p.returncode != 0 or not m:
-        sys.exit(f"failed: {' '.join(cmd)}\n{p.stdout}\n{p.stderr}")
-    return int(m.group(1)), wall
 
 
 def walk_rate(checkpoint):
@@ -112,7 +85,7 @@ def summary(rows):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", default="build/polish_bench")
-    ap.add_argument("--exe", default=str(ROOT / "target" / "release" / "manchego.exe"))
+    ap.add_argument("--exe", default=str(MANCHEGO))
     ap.add_argument("--seeds", default="0,100,200")
     ap.add_argument("--steps", default="200k")
     ap.add_argument("--every", default="25k")
@@ -122,41 +95,31 @@ def main():
     a = ap.parse_args()
     out = (ROOT / a.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    results = out / "results.csv"
-    rows = list(csv.DictReader(results.open())) if results.exists() else []
+    results = Results(out / "results.csv", FIELDS)
+    rows = results.rows
     if a.summary:
         summary(rows)
         return
-    exe = Path(a.exe)
-    if not exe.exists():
-        exe = exe.with_suffix("")
+    exe = executable(a.exe)
     done = {(int(r["seed"]), r["example"], int(r["step"]), r["mode"]) for r in rows}
-    new = not results.exists()
-    f = results.open("a", newline="")
-    w = csv.DictWriter(f, fieldnames=FIELDS)
-    if new:
-        w.writeheader()
-        f.flush()
+    results.open()
 
     def record(row):
-        w.writerow(row)
-        f.flush()
-        rows.append({k: str(v) for k, v in row.items()})
+        results.add(row)
         done.add((row["seed"], row["example"], row["step"], row["mode"]))
 
     steps, every = count(a.steps), count(a.every)
     at = [count(s) for s in a.at.split(",")]
     examples = a.examples.split(",")
-    began = time.perf_counter()
-    stamp = lambda: f"[{(time.perf_counter() - began) / 3600:5.2f} h]"
+    stamp = stopwatch()
     for seed in (int(s) for s in a.seeds.split(",")):
         # phase 1: the checkpoints
         for ex in examples:
             ck = out / "checkpoints" / str(seed) / ex
             if (seed, ex, steps, "full") in done and (ck / f"step_{steps}.json").exists():
                 continue
-            size, wall = build(exe, ex, out / "runs" / "full" / ex,
-                               ["--steps", str(steps), "--seed", str(seed), "--checkpoints", str(ck), "--checkpoint-every", str(every)])
+            size, wall, _ = build(exe, ex, out / "runs" / "full" / ex,
+                                  ["--steps", str(steps), "--seed", str(seed), "--checkpoints", str(ck), "--checkpoint-every", str(every)])
             record({"seed": seed, "example": ex, "step": steps, "mode": "full", "extra_steps": 0, "size": size, "wall": f"{wall:.1f}"})
             print(f"{stamp()} seed {seed} {ex}: {steps} steps -> {size} bytes in {wall:.0f} s", flush=True)
         # phase 2: the polishes and the extra steps at each checkpoint
@@ -170,7 +133,7 @@ def main():
                 res = {}
                 for mode, extra in (("quick", ["--steps", "0"]), ("wide", ["--steps", "0", "--polish"])):
                     if (seed, ex, s, mode) not in done:
-                        size, wall = build(exe, ex, out / "runs" / mode / ex, base + extra)
+                        size, wall, _ = build(exe, ex, out / "runs" / mode / ex, base + extra)
                         record({"seed": seed, "example": ex, "step": s, "mode": mode, "extra_steps": 0, "size": size, "wall": f"{wall:.1f}"})
                     r = next(r for r in rows if (int(r["seed"]), r["example"], int(r["step"]), r["mode"]) == (seed, ex, s, mode))
                     res[mode] = (int(r["size"]), float(r["wall"]))
@@ -179,11 +142,10 @@ def main():
                     if e == 0:
                         size, wall = res["quick"]
                     else:
-                        size, wall = build(exe, ex, out / "runs" / "extra" / ex, base + ["--steps", str(e)])
+                        size, wall, _ = build(exe, ex, out / "runs" / "extra" / ex, base + ["--steps", str(e)])
                     record({"seed": seed, "example": ex, "step": s, "mode": "extra", "extra_steps": e, "size": size, "wall": f"{wall:.1f}"})
                     print(f"{stamp()} seed {seed} {ex} at {s}: quick {res['quick'][0]}, wide {res['wide'][0]} "
                           f"(+{res['wide'][1] - res['quick'][1]:.0f} s), {e} more steps {size}", flush=True)
-    f.close()
     summary(rows)
 
 

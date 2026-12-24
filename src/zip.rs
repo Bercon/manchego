@@ -9,9 +9,9 @@ use crate::glsl::parse::Result;
 /// byte is an LF (`short`).
 pub const HEADER: usize = 48;
 /// The header for any page: `exit/b` and the line's end come before the ZIP's part.
-pub const HEADER_ANY: usize = 61;
+const HEADER_ANY: usize = 61;
 /// The bytes of the packed page besides its code's bits, about: the parameters and the code's end.
-pub const AROUND: f64 = 5.5;
+const AROUND: f64 = 5.5;
 
 pub fn crc32(data: &[u8]) -> u32 {
     static TABLE: std::sync::OnceLock<[u32; 256]> = std::sync::OnceLock::new();

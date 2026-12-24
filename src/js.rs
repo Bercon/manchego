@@ -16,7 +16,7 @@ use crate::webgl_constants::webgl_constant;
 use oxc::allocator::Allocator;
 use oxc::ast::ast::{
     AssignmentTargetPropertyIdentifier, BindingIdentifier, BindingPattern, BindingProperty, CallExpression, Expression,
-    IdentifierReference, ObjectProperty, StaticMemberExpression, TaggedTemplateExpression, TemplateLiteral, WithStatement,
+    IdentifierReference, ObjectProperty, Program, StaticMemberExpression, TaggedTemplateExpression, TemplateLiteral, WithStatement,
 };
 use oxc::ast_visit::{walk, Visit};
 use oxc::codegen::{Codegen, CodegenOptions};
@@ -92,15 +92,18 @@ fn parse_error(what: &str, diagnostics: &oxc::diagnostics::Diagnostics, source: 
     format!("JS minify: {what} doesn't parse: {first}")
 }
 
-/// The minified script and the WebGL context variable's name in it.
+/// The script parsed; `what` names it in the error.
+fn parse<'a>(allocator: &'a Allocator, js: &'a str, what: &str) -> Result<Program<'a>> {
+    let parsed = Parser::new(allocator, js, SourceType::script()).parse();
+    if parsed.diagnostics.has_errors() {
+        return Err(parse_error(what, &parsed.diagnostics, js));
+    }
+    Ok(parsed.program)
+}
+
 /// Whether the script parses (the final script, checked once).
 pub fn check_parses(js: &str) -> Result<()> {
-    let allocator = Allocator::default();
-    let parsed = Parser::new(&allocator, js, SourceType::script()).parse();
-    if parsed.diagnostics.has_errors() {
-        return Err(parse_error("the script", &parsed.diagnostics, js));
-    }
-    Ok(())
+    parse(&Allocator::default(), js, "the script").map(|_| ())
 }
 
 /// Whether two scripts are the same but for how they are written: as printed from what is parsed.
@@ -119,6 +122,7 @@ pub fn same_script(a: &str, b: &str) -> bool {
 pub const VARIANTS: [(&str, bool, bool); 4] =
     [("smallest", true, true), ("without join_vars", false, true), ("without sequences", true, false), ("without either", false, false)];
 
+/// The minified script and the WebGL context variable's name in it.
 /// keep: names the mangler leaves alone, and gives no other variable (`/*@KEEP*/` in the script,
 /// and with keep_short_names its one-letter names). variant: an index into VARIANTS.
 pub fn minify(js: &str, context: &str, keep: &[String], variant: usize) -> Result<(String, String)> {
@@ -144,12 +148,9 @@ fn minify_uncached(js: &str, context: &str, mangle: bool, keep: &[String], varia
     }
     // 1. template literals to placeholders, WebGL constants to values
     let allocator = Allocator::default();
-    let parsed = Parser::new(&allocator, js, SourceType::script()).parse();
-    if parsed.diagnostics.has_errors() {
-        return Err(parse_error("the script", &parsed.diagnostics, js));
-    }
+    let program = parse(&allocator, js, "the script")?;
     let mut edits = Edits { source: js, context, edits: Vec::new(), templates: Vec::new(), error: None };
-    edits.visit_program(&parsed.program);
+    edits.visit_program(&program);
     if let Some(e) = edits.error {
         return Err(e);
     }
@@ -172,7 +173,7 @@ fn minify_uncached(js: &str, context: &str, mangle: bool, keep: &[String], varia
         return Err(parse_error("the prepared script", &parsed.diagnostics, &prepared));
     }
     let mut program = parsed.program;
-    // debugger statements are the annotations' markers (annotations.rs); the script has none of its own
+    // debugger statements are the annotations' markers (annotations/script.rs); the script has none of its own
     let (_, join_vars, sequences) = VARIANTS[variant];
     let options = CompressOptions { drop_debugger: false, join_vars, sequences, ..CompressOptions::smallest() };
     Compressor::new(&allocator).build(&mut program, options);
@@ -233,11 +234,7 @@ fn minify_uncached(js: &str, context: &str, mangle: bool, keep: &[String], varia
 /// top-level names kept.
 pub fn minify_plain(js: &str) -> Result<String> {
     let allocator = Allocator::default();
-    let parsed = Parser::new(&allocator, js, SourceType::script()).parse();
-    if parsed.diagnostics.has_errors() {
-        return Err(parse_error("the script", &parsed.diagnostics, js));
-    }
-    let mut program = parsed.program;
+    let mut program = parse(&allocator, js, "the script")?;
     Compressor::new(&allocator).build(&mut program, CompressOptions::default());
     let mut semantic = SemanticBuilder::new().with_build_nodes(true).with_class_table(true).build(&program).semantic;
     Mangler::default().with_options(MangleOptions::default()).build_with_semantic(&mut semantic, &program);
@@ -249,11 +246,8 @@ pub fn minify_plain(js: &str) -> Result<String> {
 /// apart from every global the script uses.)
 fn unwrap_block(code: &str) -> Result<String> {
     let allocator = Allocator::default();
-    let parsed = Parser::new(&allocator, code, SourceType::script()).parse();
-    if parsed.diagnostics.has_errors() {
-        return Err(parse_error("the minified script", &parsed.diagnostics, code));
-    }
-    match parsed.program.body.as_slice() {
+    let program = parse(&allocator, code, "the minified script")?;
+    match program.body.as_slice() {
         [oxc::ast::ast::Statement::BlockStatement(b)] => {
             Ok(code[b.span.start as usize + 1..b.span.end as usize - 1].to_string())
         }
@@ -430,14 +424,11 @@ fn script_names_uncached(js: &str, top_level: bool, keep: &[String], short: &[St
         return Err("the script contains $MJ, which the name search uses itself".into());
     }
     let allocator = Allocator::default();
-    let parsed = Parser::new(&allocator, js, SourceType::script()).parse();
-    if parsed.diagnostics.has_errors() {
-        return Err(parse_error("the script", &parsed.diagnostics, js));
-    }
-    let semantic = SemanticBuilder::new().build(&parsed.program).semantic;
+    let program = parse(&allocator, js, "the script")?;
+    let semantic = SemanticBuilder::new().build(&program).semantic;
     let scoping = semantic.scoping();
     let mut v = Uses::with_context(scoping, context);
-    v.visit_program(&parsed.program);
+    v.visit_program(&program);
     let mut reserved: HashSet<String> = JS_KEYWORDS.iter().map(|s| s.to_string()).collect();
     reserved.extend(scoping.root_unresolved_references().keys().map(|k| k.to_string()));
     if v.dynamic {
@@ -524,11 +515,8 @@ fn script_names_uncached(js: &str, top_level: bool, keep: &[String], short: &[St
 pub fn check_names(script: &ScriptNames, got: &[usize]) -> Result<()> {
     let filled = script.fill(&ScriptNames::names_of(got));
     let allocator = Allocator::default();
-    let parsed = Parser::new(&allocator, &filled, SourceType::script()).parse();
-    if parsed.diagnostics.has_errors() {
-        return Err(parse_error("the renamed script", &parsed.diagnostics, &filled));
-    }
-    let built = SemanticBuilder::new().with_check_syntax_error(true).build(&parsed.program);
+    let program = parse(&allocator, &filled, "the renamed script")?;
+    let built = SemanticBuilder::new().with_check_syntax_error(true).build(&program);
     if built.diagnostics.has_errors() {
         return Err(parse_error("the renamed script", &built.diagnostics, &filled));
     }
@@ -630,14 +618,11 @@ pub fn rename_variables(js: &str, pins: &[(String, String)], context: &str) -> R
         return Ok(js.to_string());
     }
     let allocator = Allocator::default();
-    let parsed = Parser::new(&allocator, js, SourceType::script()).parse();
-    if parsed.diagnostics.has_errors() {
-        return Err(parse_error("the script", &parsed.diagnostics, js));
-    }
-    let semantic = SemanticBuilder::new().build(&parsed.program).semantic;
+    let program = parse(&allocator, js, "the script")?;
+    let semantic = SemanticBuilder::new().build(&program).semantic;
     let scoping = semantic.scoping();
     let mut v = Uses::with_context(scoping, context);
-    v.visit_program(&parsed.program);
+    v.visit_program(&program);
     let globals: HashSet<String> = scoping.root_unresolved_references().keys().map(|k| k.to_string()).collect();
     let assigned = assigned_globals(scoping);
     let mut renamed: HashMap<SymbolId, &str> = HashMap::new();
@@ -694,7 +679,7 @@ pub fn rename_variables(js: &str, pins: &[(String, String)], context: &str) -> R
             }
         }
         let mut g = Globals { scoping, names: &renamed_globals, spans: Vec::new(), shorthand: None };
-        g.visit_program(&parsed.program);
+        g.visit_program(&program);
         if let Some(from) = g.shorthand {
             return Err(format!("/*@NAME*/ on '{from}': the script needs that name ({{{from}}})"));
         }
@@ -721,7 +706,7 @@ const WINDOW_PROPERTIES: &[&str] = &[
 ];
 
 /// Whether a global is the browser's own property of window (WINDOW_PROPERTIES, `on...`).
-pub fn window_property(name: &str) -> bool {
+fn window_property(name: &str) -> bool {
     WINDOW_PROPERTIES.contains(&name) || (name.len() > 2 && name.starts_with("on") && name[2..].bytes().all(|b| b.is_ascii_lowercase()))
 }
 
@@ -741,11 +726,8 @@ fn assigned_globals(scoping: &Scoping) -> HashSet<String> {
 /// globals it assigns. The script must parse (DEBUG and DROP blocks resolved).
 pub fn script_variables(js: &str) -> Result<HashSet<String>> {
     let allocator = Allocator::default();
-    let parsed = Parser::new(&allocator, js, SourceType::script()).parse();
-    if parsed.diagnostics.has_errors() {
-        return Err(parse_error("the script", &parsed.diagnostics, js));
-    }
-    let semantic = SemanticBuilder::new().build(&parsed.program).semantic;
+    let program = parse(&allocator, js, "the script")?;
+    let semantic = SemanticBuilder::new().build(&program).semantic;
     let scoping = semantic.scoping();
     let mut out = assigned_globals(scoping);
     out.extend(scoping.symbol_ids().map(|s| scoping.symbol_name(s).to_string()));
@@ -755,11 +737,8 @@ pub fn script_variables(js: &str) -> Result<HashSet<String>> {
 /// Every name the script declares or refers to (globals too).
 pub fn identifiers(js: &str) -> Result<HashSet<String>> {
     let allocator = Allocator::default();
-    let parsed = Parser::new(&allocator, js, SourceType::script()).parse();
-    if parsed.diagnostics.has_errors() {
-        return Err(parse_error("the script", &parsed.diagnostics, js));
-    }
-    let semantic = SemanticBuilder::new().build(&parsed.program).semantic;
+    let program = parse(&allocator, js, "the script")?;
+    let semantic = SemanticBuilder::new().build(&program).semantic;
     let scoping = semantic.scoping();
     let mut out: HashSet<String> = scoping.symbol_ids().map(|s| scoping.symbol_name(s).to_string()).collect();
     out.extend(scoping.root_unresolved_references().keys().map(|k| k.to_string()));
@@ -778,10 +757,7 @@ pub fn identifiers(js: &str) -> Result<HashSet<String>> {
 pub fn drop_top_level_declarations(js: &str) -> Result<String> {
     use oxc::ast::ast::{ForStatementInit, ForStatementLeft, Statement, VariableDeclaration, VariableDeclarationKind};
     let allocator = Allocator::default();
-    let parsed = Parser::new(&allocator, js, SourceType::script()).parse();
-    if parsed.diagnostics.has_errors() {
-        return Err(parse_error("the script", &parsed.diagnostics, js));
-    }
+    let program = parse(&allocator, js, "the script")?;
     let plain = |d: &VariableDeclaration| {
         matches!(d.kind, VariableDeclarationKind::Var | VariableDeclarationKind::Let | VariableDeclarationKind::Const)
             && d.declarations.iter().all(|x| matches!(x.id, BindingPattern::BindingIdentifier(_)))
@@ -790,7 +766,7 @@ pub fn drop_top_level_declarations(js: &str) -> Result<String> {
     // (start, end, replacement)
     let mut edits: Vec<(u32, u32, String)> = Vec::new();
     let keyword_off = |d: &VariableDeclaration, edits: &mut Vec<(u32, u32, String)>| edits.push((d.span.start, d.declarations[0].span.start, String::new()));
-    for stmt in &parsed.program.body {
+    for stmt in &program.body {
         match stmt {
             Statement::VariableDeclaration(d) if plain(d) => {
                 let (set, unset): (Vec<_>, Vec<_>) = d.declarations.iter().partition(|x| x.init.is_some());
@@ -847,11 +823,8 @@ pub fn drop_top_level_declarations(js: &str) -> Result<String> {
 /// must parse (DEBUG and DROP blocks resolved, annotation markers as `debugger;`).
 pub fn short_bindings(js: &str) -> Result<Vec<String>> {
     let allocator = Allocator::default();
-    let parsed = Parser::new(&allocator, js, SourceType::script()).parse();
-    if parsed.diagnostics.has_errors() {
-        return Err(parse_error("the script", &parsed.diagnostics, js));
-    }
-    let semantic = SemanticBuilder::new().build(&parsed.program).semantic;
+    let program = parse(&allocator, js, "the script")?;
+    let semantic = SemanticBuilder::new().build(&program).semantic;
     let scoping = semantic.scoping();
     let mut out: Vec<String> = scoping
         .symbol_ids()
@@ -865,7 +838,7 @@ pub fn short_bindings(js: &str) -> Result<Vec<String>> {
 }
 
 /// `$MJ<k>$` -> names[k].
-pub fn fill_holes(text: &str, names: &[String]) -> String {
+fn fill_holes(text: &str, names: &[String]) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(i) = rest.find("$MJ") {
@@ -878,6 +851,44 @@ pub fn fill_holes(text: &str, names: &[String]) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// `GPUShaderStage.COMPUTE` and the other WebGPU flag constants replaced by their numbers in a
+/// script that isn't minified; nothing else changes. A number followed by `.` gets parentheses.
+pub fn fold_webgpu_constants(js: &str) -> Result<String> {
+    struct Flags {
+        edits: Vec<(u32, u32, i64)>,
+        error: Option<String>,
+    }
+    impl<'a> Visit<'a> for Flags {
+        fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
+            if let Expression::Identifier(obj) = &it.object
+                && let Some(table) = crate::webgpu_constants::flags(&obj.name)
+            {
+                match table.iter().find(|(n, _)| *n == it.property.name) {
+                    Some((_, v)) => self.edits.push((it.span.start, it.span.end, *v)),
+                    None => self.error = Some(format!("{}.{} is not a WebGPU constant", obj.name, it.property.name)),
+                }
+                return;
+            }
+            walk::walk_static_member_expression(self, it);
+        }
+    }
+    let allocator = Allocator::default();
+    let program = parse(&allocator, js, "the script")?;
+    let mut flags = Flags { edits: Vec::new(), error: None };
+    flags.visit_program(&program);
+    if let Some(e) = flags.error {
+        return Err(e);
+    }
+    let mut out = js.to_string();
+    flags.edits.sort_by_key(|e| std::cmp::Reverse(e.0));
+    for (start, end, v) in flags.edits {
+        let dot = js[end as usize..].trim_start().starts_with('.');
+        let text = if dot { format!("({v})") } else { v.to_string() };
+        out.replace_range(start as usize..end as usize, &text);
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -934,55 +945,11 @@ mod tests {
     fn rejects_unknown_constants() {
         assert!(minify("var gl=1;gl.NOT_A_CONSTANT", "gl", &[], 0).is_err());
     }
-}
 
-/// `GPUShaderStage.COMPUTE` and the other WebGPU flag constants replaced by their numbers in a
-/// script that isn't minified; nothing else changes. A number followed by `.` gets parentheses.
-pub fn fold_webgpu_constants(js: &str) -> Result<String> {
-    struct Flags {
-        edits: Vec<(u32, u32, i64)>,
-        error: Option<String>,
-    }
-    impl<'a> Visit<'a> for Flags {
-        fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
-            if let Expression::Identifier(obj) = &it.object
-                && let Some(table) = crate::webgpu_constants::flags(&obj.name)
-            {
-                match table.iter().find(|(n, _)| *n == it.property.name) {
-                    Some((_, v)) => self.edits.push((it.span.start, it.span.end, *v)),
-                    None => self.error = Some(format!("{}.{} is not a WebGPU constant", obj.name, it.property.name)),
-                }
-                return;
-            }
-            walk::walk_static_member_expression(self, it);
-        }
-    }
-    let allocator = Allocator::default();
-    let parsed = Parser::new(&allocator, js, SourceType::script()).parse();
-    if parsed.diagnostics.has_errors() {
-        return Err(parse_error("the script", &parsed.diagnostics, js));
-    }
-    let mut flags = Flags { edits: Vec::new(), error: None };
-    flags.visit_program(&parsed.program);
-    if let Some(e) = flags.error {
-        return Err(e);
-    }
-    let mut out = js.to_string();
-    flags.edits.sort_by_key(|e| std::cmp::Reverse(e.0));
-    for (start, end, v) in flags.edits {
-        let dot = js[end as usize..].trim_start().starts_with('.');
-        let text = if dot { format!("({v})") } else { v.to_string() };
-        out.replace_range(start as usize..end as usize, &text);
-    }
-    Ok(out)
-}
-
-#[cfg(test)]
-mod keep_tests {
     #[test]
     fn kept_names_survive_the_mangler() {
         let js = "var device=navigator.gpu,counter=0;function step(){counter+=device.x;}step();onclick=step";
-        let (out, _) = super::minify(js, "gl", &["device".to_string()], 0).unwrap();
+        let (out, _) = minify(js, "gl", &["device".to_string()], 0).unwrap();
         assert!(out.contains("device"), "{out}");
         assert!(!out.contains("counter"), "{out}");
     }
@@ -1006,7 +973,7 @@ mod keep_tests {
         assert_eq!(super::rename_variables(js, &pin("counter", "Q"), "").unwrap(), "var Q=0;function step(by){Q+=by;return Q}step(2)");
         // with the mangler: the given name stays
         let named = super::rename_variables(js, &pin("counter", "Q"), "").unwrap();
-        let (out, _) = super::minify(&named, "gl", &["Q".to_string()], 0).unwrap();
+        let (out, _) = minify(&named, "gl", &["Q".to_string()], 0).unwrap();
         assert!(out.contains("Q+="), "{out}");
         for (pins, want) in [
             (pin("nothing", "Q"), "no variable 'nothing'"),
@@ -1028,27 +995,21 @@ mod keep_tests {
         let e = super::rename_variables("var device=1;f({device})", &pin("device", "d"), "").unwrap_err();
         assert!(e.contains("{device}"), "{e}");
     }
-}
 
-#[cfg(test)]
-mod top_level_tests {
     /// The mangler renames a declared top-level variable; an undeclared one is a global (a
     /// property of window), which neither it nor the search renames.
     #[test]
     fn declared_and_undeclared_top_level() {
-        let (out, _) = super::minify("var TEST=1;console.log(TEST,TEST)", "gl", &[], 0).unwrap();
+        let (out, _) = minify("var TEST=1;console.log(TEST,TEST)", "gl", &[], 0).unwrap();
         assert!(!out.contains("TEST"), "{out}");
-        let (out, _) = super::minify("TEST=1;console.log(TEST,TEST)", "gl", &[], 0).unwrap();
+        let (out, _) = minify("TEST=1;console.log(TEST,TEST)", "gl", &[], 0).unwrap();
         assert!(out.contains("TEST"), "{out}");
         let n = super::script_names("TEST=1;console.log(TEST)", true, &[], &[], false, "").unwrap();
         assert!(n.names.is_empty() && n.reserved.contains("TEST"));
         let v = super::script_variables("TEST=1;var k;console.log(TEST,Math.PI)").unwrap();
         assert!(v.contains("TEST") && v.contains("k") && !v.contains("Math") && !v.contains("console"));
     }
-}
 
-#[cfg(test)]
-mod globals_tests {
     #[test]
     fn top_level_declarations_drop_their_keyword() {
         let d = |js: &str| super::drop_top_level_declarations(js).unwrap();
@@ -1082,10 +1043,7 @@ e=4;");
         // off: globals stay
         assert!(!super::script_names(js, true, &[], &[], false, "").unwrap().names.contains(&"b".to_string()));
     }
-}
 
-#[cfg(test)]
-mod fold_tests {
     #[test]
     fn webgpu_constants_fold_without_minifying() {
         let js = "x={visibility: GPUShaderStage.COMPUTE, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST}; // GPUMapMode.READ\ny=GPUColorWrite.ALL.toString()";

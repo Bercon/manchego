@@ -2,7 +2,7 @@
 
 With [`output.server: zip`](SETTINGS.md#outputserver) the page is packed with PPMd (variant I, order 2
 to 16) instead of [Brotli](BROTLI.md), as Windows' own `tar.exe` can unpack it from a ZIP file
-([BOOTSTRAP.md](BOOTSTRAP.md#the-zip-bootstrap)). `src/ppmd.rs` is Manchego's own PPMd, and its streams
+([BOOTSTRAP.md](BOOTSTRAP.md#the-zip-bootstrap)). `src/ppmd/` is Manchego's own PPMd, and its streams
 are what `tar.exe` expects bit for bit: the tests unpack every order and every example with it.
 
 ## How it compresses

@@ -20,6 +20,16 @@ pub enum Named {
     Var(usize),
 }
 
+impl Named {
+    /// Its place among all the names: the holes, then the variables.
+    fn index(self, holes: usize) -> usize {
+        match self {
+            Named::Hole(h) => h,
+            Named::Var(v) => holes + v,
+        }
+    }
+}
+
 /// The names in a page that the search gives, in page order: where each starts, its bytes, whose it is.
 #[derive(Debug)]
 pub struct Spots {
@@ -95,6 +105,13 @@ fn word(data: &[u8], p: usize, ends: bool) -> Option<&str> {
 static JS_PLACES: LazyLock<HashMap<&'static str, usize>> = LazyLock::new(|| js_short_names().iter().enumerate().map(|(k, n)| (n.as_str(), k)).collect());
 
 impl SearchState {
+    fn text_of(&self, who: Named) -> &str {
+        match who {
+            Named::Hole(h) => self.name_in(h),
+            Named::Var(v) => &js_short_names()[self.js_names[v]],
+        }
+    }
+
     /// Gives a name by its text.
     fn give_text(&mut self, who: Named, name: &str) -> bool {
         match who {
@@ -139,16 +156,6 @@ fn pair(data: &[u8], spots: &Spots, (p, q): (usize, usize), ends: bool, rand: &m
         (None, Some(b)) => Some((b, x.to_string())),
         _ => None,
     }
-}
-
-impl SearchState {
-    fn text_of(&self, who: Named) -> &str {
-        match who {
-            Named::Hole(h) => self.name_in(h),
-            Named::Var(v) => &js_short_names()[self.js_names[v]],
-        }
-    }
-
 }
 
 /// The names that are one because copies of at least `least` bytes have them: `who` and those it is copied
@@ -311,13 +318,6 @@ const COMMAND: i32 = 10 * 16;
 const LITERAL: i32 = 5 * 16;
 
 impl Ties {
-    fn index(&self, who: Named) -> usize {
-        match who {
-            Named::Hole(h) => h,
-            Named::Var(v) => self.holes + v,
-        }
-    }
-
     pub fn new(cost: &PageCost, state: &SearchState, costs: Vec<[u32; 256]>) -> Option<Ties> {
         let coded = state.coded.clone()?;
         let spots = Arc::new(Spots::new(cost, state, &coded.data)?);
@@ -382,11 +382,7 @@ impl Ties {
             (at[k].1 == 1 && p >= 2).then(|| coded.literal_tree(p, [data[p as usize - 2], data[p as usize - 1]]))
         };
         let trees = trees.into_iter().map(|k| k.and_then(tree)).collect();
-        let who = |w: Named| match w {
-            Named::Hole(h) => h,
-            Named::Var(v) => holes + v,
-        };
-        let uses = Lists::new(holes + state.js_names.len(), at.iter().enumerate().map(|(k, s)| (who(s.2), k as u32)));
+        let uses = Lists::new(holes + state.js_names.len(), at.iter().enumerate().map(|(k, s)| (s.2.index(holes), k as u32)));
         let of = Lists::new(n, pairs.iter().enumerate().flat_map(|(k, p)| [(p.0 as usize, k as u32), (p.1 as usize, k as u32)]));
         Some(Ties { coded, spots, uses, holes, trees, costs, pairs, of })
     }
@@ -419,7 +415,7 @@ impl Ties {
                     let y = if a == x { b } else { a };
                     let other = self.spots.at[y as usize].2;
                     // (a pair of two changed names once)
-                    if y < x && changed(self.index(other)) {
+                    if y < x && changed(other.index(self.holes)) {
                         continue;
                     }
                     match (was == before(other), is == after(other)) {

@@ -9,7 +9,8 @@
 use crate::glsl::ast::Node;
 use crate::search::optimizer::{par_map, CostFn};
 use crate::annotations::GroupKind;
-use crate::search::state::{flip_operands, swap_choice, toggle_comma, MoveKind, PairKind, PolishLetters, SearchState};
+use crate::search::edits::{flip_operands, swap_choice, toggle_comma};
+use crate::search::state::{MoveKind, PairKind, PolishLetters, SearchState};
 
 #[derive(Clone, Debug)]
 pub enum Move {
@@ -104,28 +105,13 @@ fn all_moves(state: &SearchState) -> Vec<Move> {
     out
 }
 
-/// Make the change; returns the move that undoes it, None (nothing changed) for a pair swap that
-/// isn't valid in this state.
-pub fn try_apply(state: &mut SearchState, mv: Move) -> Option<Move> {
-    match mv {
-        Move::Pair(k, i, j) => state.swap_pair(k, i, j).then_some(mv),
-        // not its own inverse: undone by restoring the state
-        Move::SortRuns(_) | Move::Link(_) | Move::Use(..) => Some(apply(state, mv)),
-        _ => Some(apply(state, mv)),
-    }
-}
-
-/// Make the change; returns the move that undoes it.
-pub fn apply(state: &mut SearchState, mv: Move) -> Move {
+/// Make the change; false (and nothing changed) for a wide move that isn't valid in this state.
+pub fn apply(state: &mut SearchState, mv: &Move) -> bool {
     let a = state.a.clone();
-    match mv {
-        Move::Pair(k, i, j) => {
-            state.swap_pair(k, i, j);
-        }
+    match *mv {
+        Move::Pair(k, i, j) => return state.swap_pair(k, i, j),
         Move::Op(i) => flip_operands(&mut state.module, a.operands[i]),
-        Move::SortRuns(rule) => {
-            sort_runs(state, rule);
-        }
+        Move::SortRuns(rule) => sort_runs(state, rule),
         Move::Flips(ref f) => {
             for &i in f.iter() {
                 flip_operands(&mut state.module, a.operands[i]);
@@ -134,23 +120,17 @@ pub fn apply(state: &mut SearchState, mv: Move) -> Move {
         Move::Choice(i, k) => swap_choice(&mut state.module, a.choices[i], k),
         Move::Comma(i) => toggle_comma(&mut state.module, a.comma_blocks[i]),
         Move::Fields(k) => {
-            let undo = Move::Fields(state.field_set);
             state.field_set = k;
             state.apply_field_set();
-            return undo;
         }
         Move::Page(g, i, j) => state.swap_page(g, i, j),
         Move::Letter(p, q) => state.swap_letters(p, q),
         Move::Link(k) => state.toggle_link(k),
         Move::Use(k, i) => state.toggle_use(k, i),
         Move::Parens => state.module.cond_parens = !state.module.cond_parens,
-        Move::Alias(k) => {
-            let undo = Move::Alias(state.alias);
-            state.alias = k;
-            return undo;
-        }
+        Move::Alias(k) => state.alias = k,
     }
-    mv
+    true
 }
 
 /// Polish the state in place; returns its final cost. The single changes first, to their end;
@@ -164,9 +144,9 @@ pub fn polish(state: &mut SearchState, cost: &dyn CostFn, threads: usize, wide: 
 /// `polish`, and the moves its last round costed with their costs (each made alone on the
 /// polished state; usize::MAX where not valid there), for the mildest ascent.
 pub fn polish_last(state: &mut SearchState, cost: &dyn CostFn, threads: usize, wide: bool) -> (usize, Vec<(Move, usize)>) {
-    let c = descend_last(state, cost, threads, false, false, None);
+    let c = descend(state, cost, threads, false, false, None);
     if wide {
-        descend_last(state, cost, threads, true, false, None)
+        descend(state, cost, threads, true, false, None)
     } else {
         c
     }
@@ -195,9 +175,11 @@ pub fn mildest_ascent(state: &SearchState, now: usize, last: &[(Move, usize)], c
         .take(k)
         .filter_map(|(raised, i)| {
             let mut s = state.clone();
-            try_apply(&mut s, last[i].0.clone())?;
+            if !apply(&mut s, &last[i].0) {
+                return None;
+            }
             let held: std::collections::HashSet<String> = moves(&s).iter().filter(|mv| part_changed(mv, state, &s)).map(|mv| format!("{mv:?}")).collect();
-            descend_last(&mut s, cost, threads, false, false, Some(&held));
+            descend(&mut s, cost, threads, false, false, Some(&held));
             let polished = polish(&mut s, cost, threads, false);
             Some(Ascent { mv: last[i].0.clone(), raised, polished, state: s })
         })
@@ -221,14 +203,9 @@ fn part_changed(mv: &Move, a: &SearchState, b: &SearchState) -> bool {
 }
 
 /// Greedy descent: every change costed at once, then the improving ones made best first, each
-/// kept only if the cost still falls with the ones before it; until none helps.
-fn descend(state: &mut SearchState, cost: &dyn CostFn, threads: usize, wide: bool, groups_only: bool) -> usize {
-    descend_last(state, cost, threads, wide, groups_only, None).0
-}
-
-/// `descend`, and its last round's moves with their costs; the moves in `held` (by `{:?}`) left
-/// out.
-fn descend_last(state: &mut SearchState, cost: &dyn CostFn, threads: usize, wide: bool, groups_only: bool, held: Option<&std::collections::HashSet<String>>) -> (usize, Vec<(Move, usize)>) {
+/// kept only if the cost still falls with the ones before it; until none helps. The final cost, and
+/// the last round's moves with their costs; the moves in `held` (by `{:?}`) left out.
+fn descend(state: &mut SearchState, cost: &dyn CostFn, threads: usize, wide: bool, groups_only: bool, held: Option<&std::collections::HashSet<String>>) -> (usize, Vec<(Move, usize)>) {
     let mut best = cost.cost(state);
     loop {
         let mut ms = if groups_only { group_moves_of(state) } else { moves(state) };
@@ -245,11 +222,10 @@ fn descend_last(state: &mut SearchState, cost: &dyn CostFn, threads: usize, wide
         let stop = crate::search::stop_bound(base, best, cost.stop_margin());
         let costs = par_map(&ms, threads, |mv| {
             let mut s = base.clone();
-            match try_apply(&mut s, mv.clone()) {
-                Some(_) if cost.hopeless(base, &s) => usize::MAX,
-                Some(_) => crate::search::with_stop_bound(stop, || cost.cost(&mut s)),
-                None => usize::MAX,
+            if !apply(&mut s, mv) || cost.hopeless(base, &s) {
+                return usize::MAX;
             }
+            crate::search::with_stop_bound(stop, || cost.cost(&mut s))
         });
         let mut improving: Vec<(usize, usize)> = costs.iter().enumerate().filter(|(_, c)| **c < best).map(|(k, &c)| (c, k)).collect();
         improving.sort();
@@ -277,7 +253,7 @@ fn keep_improving(state: &mut SearchState, cost: &dyn CostFn, threads: usize, ms
         let stop = crate::search::stop_bound(base, best, cost.stop_margin());
         let tried = par_map(&rest[..n], threads, |&k| {
             let mut s = base.clone();
-            try_apply(&mut s, ms[k].clone()).map(|_| (crate::search::with_stop_bound(stop, || cost.cost(&mut s)), s))
+            apply(&mut s, &ms[k]).then(|| (crate::search::with_stop_bound(stop, || cost.cost(&mut s)), s))
         });
         let first = tried.into_iter().enumerate().find_map(|(i, t)| t.filter(|(c, _)| *c < best).map(|(c, s)| (i, c, s)));
         match first {
@@ -309,14 +285,14 @@ fn group_moves_of(state: &SearchState) -> Vec<Move> {
 /// everywhere; on mature walks the group moves find nothing more, so the polish leaves them out.
 /// Returns the cost.
 pub fn consistent_start(state: &mut SearchState, cost: &dyn CostFn, threads: usize) -> usize {
-    descend(state, cost, threads, false, true)
+    descend(state, cost, threads, false, true, None).0
 }
 
 /// The operand group moves: for every operand text that appears in two or more swappable binaries
 /// of one operator family, the flips that put it on the left everywhere, and those that put it on
 /// the right (when either changes something). So `.5*x` and `y*.5` can both become `x*.5`, `y*.5`
 /// in one move, a spelling that only pays when it is the same everywhere.
-pub fn op_groups(state: &SearchState) -> Vec<Vec<usize>> {
+fn op_groups(state: &SearchState) -> Vec<Vec<usize>> {
     use std::collections::HashMap;
     // (the texts have the names as the last page costed printed them)
     let mut named = state.clone();

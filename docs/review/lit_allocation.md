@@ -57,7 +57,7 @@ to search heuristic selection. *AAAI 2005*, 1355–1361.**
   pulls. Our "pulls" are 8 long walks that can't be restarted cheaply. It applies to the
   *choice between configurations* (encoder settings, start variants), not between walks.
 - Status: the idea behind "racing configurations" and the old portfolio mode; both gained little
-  ([EXPERIMENTS.md](../EXPERIMENTS.md), Search algorithms, last row; Tuning settings per intro).
+  ([EXPERIMENTS.md](../EXPERIMENTS.md), Chains, walks and restarts; Tuning settings per intro).
 
 **Streeter, M. J. & Smith, S. F. (2006). A simple distribution-free approach to the max k-armed
 bandit problem. *CP 2006*, LNCS 4204, 560–574.**

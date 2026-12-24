@@ -8,13 +8,20 @@ use crate::glsl::ast::{Id, Lang, Module, Node, Section};
 use crate::glsl::print::NO_HOLE;
 use crate::glsl::program::{is_wgsl_entry, names_for};
 use crate::glsl::resolve::Symbol;
-use crate::search::state::{any_name, single_names, SearchState};
+use crate::search::edits::{any_name, set_any_name};
+use crate::search::state::SearchState;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
 /// In place of a short name: the name as written in the source.
 pub const AS_WRITTEN: u32 = u32::MAX;
+
+/// The places of the one-letter names among the short names (they come first, or with
+/// lower_first among the first few hundred).
+pub fn single_names(names: &[String]) -> Vec<usize> {
+    names.iter().take(2048).enumerate().filter(|(_, s)| s.len() == 1).map(|(k, _)| k).collect()
+}
 
 /// The names of a program as holes in its print: the module symbols, then the locals, the field
 /// groups and the entry points (which all print with one name).
@@ -183,7 +190,7 @@ impl Fixed {
     }
 
     /// Whether it is still what `s` fixes (the sets are shared until a move changes one).
-    pub fn is_for(&self, s: &SearchState) -> bool {
+    fn is_for(&self, s: &SearchState) -> bool {
         Arc::ptr_eq(&self.pinned, &s.pinned) && Arc::ptr_eq(&self.kept_names, &s.kept_names) && Arc::ptr_eq(&self.released, &s.released_names) && self.keep_short == s.keep_short
     }
 
@@ -230,12 +237,15 @@ impl SearchState {
         if !self.rename || self.given {
             return;
         }
-        let fixed = match self.fixed.take().filter(|f| f.is_for(self)) {
-            Some(f) => f,
-            None => Arc::new(Fixed::new(self)),
-        };
+        let fixed = self.fixed_names();
         self.names = self.assigned(&fixed);
-        self.fixed = Some(fixed);
+    }
+
+    /// The fixed names as they are now.
+    pub(crate) fn fixed_names(&mut self) -> Arc<Fixed> {
+        let fixed = self.fixed.take().filter(|f| f.is_for(self)).unwrap_or_else(|| Arc::new(Fixed::new(self)));
+        self.fixed = Some(fixed.clone());
+        fixed
     }
 
     fn assigned(&self, fixed: &Fixed) -> Vec<u32> {
@@ -338,7 +348,7 @@ impl SearchState {
                 kept.push(keeps);
             }
         }
-        // a local that isn't printed (search::links) leaves its name to the others
+        // a local that isn't printed (search::inlines) leaves its name to the others
         let gone: Vec<usize> = if a.links.is_empty() { Vec::new() } else { a.link_locals.iter().copied().filter(|&s| self.module.gone(a.locals[s].decl())).collect() };
         for (k, group) in self.local_groups.iter().enumerate() {
             if fixed.keep[h.locals + group[0].1] {
@@ -424,7 +434,7 @@ impl SearchState {
             if self.names[hole] != AS_WRITTEN {
                 let name = &h.short[self.names[hole] as usize];
                 for &n in nodes {
-                    crate::search::state::set_any_name(&mut self.module, n, name);
+                    set_any_name(&mut self.module, n, name);
                 }
             }
         }

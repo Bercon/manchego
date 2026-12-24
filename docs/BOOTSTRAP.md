@@ -509,9 +509,9 @@ Ideas not yet tried:
 
 * [INCENDIUM](https://github.com/Bercon/incendium) by Bercon / HBC cut that header to 324 bytes, 40 less than in Felid.
 
-* [WOFF2 bootstrap](https://gist.github.com/lifthrasiir/1c7f9c5a421ad39c1af19a9c4f060743) by Kang Seonghoon hides an HTML `onload` bootstrap in a Brotli metadata block at the start of the stream. A Brotli decoder skips a metadata block. So if the command line *is* a metadata block, the whole file is a valid stream. This means server can send the file as it is, and the offset, the length and the stream copy all go away.
+* [WOFF2 bootstrap](https://gist.github.com/lifthrasiir/1c7f9c5a421ad39c1af19a9c4f060743) by Kang Seonghoon hides an HTML `onload` bootstrap in a Brotli metadata block at the start of the stream. A Brotli decoder skips a metadata block. So if the command line *is* a metadata block, the whole file is a valid stream. This means the server can send the file as it is, and the offset, the length and the stream copy all go away.
 
-* **Manchego** combines the self-serving PowerShell + Brotli `.cmd` and hiding the command line code into brotli metadata block with additional optimizations to bootrap code to get the overhead to 201 bytes, 123 less than in INCENDIUM.
+* **Manchego** combines the self-serving PowerShell + Brotli `.cmd` and hiding the command line in a Brotli metadata block with additional optimizations to the bootstrap code to get the overhead to 201 bytes, 123 less than in INCENDIUM.
 
 * **Manchego** drops the HTTP server: PowerShell sends the file over a raw TCP socket, so the file itself is the HTTP response. Its first line is the batch command and the status line at once. No metadata block is needed, so neither is its length rounding, nor the stream's empty metadata block: 156 bytes for Chrome and Edge (163 with Firefox) against 201, and files about 45 bytes smaller.
 

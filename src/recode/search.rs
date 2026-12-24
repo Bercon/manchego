@@ -2,8 +2,9 @@
 //! each candidate's stream measured in exact bits.
 
 use super::finest::Reach;
-use super::follow::DICTIONARY;
-use super::state::{Edit, Own, State, Window, Work};
+use super::dictionary::DICTIONARY;
+use super::parse::{alike, Own, Window};
+use super::state::{Edit, State, Work};
 use super::{Blocks, Care, Coding, Copy, Meter, Page, Word};
 use crate::rng::Rng;
 use crate::search::optimizer::par_map;
@@ -107,7 +108,7 @@ fn match_len(data: &[u8], p: usize, d: usize) -> usize {
     if d == 0 || d > p {
         return 0;
     }
-    data[p..].iter().zip(&data[p - d..]).take_while(|(a, b)| a == b).count()
+    alike(&data[p..], &data[p - d..], data.len() - p)
 }
 
 /// The edit that puts `x` into the parse, without copy `gone` if given: what `x` overlaps gives
@@ -346,19 +347,10 @@ impl Moves<'_> {
 fn change_blocks(c: &mut Coding, end: usize, rand: &mut Rng) -> bool {
     let which = rand.below(3);
     let place = |r: &mut Rng, c: &Coding| if r.below(2) == 0 || c.copies.is_empty() { r.below(end) as u32 } else { c.copies[r.below(c.copies.len())].end() };
-    let types = match which {
-        0 => c.modes.len(),
-        1 => c.command_blocks.iter().map(|b| b.1 as usize + 1).max().unwrap(),
-        _ => c.distance_map.len() / 4,
-    };
     let at = place(rand, c);
     let other = place(rand, c);
     let near = (few(rand) * few(rand)) as i32 * if rand.below(2) == 0 { 1 } else { -1 };
-    let blocks: &mut Blocks = match which {
-        0 => &mut c.literal_blocks,
-        1 => &mut c.command_blocks,
-        _ => &mut c.distance_blocks,
-    };
+    let (types, blocks) = c.blocks_mut(which);
     let n = blocks.len();
     match rand.below(5) {
         0 if n > 1 => {
@@ -394,11 +386,10 @@ fn change_blocks(c: &mut Coding, end: usize, rand: &mut Rng) -> bool {
             } else {
                 blocks.insert(k + 1, (at, t));
             }
-            if new && which == 0 {
-                c.modes.push(c.modes[was as usize]);
-                c.literal_map.extend_from_within(was as usize * 64..(was as usize + 1) * 64);
-            } else if new && which == 2 {
-                c.distance_map.extend_from_within(was as usize * 4..(was as usize + 1) * 4);
+            if new {
+                c.add_type(which, was.into());
+            }
+            if new && which == 2 {
                 // a type that differs in nothing but its number helps nobody
                 let clusters = *c.distance_map.iter().max().unwrap() + 1;
                 let len = c.distance_map.len();
@@ -412,7 +403,7 @@ fn change_blocks(c: &mut Coding, end: usize, rand: &mut Rng) -> bool {
 
 /// What a change of the map costs at the code lengths now.
 fn map_guess(now: &State, k: usize, new: &[(usize, u8)], costs: &mut Vec<u32>) -> i32 {
-    let map = if k == 0 { &now.c.literal_map } else { &now.c.distance_map };
+    let map = now.c.map(k);
     let mut sum = 0;
     for &(e, t) in new {
         now.entry_costs(k, e, costs);
@@ -431,7 +422,7 @@ fn empty_tree(map: &[u8], entries: &[usize]) -> usize {
 /// it came to nothing.
 fn change_map(now: &State, rand: &mut Rng, costs: &mut Vec<u32>, new: &mut Vec<(usize, u8)>) -> Option<usize> {
     let k = usize::from(rand.below(8) == 0);
-    let map = if k == 0 { &now.c.literal_map } else { &now.c.distance_map };
+    let map = now.c.map(k);
     let entries: Vec<usize> = now.entries(k).collect();
     if entries.len() < 2 {
         return None;
@@ -526,7 +517,7 @@ pub fn another(page: &Page, from: &Coding, m: &mut Meter, limit: u32, wanted: im
     let (mut w, mut edit, mut window) = (Work::default(), Edit::default(), Window::default());
     // the codes as written take a tenth of a second, those chosen closely a few milliseconds for a
     // few bits more: enough to tell the codings that can't fit
-    let mut close = Meter { care: Care::Close, ..Meter::default() };
+    let mut close = Meter::with(Care::Close);
     let most = limit + CLOSE;
     let mut now = State::new(page, from.clone(), &mut w);
     // (the state's bits are those of the quick codes, a little more than the stream's)
@@ -598,7 +589,7 @@ fn anneal(page: &Page, matches: &Matches, others: &[Vec<Copy>], chain: &Chain, s
         }
         walk.hold(Reach::None);
     }
-    (Meter { care: Care::Close, ..Meter::default() }.bits(page, &walk.best), walk.best)
+    (Meter::with(Care::Close).bits(page, &walk.best), walk.best)
 }
 
 impl Walk<'_> {
@@ -693,7 +684,7 @@ impl Walk<'_> {
         let kind = rand.below(3);
         if kind < 2 {
             let k = usize::from(rand.below(5) == 0);
-            let map = if k == 0 { &now.c.literal_map } else { &now.c.distance_map };
+            let map = now.c.map(k);
             let entries: Vec<usize> = now.entries(k).collect();
             let from = map[entries[rand.below(entries.len())]];
             let of = entries.iter().copied().filter(|&e| map[e] == from);
@@ -719,11 +710,7 @@ impl Walk<'_> {
 fn stretch_of_its_own(c: &mut Coding, end: u32, rand: &mut Rng) -> bool {
     // the literals' as often as the other two
     let which = rand.below(4).saturating_sub(1);
-    let (types, blocks) = match which {
-        0 => (c.modes.len(), &mut c.literal_blocks),
-        1 => (c.command_blocks.iter().map(|b| b.1 as usize + 1).max().unwrap(), &mut c.command_blocks),
-        _ => (c.distance_map.len() / 4, &mut c.distance_blocks),
-    };
+    let (types, blocks) = c.blocks_mut(which);
     if blocks.len() > 1 && rand.below(3) == 0 {
         blocks.remove(1 + rand.below(blocks.len() - 1));
         return true;
@@ -742,14 +729,6 @@ fn stretch_of_its_own(c: &mut Coding, end: u32, rand: &mut Rng) -> bool {
     }
     new.sort_unstable();
     *blocks = new;
-    let was = was as usize;
-    match which {
-        0 => {
-            c.modes.push(c.modes[was]);
-            c.literal_map.extend_from_within(was * 64..(was + 1) * 64);
-        }
-        2 => c.distance_map.extend_from_within(was * 4..(was + 1) * 4),
-        _ => {}
-    }
+    c.add_type(which, was.into());
     true
 }

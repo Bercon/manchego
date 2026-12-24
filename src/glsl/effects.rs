@@ -5,6 +5,7 @@
 //! declaration of a name winning.
 
 use crate::glsl::ast::{children, Id, Lang, Module, Node};
+use crate::glsl::tree::{is_out, lhs_root};
 use std::collections::{HashMap, HashSet};
 
 /// Every node of the subtree, pre-order.
@@ -30,7 +31,8 @@ pub fn qual_last(q: &str) -> &str {
     q.split_whitespace().last().unwrap_or("")
 }
 
-/// A module variable a function may write: GLSL's writable kinds, every WGSL `var`.
+/// A module variable a function may write: GLSL's writable kinds, every WGSL `var` (private,
+/// workgroup, storage; const, override and alias are not).
 pub fn is_module_var(m: &Module, kind: &str) -> bool {
     match m.lang {
         Lang::Glsl => crate::glsl::parse::is_writable(kind),
@@ -47,7 +49,7 @@ pub fn wgsl_builtin_writes(name: &str) -> bool {
 pub struct Effects {
     /// name -> the last function declared with it, in first-declaration order of the names
     pub funcs: Vec<(String, Id)>,
-    pub func_index: HashMap<String, usize>,
+    func_index: HashMap<String, usize>,
     pub globals: HashSet<String>,
     pub impure: HashSet<String>,
 }
@@ -67,11 +69,7 @@ impl Effects {
                     }
                 },
                 // module variables and outputs: writing one is a side effect
-                Node::VarDecl { kind, name, .. } if m.lang == Lang::Glsl && crate::glsl::parse::is_writable(kind) => {
-                    globals.insert(name.clone());
-                }
-                // WGSL: every module `var` (private, workgroup, storage); const, override, alias not
-                Node::VarDecl { kind, name, .. } if m.lang == Lang::Wgsl && (kind.is_empty() || kind.contains("var")) => {
+                Node::VarDecl { kind, name, .. } if is_module_var(m, kind) => {
                     globals.insert(name.clone());
                 }
                 _ => {}
@@ -87,10 +85,7 @@ impl Effects {
         let mut calls: Vec<(String, HashSet<String>)> = Vec::new();
         for (name, f) in &self.funcs {
             let Node::Function { params, .. } = m.node(*f) else { unreachable!() };
-            let mut writes = params.iter().any(|&p| match m.node(p) {
-                Node::Param { qual, .. } => matches!(qual_last(qual), "out" | "inout"),
-                _ => false,
-            });
+            let mut writes = params.iter().any(|&p| is_out(m, p));
             // WGSL: writing through a pointer parameter (`p[i] = x`) is a side effect
             if m.lang == Lang::Wgsl {
                 let ptrs: HashSet<&str> = params
@@ -103,10 +98,7 @@ impl Effects {
                 if !ptrs.is_empty() {
                     for n in walk(m, *f) {
                         if let Node::Assign { lhs, .. } | Node::IncDec { lhs, .. } = m.node(n) {
-                            let mut root = *lhs;
-                            while let Node::Index { expr, .. } | Node::Member { expr, .. } = m.node(root) {
-                                root = *expr;
-                            }
+                            let root = lhs_root(m, *lhs);
                             if matches!(m.node(root), Node::Ident { name } if ptrs.contains(name.as_str())) {
                                 writes = true;
                             }
@@ -139,10 +131,7 @@ impl Effects {
     fn scan_effects(&self, m: &Module, node: Id, writes: &mut bool, calls: &mut HashSet<String>) {
         match m.node(node) {
             Node::Assign { lhs, .. } | Node::IncDec { lhs, .. } => {
-                let mut root = *lhs;
-                while let Node::Index { expr, .. } | Node::Member { expr, .. } = m.node(root) {
-                    root = *expr;
-                }
+                let root = lhs_root(m, *lhs);
                 // by name: a local shadowing a global counts as a write (conservative)
                 if let Node::Ident { name } = m.node(root)
                     && self.globals.contains(name) {

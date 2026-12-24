@@ -1,24 +1,25 @@
 //! The page: DEBUG and DROP blocks, the script and the shaders put in the page, the WebGL method
-//! aliases (aliases.rs) and the JavaScript stripper (strip.rs). PageTemplate strips the page once
+//! aliases (aliases.rs) and the JavaScript stripper (strip.rs). PageTemplate (template.rs) strips the page once
 //! with the shader code as markers, so the size search's cost only substitutes strings: the
 //! stripper keeps template literals (where the shader code and uniform names go) verbatim.
 
 mod aliases;
 mod orders;
 mod strip;
+mod template;
 
 pub use aliases::*;
 pub use orders::*;
 pub use strip::*;
+pub use template::PageTemplate;
 
-use crate::annotations::Piece;
 use crate::api::Api;
 use crate::glsl::parse::Result;
 
 // ---------------------------------------------------------------- DEBUG and DROP blocks
 
-/// The block annotations resolved before anything reads the code: their marker and whether
-/// the block is kept (`debug`: in data/debug.html).
+/// The block annotations resolved before anything reads the code: their opening and closing
+/// markers.
 const BLOCKS: [(&str, &str); 2] = [("DEBUG", "END_DEBUG"), ("DROP", "END_DROP")];
 
 /// Whether the text has a DEBUG or DROP marker.
@@ -85,7 +86,7 @@ pub enum JsNames<'a> {
     AsWritten,
     /// a hole per variable (js::name_hole), for the size search's page template
     Holes,
-    /// these names (js::ScriptNames::assign)
+    /// these names (js::ScriptNames::fill)
     Given(&'a [String]),
 }
 
@@ -120,7 +121,8 @@ pub fn js_number(x: f64) -> String {
     text.strip_prefix("0.").map_or(text.clone(), |t| format!(".{t}"))
 }
 
-pub fn replace_token(text: &str, token: &str, value: &str) -> Result<String> {
+/// The text with its one `token` replaced.
+fn replace_token(text: &str, token: &str, value: &str) -> Result<String> {
     let n = text.matches(token).count();
     if n != 1 {
         return Err(format!("Expected exactly one '{token}', found {n}"));
@@ -268,13 +270,6 @@ pub fn short_script_names(src: &PageSources) -> Result<Vec<String>> {
     crate::js::short_bindings(&marked)
 }
 
-/// WebGL aliases: the letter indices of the alias (empty: no aliases) and the methods renamed.
-#[derive(Clone, Debug, Default)]
-pub struct Aliases {
-    pub at: Vec<usize>,
-    pub methods: Vec<String>,
-}
-
 fn find_word_token(js: &str) -> Option<String> {
     // \bP_[A-Z0-9_]+\b
     let b = js.as_bytes();
@@ -296,8 +291,6 @@ fn find_word_token(js: &str) -> Option<String> {
 }
 
 impl PageSources {
-    /// Finds the script's own sites of these kinds (js_sites) and adds their groups to the
-    /// annotations, after the author's. Every release script then has their markers.
     /// The compressor option set (js::VARIANTS) whose page compresses smallest with this shader
     /// code (each with its best aliases), set in js_variant; the .cmd sizes, VARIANTS' order.
     pub fn pick_js_variant(&mut self, code: &[String], uniforms: &[(String, String)], modes: &[crate::compress::Mode]) -> Result<Vec<usize>> {
@@ -316,6 +309,8 @@ impl PageSources {
         Ok(sizes)
     }
 
+    /// Finds the script's own sites of these kinds (js_sites) and adds their groups to the
+    /// annotations, after the author's. Every release script then has their markers.
     pub fn find_script_sites(&mut self, opts: crate::js_sites::SiteOptions) -> Result<()> {
         self.annotations.groups.retain(|g| !g.found);
         self.auto_base = self.annotations.groups.len();
@@ -323,30 +318,30 @@ impl PageSources {
         if self.site_opts.kinds.is_empty() {
             return Ok(());
         }
-        let (js, _) = release_script_raw(self, &[], &Aliases::default())?;
+        let (js, _) = release_script_raw(self, false, &Aliases::default())?;
         let found = crate::js_sites::mark(&js, self.auto_base, &self.site_opts)?;
         self.annotations.groups.extend(found.groups);
         Ok(())
     }
 
     /// The found sites' groups.
-    pub fn auto_groups(&self) -> &[crate::annotations::Group] {
+    fn auto_groups(&self) -> &[crate::annotations::Group] {
         &self.annotations.groups[self.auto_base.min(self.annotations.groups.len())..]
     }
 }
 
 /// The script before its variables are named, uniforms renamed and tokens and shader code filled
-/// in: DEBUG and DROP blocks resolved (`on`), the alias loop written, minified, methods renamed, its own
+/// in: DEBUG and DROP blocks resolved (`debug`), the alias loop written, minified, methods renamed, its own
 /// sites marked (js_sites). Also the context's variable in it (the minifier may rename it).
-fn release_script_context(src: &PageSources, on: &[&str], aliases: &Aliases) -> Result<(String, String)> {
-    let (mut js, context) = release_script_raw(src, on, aliases)?;
+fn release_script_context(src: &PageSources, debug: bool, aliases: &Aliases) -> Result<(String, String)> {
+    let (mut js, context) = release_script_raw(src, debug, aliases)?;
     if !src.site_opts.kinds.is_empty() {
         let found = crate::js_sites::mark(&js, src.auto_base, &src.site_opts)?;
         let same = |a: &crate::annotations::Group, b: &crate::annotations::Group| a.kind == b.kind && a.members == b.members && a.auto == b.auto;
         let matches = found.groups.len() == src.auto_groups().len() && found.groups.iter().zip(src.auto_groups()).all(|(a, b)| same(a, b));
         js = if matches {
             found.text
-        } else if on.contains(&"DEBUG") {
+        } else if debug {
             // the debug page's own code may have other sites: it prints them as written
             crate::js_sites::drop_barriers(&js)
         } else {
@@ -370,17 +365,27 @@ fn release_script_context(src: &PageSources, on: &[&str], aliases: &Aliases) -> 
 
 /// release_script_context up to its sites: the barrier still in where the alias loop isn't, the
 /// methods not renamed yet.
-fn release_script_raw(src: &PageSources, on: &[&str], aliases: &Aliases) -> Result<(String, String)> {
-    let mut js = resolve_blocks(&src.js, on.contains(&"DEBUG"), "the script")?;
+fn release_script_raw(src: &PageSources, debug: bool, aliases: &Aliases) -> Result<(String, String)> {
+    let mut js = resolve_blocks(&src.js, debug, "the script")?;
     js = expand_alias_marker(&js, &src.context, &src.aliases.loop_var, !aliases.at.is_empty(), !src.site_opts.kinds.is_empty())?;
+    code_script(src, js, true)
+}
+
+/// The script with its variables named as `/*@NAME*/` says, minified (if it is; `mangle`: renamed too)
+/// and its top-level keywords dropped; and the context's variable in it.
+fn code_script(src: &PageSources, mut js: String, mangle: bool) -> Result<(String, String)> {
     // groups inside expressions are calls until the names are in (build_page_with)
     js = crate::annotations::to_alt_calls(&js)?;
     js = crate::js::rename_variables(&js, &src.js_named, &src.context)?;
     let mut context = src.context.clone();
     if src.minify {
-        // annotation markers go through Oxc as `debugger;` statements (annotations.rs)
+        // annotation markers go through Oxc as `debugger;` statements (annotations/script.rs)
         let (marked, ids) = crate::annotations::to_debugger(&js)?;
-        (js, context) = crate::js::minify(&marked, &src.context, &src.mangle_keep(), src.js_variant)?;
+        if mangle {
+            (js, context) = crate::js::minify(&marked, &src.context, &src.mangle_keep(), src.js_variant)?;
+        } else {
+            js = crate::js::minify_readable(&marked, &src.context, src.js_variant)?;
+        }
         js = crate::annotations::from_debugger(&js, &ids)?;
     } else if src.api == Api::WebGpu {
         js = crate::js::fold_webgpu_constants(&js)?;
@@ -397,18 +402,7 @@ fn release_script_raw(src: &PageSources, on: &[&str], aliases: &Aliases) -> Resu
 pub fn readable_script(src: &PageSources, choices: &[Vec<usize>]) -> Result<String> {
     let mut js = resolve_blocks(&src.js, false, "the script")?;
     js = expand_alias_marker(&js, &src.context, &src.aliases.loop_var, false, false)?;
-    js = crate::annotations::to_alt_calls(&js)?;
-    js = crate::js::rename_variables(&js, &src.js_named, &src.context)?;
-    if src.minify {
-        let (marked, ids) = crate::annotations::to_debugger(&js)?;
-        js = crate::js::minify_readable(&marked, &src.context, src.js_variant)?;
-        js = crate::annotations::from_debugger(&js, &ids)?;
-    } else if src.api == Api::WebGpu {
-        js = crate::js::fold_webgpu_constants(&js)?;
-    }
-    if src.drop_vars {
-        js = crate::js::drop_top_level_declarations(&js)?;
-    }
+    js = code_script(src, js, false)?.0;
     js = crate::annotations::from_alt_calls(&js)?;
     js = drop_webgl_with(&js);
     for (key, value) in &src.tokens {
@@ -420,12 +414,12 @@ pub fn readable_script(src: &PageSources, choices: &[Vec<usize>]) -> Result<Stri
 
 /// The release script's variables with these aliases (the name search's).
 pub fn script_names(src: &PageSources, aliases: &Aliases) -> Result<std::sync::Arc<crate::js::ScriptNames>> {
-    let (js, context) = release_script_context(src, &[], aliases)?;
+    let (js, context) = release_script_context(src, false, aliases)?;
     src.names_of(&js, &context)
 }
 
 /// Whether the script has `with (context)` (spaces allowed).
-pub fn has_with_context(js: &str, context: &str) -> bool {
+fn has_with_context(js: &str, context: &str) -> bool {
     let compact: String = js.chars().filter(|c| !c.is_whitespace()).collect();
     let pat = format!("with({context})");
     compact.match_indices(&pat).any(|(i, _)| i == 0 || !is_word(compact.as_bytes()[i - 1]))
@@ -471,11 +465,7 @@ pub fn build_page_with(
     uniforms: &[(String, String)],
     choices: Option<&[Vec<usize>]>,
 ) -> Result<(String, String)> {
-    let mut on = vec![];
-    if debug {
-        on.push("DEBUG");
-    }
-    let (mut js, context) = release_script_context(src, &on, aliases)?;
+    let (mut js, context) = release_script_context(src, debug, aliases)?;
     match names {
         JsNames::AsWritten => {}
         JsNames::Holes => js = src.names_of(&js, &context)?.template.clone(),
@@ -558,236 +548,6 @@ pub fn rename_uniforms(js: &str, uniforms: &[(String, String)]) -> String {
     }
     res.push_str(&out[last..]);
     res
-}
-
-/// The room a page is given at first.
-const PAGE_SIZE: usize = 16 << 10;
-
-/// The release page stripped once with the markers in place of the shader code (and holes for
-/// the script's variables); page() fills them in (the same bytes as build_page, much faster).
-#[derive(Clone, Debug)]
-pub struct PageTemplate {
-    parts: Vec<String>, // text between the gaps
-    gaps: Vec<Gap>,     // what goes into each gap
-    /// the annotation groups, whose markers the parts hold
-    annotations: crate::annotations::Annotations,
-    /// the same page cut up for write(): the groups nested, the uniforms' names gaps too
-    pieces: Vec<Piece<Gap>>,
-}
-
-#[derive(Clone, Copy, Debug)]
-enum Gap {
-    Code(usize),
-    Name(usize),
-    Uniform(usize),
-}
-
-/// A part of the page with gaps for the uniforms' names where rename_uniforms puts them.
-fn uniform_gaps(part: &str, uniforms: &[(String, String)]) -> Vec<Piece<Gap>> {
-    if uniforms.is_empty() || !part.contains('`') {
-        return vec![Piece::Text(part.to_string())];
-    }
-    // renamed to their numbers between marks the page doesn't have
-    let mark = ('\u{e000}'..).find(|&c| !part.contains(c)).unwrap();
-    let numbers: Vec<(String, String)> = uniforms.iter().enumerate().map(|(k, (old, _))| (old.clone(), format!("{mark}{k}{mark}"))).collect();
-    let marked = rename_uniforms(part, &numbers);
-    marked.split(mark).enumerate().map(|(k, t)| if k % 2 == 0 { Piece::Text(t.to_string()) } else { Piece::Slot(Gap::Uniform(t.parse().unwrap())) }).collect()
-}
-
-impl PageTemplate {
-    /// names: holes for the script's variables (page() then needs their names)
-    pub fn new(src: &PageSources, aliases: &Aliases, uniforms: &[(String, String)], names: bool) -> Result<PageTemplate> {
-        let code: Vec<String> = src.markers.iter().map(|m| if src.js.contains(m.as_str()) { m.clone() } else { String::new() }).collect();
-        // uniforms keep their original names here; page() renames them (in template literals)
-        let originals: Vec<(String, String)> = uniforms.iter().map(|(o, _)| (o.clone(), o.clone())).collect();
-        let how = if names { JsNames::Holes } else { JsNames::AsWritten };
-        let (_, page) = build_page_with(src, &code, false, aliases, how, &originals, None)?;
-        let mut found: Vec<(usize, usize, Gap)> = Vec::new();
-        for (k, m) in src.markers.iter().enumerate() {
-            let hits: Vec<usize> = page.match_indices(m.as_str()).map(|(i, _)| i).collect();
-            if hits.is_empty() && !src.js.contains(m.as_str()) {
-                continue; // a part the script leaves out
-            }
-            if hits.len() != 1 {
-                return Err(format!("page template: {m} found {} times", hits.len()));
-            }
-            found.push((hits[0], m.len(), Gap::Code(k)));
-        }
-        if names {
-            for (at, _) in page.match_indices("$MJ") {
-                let len = page[at + 3..].find('$').ok_or("page template: unfinished name hole")? + 4;
-                let k = page[at + 3..at + len - 1].parse().map_err(|_| "page template: bad name hole")?;
-                found.push((at, len, Gap::Name(k)));
-            }
-        }
-        found.sort_by_key(|f| f.0);
-        let mut parts = Vec::new();
-        let mut last = 0;
-        for &(at, len, _) in &found {
-            parts.push(page[last..at].to_string());
-            last = at + len;
-        }
-        parts.push(page[last..].to_string());
-        let gaps: Vec<Gap> = found.iter().map(|f| f.2).collect();
-        let mut t = PageTemplate { parts, gaps, annotations: src.annotations.clone(), pieces: Vec::new() };
-        // the markers must be where the groups need them (Oxc kept them in place); a name hole
-        // as some name (a member may be a variable alone)
-        let mut check = String::new();
-        for (k, part) in t.parts.iter().enumerate() {
-            check.push_str(part);
-            if let Some(Gap::Name(_)) = t.gaps.get(k) {
-                check.push('x');
-            }
-        }
-        t.annotations.resolve(&check, &t.annotations.identity())?;
-        let mut pieces = Vec::new();
-        for (k, part) in t.parts.iter().enumerate() {
-            pieces.extend(uniform_gaps(part, &originals));
-            pieces.extend(t.gaps.get(k).map(|&g| Piece::Slot(g)));
-        }
-        t.pieces = t.annotations.nest(pieces)?;
-        Ok(t)
-    }
-
-    /// The page page_with gives, for the search's cost: `code(k, out)` adds the k-th part's code to
-    /// `out`, `uniform` and `name` are the names of the uniforms new() was given (in their order)
-    /// and of the script's variables.
-    pub fn write<'n>(&self, code: impl Fn(usize, &mut String), uniform: impl Fn(usize) -> &'n str, name: impl Fn(usize) -> &'n str, choices: &[Vec<usize>]) -> String {
-        let fill = |gap: &Gap, out: &mut String| match *gap {
-            Gap::Code(k) => code(k, out),
-            Gap::Name(k) => out.push_str(name(k)),
-            Gap::Uniform(k) => out.push_str(uniform(k)),
-        };
-        let mut out = String::with_capacity(PAGE_SIZE);
-        self.annotations.write(&self.pieces, choices, &fill, &mut out);
-        out
-    }
-
-    /// names: the script's variables' names, if the template has holes for them
-    pub fn page(&self, code: &[String], uniforms: &[(String, String)], names: &[String]) -> String {
-        self.page_with(code, uniforms, names, &self.annotations.identity())
-    }
-
-    /// page() with the annotation groups as chosen
-    pub fn page_with(&self, code: &[String], uniforms: &[(String, String)], names: &[String], choices: &[Vec<usize>]) -> String {
-        let page = self.assemble(code, uniforms, names);
-        self.annotations.resolve(&page, choices).expect("annotations")
-    }
-
-    fn assemble(&self, code: &[String], uniforms: &[(String, String)], names: &[String]) -> String {
-        let mut out = String::with_capacity(self.parts.iter().map(|p| p.len()).sum::<usize>() + code.iter().map(|c| c.len()).sum::<usize>());
-        for (k, part) in self.parts.iter().enumerate() {
-            if uniforms.is_empty() || !part.contains('`') {
-                out.push_str(part);
-            } else {
-                out.push_str(&rename_uniforms(part, uniforms));
-            }
-            match self.gaps.get(k) {
-                Some(Gap::Code(c)) => out.push_str(&code[*c]),
-                Some(Gap::Name(n)) => out.push_str(&names[*n]),
-                Some(Gap::Uniform(_)) | None => {}
-            }
-        }
-        out
-    }
-}
-
-/// The aliases whose page compresses smallest with this code: none, or the letter indices (one
-/// or two after the first letter, as the config allows) and the methods they rename.
-pub fn best_aliases(src: &PageSources, code: &[String], uniforms: &[(String, String)]) -> Result<Aliases> {
-    Ok(alias_candidates(src, code, uniforms)?.swap_remove(0))
-}
-
-/// The aliases worth trying, smallest page first: no aliases and the most promising letter
-/// choices (see best_aliases).
-pub fn alias_candidates(src: &PageSources, code: &[String], uniforms: &[(String, String)]) -> Result<Vec<Aliases>> {
-    let cfg = &src.aliases;
-    if cfg.mode == AliasMode::Off || !src.js.contains(ALIAS_MARKER) {
-        return Ok(vec![Aliases::default()]);
-    }
-    // the calls as the page has them: DEBUG and DROP blocks resolved, minified if asked
-    let mut js = resolve_blocks(&src.js, false, "the script")?;
-    js = expand_alias_marker(&js, &src.context, &cfg.loop_var, false, false)?;
-    js = crate::annotations::to_alt_calls(&js)?;
-    js = crate::js::rename_variables(&js, &src.js_named, &src.context)?;
-    let mut context = src.context.clone();
-    if src.minify {
-        (js, context) = crate::js::minify(&js, &src.context, &src.mangle_keep(), src.js_variant)?;
-    } else if src.api == Api::WebGpu {
-        js = crate::js::fold_webgpu_constants(&js)?;
-    }
-    if src.drop_vars {
-        js = crate::js::drop_top_level_declarations(&js)?;
-    }
-    // the calls on the context: `context.name`, and `/*@WEBGL*/.name` inside `with`
-    let mut used = used_methods(&js, &context, src.api)?;
-    used.extend(used_methods(&js, WEBGL_WITH, src.api)?);
-    used.sort();
-    used.dedup();
-    let uses: Vec<&str> = member_uses(&js, &context).into_iter().chain(member_uses(&js, WEBGL_WITH)).map(|u| u.2).collect();
-    let calls: Vec<(String, usize)> = used.iter().map(|m| (m.clone(), uses.iter().filter(|u| **u == m).count())).collect();
-    let counts: std::collections::HashMap<&str, usize> = calls.iter().map(|(m, c)| (m.as_str(), *c)).collect();
-    // inside `with`, a script name that is one of the loop's keys would mean the context's
-    // property: such letter choices are left out
-    let bare: Vec<&str> = member_uses(&js, WEBGL_WITH).into_iter().map(|u| u.2).collect();
-    // (the names the search won't rename: it keeps its own off the keys, reserve_loop_keys)
-    let names: std::collections::HashSet<String> = if js.contains(WEBGL_WITH) || has_with_context(&js, &context) {
-        let bare = drop_webgl_with(&js);
-        let sn = src.names_of(&bare, &context)?;
-        let mut fixed: std::collections::HashSet<String> = sn.reserved.iter().filter(|n| !crate::js::JS_KEYWORDS.contains(&n.as_str())).cloned().collect();
-        if sn.names.is_empty() {
-            fixed.extend(crate::js::identifiers(&bare)?);
-        }
-        fixed
-    } else {
-        Default::default()
-    };
-
-    // every set of increasing indices (another order of the same indices gives the same
-    // collisions)
-    let mut sets: Vec<Vec<usize>> = Vec::new();
-    if cfg.letters != AliasLetters::Three {
-        sets.extend((0..24).flat_map(|a| (a + 1..25).map(move |b| vec![a, b])));
-    }
-    if cfg.letters != AliasLetters::Two {
-        sets.extend((0..19).flat_map(|a| (a + 1..20).flat_map(move |b| (b + 1..21).map(move |c| vec![a, b, c]))));
-    }
-    // estimate: bytes the renamed calls save, minus the loop's extra letters; the best few of
-    // each length are compressed
-    let mut scored: Vec<(i64, Aliases)> = sets
-        .into_iter()
-        .filter_map(|at| {
-            let mut methods = safe_methods(&used, &at, cfg.mode, src.api);
-            // a bare call can't be a keyword: `if(...)` (`p.if(...)` is fine)
-            methods.retain(|m| !bare.contains(&m.as_str()) || !RESERVED_ALIASES.contains(&alias_key(m, &at).as_str()));
-            if methods.is_empty() || (!names.is_empty() && !loop_keys(&at, src.api).is_disjoint(&names)) {
-                return None;
-            }
-            let saved: i64 = methods.iter().map(|m| counts[m.as_str()] as i64 * (m.len() as i64 - at.len() as i64)).sum();
-            Some((saved - 5 * at.len() as i64, Aliases { at, methods }))
-        })
-        .collect();
-    scored.sort_by_key(|(s, _)| std::cmp::Reverse(*s));
-    // the best few of each length, starting with the first letter or not: the estimate doesn't
-    // see how well the aliases compress, and first letters tend to compress better
-    let mut candidates = vec![Aliases::default()];
-    for len in [2, 3] {
-        for first in [true, false] {
-            let group = scored.iter().filter(|(_, a)| a.at.len() == len && (a.at[0] == 0) == first);
-            candidates.extend(group.take(cfg.candidates).map(|(_, a)| a.clone()));
-        }
-    }
-    // their pages costed at once
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let sizes = crate::search::optimizer::par_map(&candidates, threads, |a| -> Result<usize> {
-        Ok(crate::compress::cost(&build_page(src, code, false, a, JsNames::AsWritten, uniforms)?.1, &crate::compress::MODES))
-    });
-    let mut sized: Vec<(usize, usize, Aliases)> = Vec::with_capacity(candidates.len());
-    for (k, (size, a)) in sizes.into_iter().zip(candidates).enumerate() {
-        sized.push((size?, k, a));
-    }
-    sized.sort_by_key(|s| (s.0, s.1));
-    Ok(sized.into_iter().map(|s| s.2).collect())
 }
 
 /// A constant's value in a shader file (manchego.yaml constants' `{file, define}`), either

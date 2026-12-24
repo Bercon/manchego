@@ -11,6 +11,7 @@ use std::sync::{Arc, OnceLock};
 /// The parts (name, source) as one module: part 0 is common, then the programs. The main of
 /// every program after the first is called main_<part name> inside the module; each
 /// declaration remembers its part.
+#[cfg(test)]
 pub fn parse_program(sources: &[(&str, &str)]) -> Result<Module> {
     parse_program_lang(Lang::Glsl, sources, "")
 }
@@ -20,22 +21,28 @@ pub fn is_wgsl_entry(m: &Module, d: Id) -> bool {
     matches!(m.node(d), Node::Function { attrs, .. } if ["@compute", "@vertex", "@fragment"].iter().any(|a| attrs.contains(a)))
 }
 
-/// parse_program in either language. WGSL: each program part has one entry point (a function
-/// with @compute, @vertex or @fragment), called main / main_<part> inside the module like GLSL's
-/// main; substituted_letters: ModuleInfo::substituted_letters.
+/// A marker's argument: a small integer literal.
+fn marker_number(m: &Module, a: Id) -> Option<u32> {
+    match m.node(a) {
+        Node::Literal(l) => l.value.int_string().parse::<u32>().ok(),
+        _ => None,
+    }
+}
+
+/// The two numbers of a marker statement `name(g, i);` (annotations::shader_marks).
+fn marker(m: &Module, s: Id, name: &str) -> Option<(u32, u32)> {
+    let Node::CallStmt { call } = m.node(s) else { return None };
+    let Node::Call { callee, args } = m.node(*call) else { return None };
+    if m.type_name(*callee) != name || args.len() != 2 {
+        return None;
+    }
+    Some((marker_number(m, args[0])?, marker_number(m, args[1])?))
+}
+
 /// `__mark__(g, i);` statements (annotations::shader_marks) to Node::Mark.
 fn convert_marks(m: &mut Module) {
     for id in 0..m.nodes.len() as Id {
-        let Node::CallStmt { call } = m.node(id) else { continue };
-        let Node::Call { callee, args } = m.node(*call) else { continue };
-        if m.type_name(*callee) != "__mark__" || args.len() != 2 {
-            continue;
-        }
-        let num = |a: Id| match m.node(a) {
-            Node::Literal(l) => l.value.int_string().parse::<u32>().ok(),
-            _ => None,
-        };
-        if let (Some(group), Some(index)) = (num(args[0]), num(args[1])) {
+        if let Some((group, index)) = marker(m, id, "__mark__") {
             m.nodes[id as usize] = Node::Mark { group, index };
         }
     }
@@ -43,16 +50,7 @@ fn convert_marks(m: &mut Module) {
 
 /// A `__alt__(g, i);` statement (annotations::shader_marks' statement alternatives): (g, i).
 fn alt_mark(m: &Module, s: Id) -> Option<(u32, u32)> {
-    let Node::CallStmt { call } = m.node(s) else { return None };
-    let Node::Call { callee, args } = m.node(*call) else { return None };
-    if m.type_name(*callee) != "__alt__" || args.len() != 2 {
-        return None;
-    }
-    let num = |a: Id| match m.node(a) {
-        Node::Literal(l) => l.value.int_string().parse::<u32>().ok(),
-        _ => None,
-    };
-    Some((num(args[0])?, num(args[1])?))
+    marker(m, s, "__alt__")
 }
 
 /// Each statement alternative, `__alt__(g, 0); a.. __alt__(g, 1); b.. __alt__(g, n);` in one
@@ -149,6 +147,9 @@ fn one_statement_choice(m: &mut Module, options: &[Id]) -> Option<Id> {
     Some(first)
 }
 
+/// parse_program in either language. WGSL: each program part has one entry point (a function
+/// with @compute, @vertex or @fragment), called main / main_<part> inside the module like GLSL's
+/// main; substituted_letters: ModuleInfo::substituted_letters.
 pub fn parse_program_lang(lang: Lang, sources: &[(&str, &str)], substituted_letters: &str) -> Result<Module> {
     let info = ModuleInfo { parts: sources.iter().map(|s| s.0.to_string()).collect(), substituted_letters: substituted_letters.to_string(), ..ModuleInfo::default() };
     let mut m = Module { info: Arc::new(info), lang, ..Module::default() };
@@ -226,11 +227,7 @@ fn convert_terms(m: &mut Module) {
         if m.type_name(*callee) != "__m__" || args.len() != 3 {
             continue;
         }
-        let num = |a: Id| match m.node(a) {
-            Node::Literal(l) => l.value.int_string().parse::<u32>().ok(),
-            _ => None,
-        };
-        let (Some(g), Some(i), x) = (num(args[0]), num(args[1]), args[2]) else { continue };
+        let (Some(g), Some(i), x) = (marker_number(m, args[0]), marker_number(m, args[1]), args[2]) else { continue };
         if let Node::Binary { right, .. } = m.node_mut(id) {
             *right = x;
         }
@@ -370,33 +367,38 @@ fn check_substituted_letters(m: &Module, text: &str) -> Result<()> {
 const LETTERS: &str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const DIGITS: &str = "0123456789";
 
+/// Every name of one letter, then of two and of three characters, that ok takes.
+fn names_where(ok: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut add = |s: String| {
+        if ok(&s) {
+            out.push(s);
+        }
+    };
+    let tail: Vec<char> = LETTERS.chars().chain(DIGITS.chars()).collect();
+    for a in LETTERS.chars() {
+        add(a.to_string());
+    }
+    for a in LETTERS.chars() {
+        for &b in &tail {
+            add([a, b].iter().collect());
+        }
+    }
+    for a in LETTERS.chars() {
+        for &b in &tail {
+            for &c in &tail {
+                add([a, b, c].iter().collect());
+            }
+        }
+    }
+    out
+}
+
 /// The short names: single letters, then two and three characters, skipping reserved words
 /// and builtins (as a list: index = rank).
-pub fn short_names() -> &'static [String] {
+fn short_names() -> &'static [String] {
     static NAMES: OnceLock<Vec<String>> = OnceLock::new();
-    NAMES.get_or_init(|| {
-        let mut out: Vec<String> = LETTERS.chars().map(String::from).collect();
-        let tail: Vec<char> = LETTERS.chars().chain(DIGITS.chars()).collect();
-        for a in LETTERS.chars() {
-            for &b in &tail {
-                let s: String = [a, b].iter().collect();
-                if !is_taken(&s) {
-                    out.push(s);
-                }
-            }
-        }
-        for a in LETTERS.chars() {
-            for &b in &tail {
-                for &c in &tail {
-                    let s: String = [a, b, c].iter().collect();
-                    if !is_taken(&s) {
-                        out.push(s);
-                    }
-                }
-            }
-        }
-        out
-    })
+    NAMES.get_or_init(|| names_where(|s| !is_taken(s)))
 }
 
 /// The short names of a module's language: GLSL's short_names(), or WGSL's (skipping its
@@ -414,29 +416,7 @@ pub fn names_for(m: &Module) -> &'static [String] {
     let out: Vec<String> = if m.lang == Lang::Glsl {
         short_names().iter().filter(|s| free(s)).cloned().collect()
     } else {
-        let ok = |s: &str| !crate::wgsl::names::is_taken(s) && free(s);
-        let letters: Vec<char> = LETTERS.chars().collect();
-        let tail: Vec<char> = LETTERS.chars().chain(DIGITS.chars()).collect();
-        let mut out: Vec<String> = letters.iter().map(|c| c.to_string()).filter(|s| ok(s)).collect();
-        for &a in &letters {
-            for &b in &tail {
-                let s: String = [a, b].iter().collect();
-                if ok(&s) {
-                    out.push(s);
-                }
-            }
-        }
-        for &a in &letters {
-            for &b in &tail {
-                for &c in &tail {
-                    let s: String = [a, b, c].iter().collect();
-                    if ok(&s) {
-                        out.push(s);
-                    }
-                }
-            }
-        }
-        out
+        names_where(|s| !crate::wgsl::names::is_taken(s) && free(s))
     };
     let v: &'static [String] = Box::leak(out.into_boxed_slice());
     cache.push((m.lang, m.info.substituted_letters.clone(), v));

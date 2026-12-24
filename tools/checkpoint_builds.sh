@@ -1,7 +1,9 @@
 #!/bin/sh
 # Fresh builds with fine checkpoints (each walk's best and current state), for offline analyses of
-# the search (docs/EXPERIMENTS.md: the noise, the allocation of walks, the landscape). Restartable: a build whose `done` file exists is skipped; one cut off is
-# run again from the start.
+# the search (docs/EXPERIMENTS.md: the noise, the allocation of walks, the landscape). Every EVERY
+# steps only with search.cost: brotli in the project files: the default search writes its best state
+# after each of its four rounds. Restartable: a build whose `done` file exists is skipped; one cut
+# off is run again from the start.
 #
 #   sh tools/checkpoint_builds.sh EXE OUT STEPS EVERY [SEEDS] [EXAMPLES]
 #   sh tools/checkpoint_builds.sh build/queue/manchego.exe build/checkpoints/200k 200k 12500

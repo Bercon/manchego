@@ -3,6 +3,7 @@
 //! browsers' orders (orders.rs) are renamed to it.
 
 use super::strip::is_word;
+use super::{build_page, has_with_context, resolve_blocks, JsNames, PageSources};
 use crate::api::Api;
 use crate::glsl::parse::Result;
 
@@ -104,6 +105,13 @@ impl Default for AliasConfig {
     fn default() -> AliasConfig {
         AliasConfig { mode: AliasMode::ChromeFirefox, letters: AliasLetters::Two, loop_var: "j".into(), candidates: 6 }
     }
+}
+
+/// WebGL aliases: the letter indices of the alias (empty: no aliases) and the methods renamed.
+#[derive(Clone, Debug, Default)]
+pub struct Aliases {
+    pub at: Vec<usize>,
+    pub methods: Vec<String>,
 }
 
 /// A method's alias: its letters at the indices `at` ("undefined" past the end, as in
@@ -226,7 +234,7 @@ pub fn rename_methods(js: &str, var: &str, at: &[usize], methods: &[String]) -> 
 /// Placeholder letter indices for the alias loop while the script is minified: the script is
 /// minified with three of them and a two-letter alias drops the last, so every alias choice has
 /// the same minified script (and the same variables for the name search).
-const ALIAS_SENTINELS: [&str; 3] = ["91191191", "92292292", "93393393"];
+pub(crate) const ALIAS_SENTINELS: [&str; 3] = ["91191191", "92292292", "93393393"];
 
 /// The script with the alias marker replaced: by the loop with the three sentinel indices
 /// (`with_loop`), or by nothing.
@@ -280,6 +288,104 @@ pub(super) fn set_alias_indices(js: &str, at: &[usize]) -> Result<String> {
         js = js.replace(s, &k.to_string());
     }
     Ok(js)
+}
+
+/// The aliases whose page compresses smallest with this code: none, or the letter indices (one
+/// or two after the first letter, as the config allows) and the methods they rename.
+pub fn best_aliases(src: &PageSources, code: &[String], uniforms: &[(String, String)]) -> Result<Aliases> {
+    Ok(alias_candidates(src, code, uniforms)?.swap_remove(0))
+}
+
+/// The aliases worth trying, smallest page first: no aliases and the most promising letter
+/// choices (see best_aliases).
+pub fn alias_candidates(src: &PageSources, code: &[String], uniforms: &[(String, String)]) -> Result<Vec<Aliases>> {
+    let cfg = &src.aliases;
+    if cfg.mode == AliasMode::Off || !src.js.contains(ALIAS_MARKER) {
+        return Ok(vec![Aliases::default()]);
+    }
+    // the calls as the page has them: DEBUG and DROP blocks resolved, minified if asked
+    let mut js = resolve_blocks(&src.js, false, "the script")?;
+    js = expand_alias_marker(&js, &src.context, &cfg.loop_var, false, false)?;
+    js = crate::annotations::to_alt_calls(&js)?;
+    js = crate::js::rename_variables(&js, &src.js_named, &src.context)?;
+    let mut context = src.context.clone();
+    if src.minify {
+        (js, context) = crate::js::minify(&js, &src.context, &src.mangle_keep(), src.js_variant)?;
+    } else if src.api == Api::WebGpu {
+        js = crate::js::fold_webgpu_constants(&js)?;
+    }
+    if src.drop_vars {
+        js = crate::js::drop_top_level_declarations(&js)?;
+    }
+    // the calls on the context: `context.name`, and `/*@WEBGL*/.name` inside `with`
+    let mut used = used_methods(&js, &context, src.api)?;
+    used.extend(used_methods(&js, WEBGL_WITH, src.api)?);
+    used.sort();
+    used.dedup();
+    let uses: Vec<&str> = member_uses(&js, &context).into_iter().chain(member_uses(&js, WEBGL_WITH)).map(|u| u.2).collect();
+    let calls: Vec<(String, usize)> = used.iter().map(|m| (m.clone(), uses.iter().filter(|u| **u == m).count())).collect();
+    let counts: std::collections::HashMap<&str, usize> = calls.iter().map(|(m, c)| (m.as_str(), *c)).collect();
+    // inside `with`, a script name that is one of the loop's keys would mean the context's
+    // property: such letter choices are left out
+    let bare: Vec<&str> = member_uses(&js, WEBGL_WITH).into_iter().map(|u| u.2).collect();
+    // (the names the search won't rename: it keeps its own off the keys, reserve_loop_keys)
+    let names: std::collections::HashSet<String> = if js.contains(WEBGL_WITH) || has_with_context(&js, &context) {
+        let bare = drop_webgl_with(&js);
+        let sn = src.names_of(&bare, &context)?;
+        let mut fixed: std::collections::HashSet<String> = sn.reserved.iter().filter(|n| !crate::js::JS_KEYWORDS.contains(&n.as_str())).cloned().collect();
+        if sn.names.is_empty() {
+            fixed.extend(crate::js::identifiers(&bare)?);
+        }
+        fixed
+    } else {
+        Default::default()
+    };
+
+    // every set of increasing indices (another order of the same indices gives the same
+    // collisions)
+    let mut sets: Vec<Vec<usize>> = Vec::new();
+    if cfg.letters != AliasLetters::Three {
+        sets.extend((0..24).flat_map(|a| (a + 1..25).map(move |b| vec![a, b])));
+    }
+    if cfg.letters != AliasLetters::Two {
+        sets.extend((0..19).flat_map(|a| (a + 1..20).flat_map(move |b| (b + 1..21).map(move |c| vec![a, b, c]))));
+    }
+    // estimate: bytes the renamed calls save, minus the loop's extra letters; the best few of
+    // each length are compressed
+    let mut scored: Vec<(i64, Aliases)> = sets
+        .into_iter()
+        .filter_map(|at| {
+            let mut methods = safe_methods(&used, &at, cfg.mode, src.api);
+            // a bare call can't be a keyword: `if(...)` (`p.if(...)` is fine)
+            methods.retain(|m| !bare.contains(&m.as_str()) || !RESERVED_ALIASES.contains(&alias_key(m, &at).as_str()));
+            if methods.is_empty() || (!names.is_empty() && !loop_keys(&at, src.api).is_disjoint(&names)) {
+                return None;
+            }
+            let saved: i64 = methods.iter().map(|m| counts[m.as_str()] as i64 * (m.len() as i64 - at.len() as i64)).sum();
+            Some((saved - 5 * at.len() as i64, Aliases { at, methods }))
+        })
+        .collect();
+    scored.sort_by_key(|(s, _)| std::cmp::Reverse(*s));
+    // the best few of each length, starting with the first letter or not: the estimate doesn't
+    // see how well the aliases compress, and first letters tend to compress better
+    let mut candidates = vec![Aliases::default()];
+    for len in [2, 3] {
+        for first in [true, false] {
+            let group = scored.iter().filter(|(_, a)| a.at.len() == len && (a.at[0] == 0) == first);
+            candidates.extend(group.take(cfg.candidates).map(|(_, a)| a.clone()));
+        }
+    }
+    // their pages costed at once
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let sizes = crate::search::optimizer::par_map(&candidates, threads, |a| -> Result<usize> {
+        Ok(crate::compress::cost(&build_page(src, code, false, a, JsNames::AsWritten, uniforms)?.1, &crate::compress::MODES))
+    });
+    let mut sized: Vec<(usize, usize, Aliases)> = Vec::with_capacity(candidates.len());
+    for (k, (size, a)) in sizes.into_iter().zip(candidates).enumerate() {
+        sized.push((size?, k, a));
+    }
+    sized.sort_by_key(|s| (s.0, s.1));
+    Ok(sized.into_iter().map(|s| s.2).collect())
 }
 
 #[cfg(test)]

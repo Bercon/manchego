@@ -71,7 +71,7 @@ pub fn comma_allowed(m: &Module, b: Id) -> bool {
     stmts.len() > 1 && stmts.iter().all(|&s| matches!(m.node(s), Node::Assign { .. } | Node::IncDec { .. } | Node::CallStmt { .. }))
 }
 
-pub fn is_comma_body(m: &Module, b: Id) -> bool {
+fn is_comma_body(m: &Module, b: Id) -> bool {
     matches!(m.node(b), Node::Block { comma: true, .. }) && comma_allowed(m, b)
 }
 
@@ -673,7 +673,7 @@ pub fn print_decls(m: &Module, decls: &[Id]) -> String {
 }
 
 /// Where a reparsed module differs from the printed one, for the error message.
-fn difference(a: &Module, b: &Module) -> String {
+pub fn difference(a: &Module, b: &Module) -> String {
     if a.decls.len() != b.decls.len() {
         return format!(": {} declarations printed, {} read back", a.decls.len(), b.decls.len());
     }
@@ -684,8 +684,9 @@ fn difference(a: &Module, b: &Module) -> String {
         .map_or(String::new(), |(x, y)| format!(":\n  printed {x}\n  read    {y}"))
 }
 
-fn sub_module(m: &Module, decls: &[Id]) -> Module {
-    let mut sub = Module::default();
+/// The declarations `decls` of m as a module of their own (to compare with a reparsed print).
+pub fn sub_module(m: &Module, decls: &[Id]) -> Module {
+    let mut sub = Module { lang: m.lang, ..Module::default() };
     sub.decls = decls.iter().map(|&d| sub.import(m, d)).collect();
     sub
 }

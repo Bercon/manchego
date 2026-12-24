@@ -15,32 +15,16 @@ at every horizon as well as at the end: the best walk's cost and the final page.
 
 Rows go to OUT/results.csv as they finish; a rerun skips the rows already there. The binary is the
 one in BENCH (the one that wrote the checkpoints), so the costs match. Runs never overlap and each
-uses every thread: don't build or benchmark anything else meanwhile. Standard library only.
+uses every thread: don't build or benchmark anything else meanwhile. Only the search at Brotli's
+cost (search.cost: brotli) has walks to prune. Standard library only.
 """
 
 import argparse
-import csv
 import json
-import re
-import subprocess
-import sys
-import time
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-EXAMPLES = ["kornell_box", "fluid_dynamics_101", "highway_4k", "core_critical", "newton_protocol",
-            "virgo_1302", "knits_n_sips", "feenikslintu", "incendium"]
+from bench import EXAMPLES, ROOT, Results, build, count, executable, stopwatch
+
 FIELDS = ["seed", "example", "arm", "size", "wall", "walk_costs"]
-
-
-def count(text):
-    t = text.strip().lower()
-    mult = 1
-    if t.endswith("k"):
-        t, mult = t[:-1], 1000
-    elif t.endswith("m"):
-        t, mult = t[:-1], 1000000
-    return int(float(t) * mult)
 
 
 def pruned(checkpoint, target):
@@ -51,17 +35,6 @@ def pruned(checkpoint, target):
     c["walks"] = [dict(w) for w in half + half]
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(c))
-
-
-def build(exe, example, out_dir, args):
-    cmd = [str(exe), str(ROOT / "examples" / example), "--quiet", "--output.dir", str(out_dir)] + args
-    began = time.perf_counter()
-    p = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
-    wall = time.perf_counter() - began
-    m = re.search(r"final size (\d+) bytes", p.stdout + p.stderr)
-    if p.returncode != 0 or not m:
-        sys.exit(f"failed: {' '.join(cmd)}\n{p.stdout}\n{p.stderr}")
-    return int(m.group(1)), wall
 
 
 def horizons(ck_dir):
@@ -119,24 +92,16 @@ def main():
     a = ap.parse_args()
     bench, out = (ROOT / a.bench).resolve(), (ROOT / a.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    results = out / "results.csv"
-    rows = list(csv.DictReader(results.open())) if results.exists() else []
+    results = Results(out / "results.csv", FIELDS)
+    rows = results.rows
     if a.summary:
         summary(rows, out)
         return
-    exe = bench / "manchego.exe"
-    if not exe.exists():
-        exe = exe.with_suffix("")
+    exe = executable(bench / "manchego.exe")
     done = {(int(r["seed"]), r["example"], r["arm"]) for r in rows}
-    new = not results.exists()
-    f = results.open("a", newline="")
-    w = csv.DictWriter(f, fieldnames=FIELDS)
-    if new:
-        w.writeheader()
-        f.flush()
+    results.open()
     at = count(a.at)
-    began = time.perf_counter()
-    stamp = lambda: f"[{(time.perf_counter() - began) / 3600:5.2f} h]"
+    stamp = stopwatch()
     for seed in (int(s) for s in a.seeds.split(",")):
         for ex in a.examples.split(","):
             src = bench / "checkpoints" / str(seed) / ex / f"step_{at}.json"
@@ -151,17 +116,14 @@ def main():
                 ck = out / "checkpoints" / arm / str(seed) / ex
                 for old in ck.glob("step_*.json"):
                     old.unlink()
-                size, wall = build(exe, ex, out / "runs" / arm / ex,
-                                   ["--resume", str(start), "--seed", str(seed), "--steps", a.steps,
-                                    "--checkpoints", str(ck), "--checkpoint-every", a.every])
+                size, wall, _ = build(exe, ex, out / "runs" / arm / ex,
+                                      ["--resume", str(start), "--seed", str(seed), "--steps", a.steps,
+                                       "--checkpoints", str(ck), "--checkpoint-every", a.every])
                 h = horizons(ck)
                 row = {"seed": seed, "example": ex, "arm": arm, "size": size, "wall": f"{wall:.1f}",
                        "walk_costs": " ".join(map(str, h[max(h)])) if h else ""}
-                w.writerow(row)
-                f.flush()
-                rows.append({k: str(v) for k, v in row.items()})
+                results.add(row)
                 print(f"{stamp()} seed {seed} {ex} {arm}: {size} bytes in {wall:.0f} s", flush=True)
-    f.close()
     summary(rows, out)
 
 

@@ -30,6 +30,7 @@
 
 use crate::annotations::{marker, AutoSite, Group, GroupKind, SiteKind};
 use crate::glsl::parse::Result;
+use crate::page::ALIAS_SENTINELS;
 use oxc::allocator::{Allocator, Vec as ArenaVec};
 use oxc::ast::ast::*;
 use oxc::ast_visit::{walk, Visit};
@@ -40,9 +41,6 @@ use std::collections::HashSet;
 
 /// Where the alias loop goes when there is none (page::aliases::expand_alias_marker).
 pub const BARRIER: &str = "/*@B@*/";
-
-/// The alias loop's sentinel indices (page::aliases), in the loop until its letters are set.
-const ALIAS_SENTINELS: [&str; 3] = ["91191191", "92292292", "93393393"];
 
 /// What the finders look for.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -259,7 +257,7 @@ impl Cx<'_> {
     /// Text that stays where it is: a marker, the alias loop, the context's `with`.
     fn marked(&self, span: Span) -> bool {
         let t = self.text(span);
-        t.contains("/*@") || t.contains("WEBGL_WITH_CONTEXT") || ALIAS_SENTINELS.iter().any(|s| t.contains(s))
+        t.contains("/*@") || t.contains(crate::page::WEBGL_WITH) || ALIAS_SENTINELS.iter().any(|s| t.contains(s))
     }
 }
 

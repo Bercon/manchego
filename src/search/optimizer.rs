@@ -582,7 +582,7 @@ const WALK_PARTS: usize = 4;
 /// (docs/EXPERIMENTS.md). Not with restarts, annealing or without a step count. The polish is the
 /// same on any number of threads, so a walk gives the same alone as among others; it runs on all
 /// the search's threads, the walk's own idle meanwhile.
-pub fn run_walk(state: SearchState, pool: &Pool, o: &Options) -> Run {
+fn run_walk(state: SearchState, pool: &Pool, o: &Options) -> Run {
     let at = o.steps / WALK_PARTS;
     if o.restart > 0 || at == 0 || o.heat.is_some() {
         return run_restarts(state, pool, o);
@@ -640,7 +640,7 @@ pub fn run_walk(state: SearchState, pool: &Pool, o: &Options) -> Run {
 /// `state`; then, without strains, each starts from `state` again; with strains, each round
 /// takes the best state so far, splits its linked groups at random into shares and searches one
 /// strain per share, that share randomized. Deterministic for a seed.
-pub fn run_restarts(state: SearchState, pool: &Pool, o: &Options) -> Run {
+fn run_restarts(state: SearchState, pool: &Pool, o: &Options) -> Run {
     if o.restart == 0 {
         return run(state, pool, o);
     }

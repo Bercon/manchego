@@ -1,17 +1,26 @@
 //! The size search: the searched state, the local search, the polish and the cost function (the .cmd size of the page with the state's program).
 
+mod analysis;
 pub mod checkpoint;
+mod choices;
 pub mod clones;
 pub mod coded;
-pub mod given;
-pub mod inlines;
-pub mod links;
-pub mod names;
+mod edits;
+mod given;
+mod inlines;
+mod links;
+mod moves;
+mod mutate;
+mod names;
 pub mod optimizer;
+mod pairs;
 pub mod polish;
-pub mod printed;
+mod printed;
 pub mod profile;
+mod runs;
 pub mod state;
+#[cfg(test)]
+mod state_tests;
 
 use crate::compress;
 use crate::js::{js_short_names, ScriptNames};
@@ -393,9 +402,9 @@ mod tests {
                     let what = if step % 4 == 3 {
                         let mut ms = polish::moves(&next);
                         ms.extend(next.pair_moves().into_iter().map(|(k, i, j)| polish::Move::Pair(k, i, j)));
-                        let mv = ms[rand.below(ms.len())].clone();
+                        let mv = &ms[rand.below(ms.len())];
                         let what = format!("{mv:?}");
-                        polish::try_apply(&mut next, mv);
+                        polish::apply(&mut next, mv);
                         what
                     } else {
                         format!("{:?}", next.mutate(&mut rand))

@@ -17,7 +17,7 @@
 
 use crate::glsl::ast::{intern_dyn, Id, Lang, Literal, Module, Node, Section};
 use crate::glsl::dec::Dec;
-use crate::glsl::parse::Result;
+use crate::glsl::parse::{count, exponent, line_of, Kind, Result, Tok, ASSIGN_OPS};
 
 /// The reserved words that are keywords (they can't be names).
 pub const KEYWORDS: &[&str] = &[
@@ -27,7 +27,7 @@ pub const KEYWORDS: &[&str] = &[
 ];
 
 /// Identifiers that take a template list when followed by '<' (in types and calls).
-pub fn is_templated(name: &str) -> bool {
+fn is_templated(name: &str) -> bool {
     matches!(name, "array" | "bitcast" | "ptr" | "atomic" | "vec2" | "vec3" | "vec4" | "sampler" | "binding_array")
         || (name.starts_with("mat") && name.len() == 6 && name.as_bytes()[4] == b'x')
         || name.starts_with("texture_")
@@ -36,48 +36,11 @@ pub fn is_templated(name: &str) -> bool {
 /// The attributes whose arguments are words (enumerants), not expressions.
 const WORD_ATTRS: &[&str] = &["builtin", "interpolate", "diagnostic"];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
-    Ident,
-    Float,
-    Int,
-    Op,
-    Alt,
-    Eof,
-}
-
-#[derive(Clone, Debug)]
-pub struct Tok {
-    pub kind: Kind,
-    pub text: String,
-    pub pos: usize,
-}
-
 const OPS: &[&str] = &[
     ">>=", "<<=", "->", "&&", "||", "==", "!=", "<=", ">=", "<<", ">>", "++", "--", "+=", "-=", "*=", "/=", "%=", "&=",
     "|=", "^=", "-", "+", "*", "/", "%", "&", "|", "^", "~", "!", "<", ">", "=", "(", ")", "[", "]", "{", "}", ",", ";",
     ":", ".", "@",
 ];
-
-fn line_of(source: &str, pos: usize) -> usize {
-    source[..pos.min(source.len())].bytes().filter(|&c| c == b'\n').count() + 1
-}
-
-fn count(b: &[u8], i: usize, f: impl Fn(u8) -> bool) -> usize {
-    b[i.min(b.len())..].iter().take_while(|&&c| f(c)).count()
-}
-
-/// Length of a decimal exponent ([eE][+-]?\d+) at i, or 0; p: a hex float's [pP].
-fn exponent(b: &[u8], i: usize, letters: &[u8]) -> usize {
-    if i < b.len() && letters.contains(&b[i]) {
-        let s = if i + 1 < b.len() && (b[i + 1] == b'+' || b[i + 1] == b'-') { 2 } else { 1 };
-        let d = count(b, i + s, |c| c.is_ascii_digit());
-        if d > 0 {
-            return s + d;
-        }
-    }
-    0
-}
 
 /// The length and kind of the number at i.
 fn number(b: &[u8], i: usize) -> (Kind, usize) {
@@ -194,7 +157,7 @@ fn hex_float(text: &str) -> Option<Dec> {
 
 /// A literal token. Kept as written in hex_text (and never folded): ints with a suffix (`1u`, `2i`;
 /// printed decimal), hex ints, hex floats; floats with a suffix are printed shortest with it.
-pub fn parse_literal(tok: &Tok) -> Result<Literal> {
+fn parse_literal(tok: &Tok) -> Result<Literal> {
     let text = tok.text.as_str();
     let bad = || format!("WGSL: bad literal {text:?}");
     if tok.kind == Kind::Int {
@@ -234,7 +197,6 @@ pub struct Parser<'a> {
     pub m: Module,
 }
 
-const COMPOUND: &[&str] = &["=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", ">>=", "<<="];
 const RELATIONAL: &[&str] = &["<", ">", "<=", ">=", "==", "!="];
 
 fn op(s: &str) -> &'static str {
@@ -243,8 +205,7 @@ fn op(s: &str) -> &'static str {
 
 impl<'a> Parser<'a> {
     pub fn new(source: &'a str) -> Result<Parser<'a>> {
-        let mut m = Module { lang: Lang::Wgsl, ..Module::default() };
-        m.lang = Lang::Wgsl;
+        let m = Module { lang: Lang::Wgsl, ..Module::default() };
         Ok(Parser { toks: tokenize(source)?, i: 0, source, parenthesized: Default::default(), m })
     }
 
@@ -258,8 +219,7 @@ impl<'a> Parser<'a> {
     }
 
     fn at(&self, text: &str) -> bool {
-        let t = self.peek(0);
-        t.text == text && matches!(t.kind, Kind::Op | Kind::Ident)
+        self.at_k(text, 0)
     }
 
     fn at_k(&self, text: &str, k: usize) -> bool {
@@ -668,7 +628,7 @@ impl<'a> Parser<'a> {
             self.i += 1;
             return Ok(self.m.add(Node::IncDec { lhs, op: op(&tok.text), prefix: false }));
         }
-        if tok.kind == Kind::Op && COMPOUND.contains(&tok.text.as_str()) {
+        if tok.kind == Kind::Op && ASSIGN_OPS.contains(&tok.text.as_str()) {
             self.i += 1;
             let rhs = self.expr()?;
             return Ok(self.m.add(Node::Assign { lhs, op: op(&tok.text), rhs }));
@@ -680,7 +640,7 @@ impl<'a> Parser<'a> {
     }
 
     // -- expressions (WGSL's grammar: relational, short-circuit and bitwise levels don't mix freely)
-    pub fn expr(&mut self) -> Result<Id> {
+    fn expr(&mut self) -> Result<Id> {
         let mut left = self.relational_expr()?;
         let tok = self.peek(0).clone();
         if tok.kind == Kind::Op && (tok.text == "&&" || tok.text == "||") {

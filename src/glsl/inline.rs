@@ -77,7 +77,7 @@ fn called_functions(m: &Module, count_range: std::ops::Range<usize>) -> Vec<Stri
 
 /// Functions called inside an alternative (expression or statements), and those holding a
 /// statement alternative (never inlined).
-pub fn called_in_choice(m: &Module) -> HashSet<String> {
+fn called_in_choice(m: &Module) -> HashSet<String> {
     let mut out = HashSet::new();
     for &d in &m.decls {
         if let Node::Function { body, name, .. } = m.node(d) {
@@ -134,19 +134,6 @@ fn fparts(m: &Module, f: Id) -> (Id, Vec<Id>, Id) {
     }
 }
 
-fn stmts_of(m: &Module, b: Id) -> Vec<Id> {
-    match m.node(b) {
-        Node::Block { stmts, .. } => stmts.clone(),
-        _ => unreachable!(),
-    }
-}
-
-fn set_stmts(m: &mut Module, b: Id, new: Vec<Id>) {
-    if let Node::Block { stmts, .. } = m.node_mut(b) {
-        *stmts = new;
-    }
-}
-
 fn param_name_type(m: &Module, p: Id) -> (String, Id) {
     match m.node(p) {
         Node::Param { name, ty, .. } => (name.clone(), *ty),
@@ -162,14 +149,7 @@ fn literal_fits(m: &Module, a: Id, ptype: &str) -> bool {
     };
     match m.node(l) {
         // WGSL: a suffixed literal fits its type, an abstract one the type it defaults to
-        Node::Literal(lit) if m.lang == Lang::Wgsl => match &lit.hex_text {
-            Some(t) if !t.starts_with("0x") || t.ends_with(['i', 'u']) => {
-                let suffix = t.chars().last().unwrap();
-                matches!((suffix, ptype), ('u', "u32") | ('i', "i32") | ('f', "f32") | ('h', "f16"))
-            }
-            Some(_) => false,
-            None => if lit.is_float { ptype == "f32" } else { ptype == "i32" },
-        },
+        Node::Literal(lit) if m.lang == Lang::Wgsl => wgsl_literal_fits(lit, ptype),
         Node::Literal(lit) => lit.is_float == (ptype == "float") && (lit.is_float || ptype == "int"),
         _ => false,
     }
@@ -259,8 +239,7 @@ fn inline_one(m: &mut Module, counter: &mut u64, target: Option<&str>) -> Option
         rename_locals(m, body, &mapping);
         let pnames: Vec<String> = params.iter().map(|&p| prefixed(&prefix, &param_name_type(m, p).0)).collect();
 
-        let (_, caller_params, caller_body) = fparts(m, caller);
-        let _ = caller_params;
+        let (_, _, caller_body) = fparts(m, caller);
         if fstmts.len() == 1 {
             // expression function: substitute in place
             let ret_stmt = stmts_of(m, body)[0];
@@ -524,7 +503,7 @@ fn replace_in_stmt(m: &mut Module, s: Id, call: Id, new: Id) {
 
 /// (block, index, call is the statement's whole expression, call is conditional) for the
 /// statement of some block whose own expression holds the call.
-pub fn find_statement(m: &Module, block: Id, call: Id) -> Option<(Id, usize, bool, bool)> {
+fn find_statement(m: &Module, block: Id, call: Id) -> Option<(Id, usize, bool, bool)> {
     for (k, &s) in stmts_of(m, block).iter().enumerate() {
         if let Some(e) = slot(m, s) {
             let mut cs = Vec::new();

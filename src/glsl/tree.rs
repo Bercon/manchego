@@ -1,9 +1,57 @@
 //! Tree helpers shared by the passes (expression children, substitution,
-//! replacement by identity, written names, locals).
+//! replacement by identity, written names, locals, functions and their blocks).
 
-use crate::glsl::ast::{Id, Module, Node};
+use crate::glsl::ast::{children, Id, Module, Node};
 use crate::glsl::effects::{qual_last, walk};
 use std::collections::{HashMap, HashSet};
+
+/// A function's body.
+pub fn fbody(m: &Module, f: Id) -> Id {
+    match m.node(f) {
+        Node::Function { body, .. } => *body,
+        _ => unreachable!(),
+    }
+}
+
+pub fn functions(m: &Module) -> Vec<Id> {
+    m.decls.iter().copied().filter(|&d| matches!(m.node(d), Node::Function { .. })).collect()
+}
+
+/// The parent of every node under root.
+pub fn parents_of(m: &Module, root: Id) -> HashMap<Id, Id> {
+    let mut out = HashMap::new();
+    fn visit(m: &Module, n: Id, out: &mut HashMap<Id, Id>) {
+        for c in children(m.node(n)) {
+            out.insert(c, n);
+            visit(m, c, out);
+        }
+    }
+    visit(m, root, &mut out);
+    out
+}
+
+/// Every Block under node, pre-order.
+pub fn blocks(m: &Module, node: Id) -> Vec<Id> {
+    walk(m, node).into_iter().filter(|&n| matches!(m.node(n), Node::Block { .. })).collect()
+}
+
+/// The statements of a Block.
+pub fn stmts_of(m: &Module, b: Id) -> Vec<Id> {
+    match m.node(b) {
+        Node::Block { stmts, .. } => stmts.clone(),
+        _ => unreachable!(),
+    }
+}
+
+pub fn set_stmts(m: &mut Module, b: Id, new: Vec<Id>) {
+    if let Node::Block { stmts, .. } = m.node_mut(b) {
+        *stmts = new;
+    }
+}
+
+pub fn fname(m: &Module, f: Id) -> String {
+    m.name(f).unwrap().to_string()
+}
 
 /// The direct child expressions of an expression node (a Call's arguments, not its callee).
 pub fn expr_children(m: &Module, e: Id) -> Vec<Id> {
@@ -227,7 +275,7 @@ pub fn funcs_ordered(m: &Module) -> Vec<(String, Id)> {
     out
 }
 
-pub fn param_qual(m: &Module, p: Id) -> &str {
+fn param_qual(m: &Module, p: Id) -> &str {
     match m.node(p) {
         Node::Param { qual, .. } => qual,
         _ => "",
@@ -339,7 +387,6 @@ pub fn calls(m: &Module, e: Id, out: &mut Vec<(Id, bool)>, conditional: bool) {
     }
 }
 
-/// Names of the Ident and Type nodes under node.
 pub use crate::glsl::dce::names_in;
 
 /// WGSL: an expression with a concrete type (it reads a variable or calls a user function), not
@@ -390,9 +437,6 @@ impl Concrete {
     }
 }
 
-/// WGSL: a literal standing for a value of type ptype wherever it lands: as it is when its type
-/// (suffixed, or the type an abstract literal defaults to) is ptype, an abstract int given a u
-/// / i suffix or a `.` for f32. None otherwise.
 /// WGSL: the literal's own type (its suffix, or what an abstract literal defaults to) is ptype.
 pub fn wgsl_literal_fits(lit: &crate::glsl::ast::Literal, ptype: &str) -> bool {
     match &lit.hex_text {
@@ -404,6 +448,9 @@ pub fn wgsl_literal_fits(lit: &crate::glsl::ast::Literal, ptype: &str) -> bool {
     }
 }
 
+/// WGSL: a literal standing for a value of type ptype wherever it lands: as it is when its type
+/// (suffixed, or the type an abstract literal defaults to) is ptype, an abstract int given a u
+/// suffix or a `.` for f32. None otherwise.
 pub fn wgsl_literal_as(m: &mut Module, e: Id, ptype: &str) -> Option<Id> {
     let (l, negated) = match m.node(e) {
         Node::Unary { op: "-", expr } => (*expr, true),

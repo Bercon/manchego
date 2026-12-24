@@ -21,9 +21,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-EXAMPLES = ["core_critical", "feenikslintu", "fluid_dynamics_101", "highway_4k", "incendium",
-            "knits_n_sips", "kornell_box", "newton_protocol", "virgo_1302"]
+from bench import EXAMPLES, MANCHEGO, ROOT, executable
+
 # each arm: settings compared with the default ({}), which is always first
 ARMS = {
     "rounds": ["{splitter_rounds: 10}"],
@@ -36,11 +35,6 @@ ARMS = {
 }
 
 
-def exe(path):
-    p = Path(path)
-    return p if p.exists() else p.with_suffix("")
-
-
 def run(cmd, cwd=None):
     r = subprocess.run([str(c) for c in cmd], cwd=cwd, capture_output=True, text=True)
     if r.returncode != 0:
@@ -50,7 +44,7 @@ def run(cmd, cwd=None):
 
 def make_pages(a, out):
     """The page sets: name -> list of page files."""
-    manchego = exe(a.exe)
+    manchego = executable(a.exe)
     sets = {"nosearch": []}
     for ex in a.examples.split(","):
         d = out / "pages" / "nosearch" / ex
@@ -80,7 +74,7 @@ def make_pages(a, out):
 
 def sizes(a, settings, pages):
     """brotli_probe sizes: per page [(bits, bytes)] per setting, and the totals."""
-    cmd = [exe(a.probe), "sizes", "--threads", a.threads]
+    cmd = [executable(a.probe), "sizes", "--threads", a.threads]
     for s in settings:
         cmd += ["-e", s]
     text = run(cmd + pages)
@@ -102,10 +96,10 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("arms", nargs="*", help="rounds best_pass seed context_costs context_map (default: all)")
     ap.add_argument("--setting", action="append", default=[], help="an extra arm: a brotli: setting in YAML flow style")
-    ap.add_argument("--exe", default=str(ROOT / "target/release/manchego.exe"))
+    ap.add_argument("--exe", default=str(MANCHEGO))
     ap.add_argument("--probe", default=str(ROOT / "target/release/brotli_probe.exe"))
     ap.add_argument("--out", default=str(ROOT / "target/encoder_probe"))
-    ap.add_argument("--examples", default=",".join(EXAMPLES))
+    ap.add_argument("--examples", default=",".join(sorted(EXAMPLES)))
     ap.add_argument("--checkpoints", help="DIR/<seed>/<example>/step_N.json: their final pages too")
     ap.add_argument("--step", default="200000", help="the checkpoints' step (default 200000)")
     ap.add_argument("--threads", default="1", help="pages compressed at once (default 1)")

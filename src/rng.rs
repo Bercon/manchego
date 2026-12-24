@@ -6,7 +6,8 @@ pub struct Rng {
     s: [u64; 4],
 }
 
-fn splitmix(x: &mut u64) -> u64 {
+/// The next of splitmix64's numbers.
+pub const fn splitmix(x: &mut u64) -> u64 {
     *x = x.wrapping_add(0x9e3779b97f4a7c15);
     let mut z = *x;
     z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);

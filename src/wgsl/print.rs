@@ -5,7 +5,7 @@
 
 use crate::glsl::ast::{is_stmt_choice, module_eq, Id, Module, Node, Section};
 use crate::glsl::parse::Result;
-use crate::glsl::print::{format_literal, Tokens};
+use crate::glsl::print::{difference, format_literal, sub_module, Tokens};
 use crate::wgsl::parse::parse;
 
 const PRIMARY: u8 = 100;
@@ -17,7 +17,7 @@ const REL: u8 = 50;
 const BITWISE: u8 = 40;
 const LOGICAL: u8 = 30;
 
-pub fn op_level(op: &str) -> u8 {
+fn op_level(op: &str) -> u8 {
     match op {
         "*" | "/" | "%" => MULT,
         "+" | "-" => ADD,
@@ -38,7 +38,7 @@ pub fn level(m: &Module, e: Id) -> u8 {
 }
 
 /// Can child be printed without parentheses as an operand of parent_op?
-pub fn child_ok(m: &Module, parent_op: &str, child: Id, right: bool) -> bool {
+fn child_ok(m: &Module, parent_op: &str, child: Id, right: bool) -> bool {
     let lvl = level(m, child);
     let cop = match m.node(m.active(child)) {
         Node::Binary { op, .. } => Some(*op),
@@ -56,7 +56,7 @@ pub fn child_ok(m: &Module, parent_op: &str, child: Id, right: bool) -> bool {
 }
 
 /// The length of the attributes at the start of a declaration kind (`@group(0)@binding(1)var`).
-pub fn attrs_len(kind: &str) -> usize {
+fn attrs_len(kind: &str) -> usize {
     let b = kind.as_bytes();
     let mut i = 0;
     while i < b.len() && b[i] == b'@' {
@@ -568,23 +568,6 @@ pub fn print_decls(m: &Module, decls: &[Id], section: Option<Section>) -> String
     }
     p.module(m, decls);
     p.out.into_text().text
-}
-
-fn sub_module(m: &Module, decls: &[Id]) -> Module {
-    let mut sub = Module { lang: m.lang, ..Module::default() };
-    sub.decls = decls.iter().map(|&d| sub.import(m, d)).collect();
-    sub
-}
-
-fn difference(a: &Module, b: &Module) -> String {
-    if a.decls.len() != b.decls.len() {
-        return format!(": {} declarations printed, {} read back", a.decls.len(), b.decls.len());
-    }
-    a.decls
-        .iter()
-        .zip(&b.decls)
-        .find_map(|(&x, &y)| crate::glsl::ast::tree_difference(a, x, b, y, true))
-        .map_or(String::new(), |(x, y)| format!(":\n  printed {x}\n  read    {y}"))
 }
 
 /// The minimal print, checked: it reads back as the same tree.

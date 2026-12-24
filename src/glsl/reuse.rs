@@ -1,10 +1,11 @@
 //! Dead variable reuse. `float p = e;` becomes `m = e;` (every use of p becomes m) when an
-//! earlier local or in parameter m of the same type is dead from there on. Repeated until no pair merges; each merge is checked by
-//! resolving the names again.
+//! earlier local or in parameter m of the same type is dead from there on. Repeated until no pair
+//! merges; each merge is checked by resolving the names again.
 
-use crate::glsl::ast::{children, Id, Lang, Module, Node};
+use crate::glsl::ast::{Id, Lang, Module, Node};
 use crate::glsl::effects::walk;
 use crate::glsl::resolve::{Resolver, Symbol};
+use crate::glsl::tree::{functions, lhs_root, parents_of};
 use std::collections::HashMap;
 
 pub fn reuse_dead_vars(m: &mut Module) -> usize {
@@ -23,19 +24,13 @@ fn check_binding(m: &Module, decl: Id, uses: &[Id]) {
 
 fn merge_one(m: &mut Module) -> bool {
     let r = Resolver::new(m, &m.decls).expect("reuse: resolve");
-    let functions: Vec<Vec<Symbol>> = r.functions.iter().map(|(ls, _)| ls.iter().map(|&k| r.locals[k].clone()).collect()).collect();
+    let locals: Vec<Vec<Symbol>> = r.functions.iter().map(|(ls, _)| ls.iter().map(|&k| r.locals[k].clone()).collect()).collect();
     drop(r);
-    let funcs: Vec<Id> = m.decls.iter().copied().filter(|&d| matches!(m.node(d), Node::Function { .. })).collect();
-    for (f, local_syms) in funcs.into_iter().zip(functions) {
+    for (f, local_syms) in functions(m).into_iter().zip(locals) {
         let Node::Function { body: fbody, .. } = m.node(f).clone() else { unreachable!() };
         let order = walk(m, fbody);
         let index: HashMap<Id, usize> = order.iter().enumerate().map(|(k, &n)| (n, k)).collect();
-        let mut parent: HashMap<Id, Id> = HashMap::new();
-        for &n in &order {
-            for c in children(m.node(n)) {
-                parent.insert(c, n);
-            }
-        }
+        let parent = parents_of(m, fbody);
         let span = |n: Id| -> (usize, usize) { (index[&n], index[&n] + walk(m, n).len()) };
         let ancestors = |mut n: Id| -> Vec<Id> {
             let mut out = Vec::new();
@@ -123,7 +118,7 @@ fn merge_one(m: &mut Module) -> bool {
                 // `m = (m = x) + ...` / `m = m++`: p's value may not write m itself
                 if walk(m, pinit).iter().any(|&n| match m.node(n) {
                     Node::Assign { lhs, .. } | Node::IncDec { lhs, .. } => {
-                        matches!(m.node(crate::glsl::tree::lhs_root(m, *lhs)), Node::Ident { name } if *name == mm.name)
+                        matches!(m.node(lhs_root(m, *lhs)), Node::Ident { name } if *name == mm.name)
                     }
                     _ => false,
                 }) {

@@ -162,9 +162,9 @@ pub fn symbol_bits(alphabet: usize) -> u32 {
 /// A code's description, ready to be written.
 #[derive(Clone, Debug, Default)]
 enum Form {
-    /// up to 4 symbols listed, in the order they are sent, and the tree of four
     #[default]
     None,
+    /// up to 4 symbols listed, in the order they are sent, and whether four have lengths 1, 2, 3, 3
     Simple(Vec<u16>, bool),
     /// the code length code's lengths, how many of the first are skipped, and the code lengths
     /// as its symbols with their extra bits
@@ -294,7 +294,7 @@ fn complex_bits(runs: &Runs, cost: &[u32; 18], lengths: &mut [u8; 18]) -> (u32, 
         bits += counts.iter().zip(lengths.iter()).map(|(&c, &l)| c * u32::from(l)).sum::<u32>();
     }
     let zero = |k: usize| lengths[LENGTH_ORDER[k]] == 0;
-    let skip = if zero(0) && zero(1) { if zero(2) { 3 } else { 2 } } else { 0 };
+    let skip = skipped(lengths);
     let end = if used == 1 { 18 } else { (0..18).rev().find(|&k| !zero(k)).unwrap() + 1 };
     bits += 2 + (skip..end).map(|k| LENGTH_CODE[lengths[LENGTH_ORDER[k]] as usize].0).sum::<u32>();
     (bits, skip)
@@ -568,9 +568,6 @@ fn smooth(counts: &mut [u32]) {
         return;
     }
     let len = counts.iter().rposition(|&c| c != 0).map_or(0, |e| e + 1);
-    if len == 0 {
-        return;
-    }
     let counts = &mut counts[..len];
     let least = counts.iter().copied().filter(|&c| c != 0).min().unwrap();
     if least < 4 && len - used < 6 {

@@ -112,7 +112,7 @@ opt:
     skip_passes: []
 
     # Moves the search doesn't make: decls, module_names, local_names, fields, statements,
-    # choices, operands, commas, swizzles, js_names, aliases, page, keys, short_names and
+    # choices, operands, commas, swizzles, js_names, aliases, page, keys, letters, short_names and
     # inlines (a shader local's value in place of its name); in every language, or in one with
     # glsl.kind, wgsl.kind or js.kind (js.statements: the shaders' statements still move).
     skip_moves: []
@@ -171,9 +171,10 @@ opt:
         # between them.
         candidates: 6
 
-# How hard Brotli's quality 11 searches, for the search's costs and the written file alike (the
-# fork in vendor/brotli). Stock rust-brotli is 2, 5, 100; the defaults search harder and are
-# slower per step. output.server zip packs with PPMd and doesn't read these.
+# How hard Brotli's quality 11 searches (the fork in vendor/brotli), for the streams the search and
+# the written file start from and, with search.cost brotli, for each candidate. Stock rust-brotli is
+# 2, 5, 100; the defaults search harder and are slower. output.server zip packs with PPMd and doesn't
+# read these.
 brotli:
     # The optimal parse's passes, each with costs from the one before.
     zopfli_passes: 3
@@ -235,7 +236,7 @@ search:
     # speed; through the walks' default, the result too.
     #threads: 16
 
-    # Only with cost brotli (coded always polishes wide), as the next two are.
+    # Only with cost brotli (coded always polishes wide), as mildest_ascent is.
     # The polish after the search: quick (single changes on the best walk), wide (also every
     # pair swap and relocation, on the best three walks; a few bytes smaller, but its time
     # doesn't shrink with the steps) or auto (wide from 100k steps a walk, else quick).
@@ -249,10 +250,12 @@ search:
 
     # A candidate's Brotli call stops after the first of its three parse passes when its cost,
     # predicted from its parent's, is this many bits above what the walk accepts. Faster walks;
-    # a candidate it stops is rejected, as it would almost always be anyway. 0: off.
+    # a candidate it stops is rejected, as it would almost always be anyway. 0: off. Only with cost
+    # brotli, or with output.server zip, whose PPMd coding stops so.
     early_stop: 8
 
-# Search features off by default, promising but unproven (docs/EXPERIMENTS.md).
+# Search features off by default, promising but unproven (docs/EXPERIMENTS.md). Only with
+# search.cost brotli.
 experimental:
     # Restarts within a walk: an episode ends when its best hasn't improved for this many steps,
     # and the next starts afresh (or from a strain). 0: off.
