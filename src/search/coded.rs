@@ -34,6 +34,8 @@ const POLISH_MOVES: (f64, f64) = (0.15, 0.15);
 /// The share of the walks' moves that are the best of a few renames by a guess (links::screened), where the
 /// search can change all the names.
 const SCREENED: f64 = 0.5;
+/// The share of them that rename a cluster of names (links::a_cluster).
+const CLUSTERS: f64 = 0.15;
 /// The guess, in bits, above which the polish leaves a rename out.
 const HOPELESS: i32 = 32;
 /// The windows of the page parsed again by a move that left the page as it was.
@@ -75,6 +77,10 @@ fn follow_cost(state: &mut SearchState, data: Vec<u8>, key: PageKey) -> usize {
 
 impl CostFn for CodedCost {
     fn propose(&self, state: &mut SearchState, rand: &mut Rng) -> Option<MoveKind> {
+        if state.given && rand.f64() < CLUSTERS {
+            let spots = links::spots(&self.page, state)?;
+            return links::a_cluster(state, &spots, rand).then_some(MoveKind::Clusters);
+        }
         if !state.given || rand.f64() >= SCREENED * state.free_names() {
             return None;
         }

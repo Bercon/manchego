@@ -77,6 +77,8 @@ pub enum MoveKind {
     Letters,
     /// a name that takes one of the page's copies further (links::past_a_copy)
     Copies,
+    /// the names one copies from the other get another name together (links::a_cluster)
+    Clusters,
 }
 
 /// The letter swaps (SearchState::letter_swaps) a polish tries.
@@ -156,7 +158,7 @@ impl MoveKind {
         }
     }
 
-    pub const COUNT: usize = 16;
+    pub const COUNT: usize = 17;
     pub const ALL: [MoveKind; MoveKind::COUNT] = [
         MoveKind::Decls,
         MoveKind::ModuleNames,
@@ -174,13 +176,14 @@ impl MoveKind {
         MoveKind::Release,
         MoveKind::Letters,
         MoveKind::Copies,
+        MoveKind::Clusters,
     ];
 
     /// The name in the move statistics.
     pub fn name(self) -> &'static str {
         [
             "decls", "module names", "local names", "fields", "statements", "choices", "operands", "commas", "field set", "js names", "alias key",
-            "page groups", "object keys", "short names", "letters", "copies",
+            "page groups", "object keys", "short names", "letters", "copies", "clusters",
         ][self as usize]
     }
 
@@ -188,7 +191,7 @@ impl MoveKind {
     pub fn key(self) -> &'static str {
         [
             "decls", "module_names", "local_names", "fields", "statements", "choices", "operands", "commas", "swizzles", "js_names", "aliases", "page", "keys",
-            "short_names", "letters", "copies",
+            "short_names", "letters", "copies", "clusters",
         ][self as usize]
     }
 
@@ -220,11 +223,11 @@ impl MoveKind {
         use MoveKind::*;
         match lang {
             SiteLang::Shader => match self {
-                Decls | ModuleNames | LocalNames | Fields | Statements | Choices | Operands | FieldSet | Release | Letters | Copies => true,
+                Decls | ModuleNames | LocalNames | Fields | Statements | Choices | Operands | FieldSet | Release | Letters | Copies | Clusters => true,
                 Commas => !wgsl,
                 JsNames | Alias | Page | Keys => false,
             },
-            SiteLang::Js => matches!(self, Decls | LocalNames | Statements | Choices | Operands | Commas | Keys | JsNames | Release | Copies),
+            SiteLang::Js => matches!(self, Decls | LocalNames | Statements | Choices | Operands | Commas | Keys | JsNames | Release | Copies | Clusters),
         }
     }
 
@@ -233,7 +236,7 @@ impl MoveKind {
         // operands: 0 (the random search did worse with them); the polish flips them
         // release: none here; its share of the moves is SearchState::release (pick_kind)
         // letters: SearchState::letter_moves (pick_kind)
-        [0.15, 0.35, 0.25, 0.05, 0.2, 0.1, 0.0, 0.03, 0.01, 0.25, 0.02, 0.15, 0.1, 0.0, 0.0, 0.0][self as usize]
+        [0.15, 0.35, 0.25, 0.05, 0.2, 0.1, 0.0, 0.03, 0.01, 0.25, 0.02, 0.15, 0.1, 0.0, 0.0, 0.0, 0.0][self as usize]
     }
 }
 
@@ -1141,8 +1144,8 @@ impl SearchState {
     pub fn pick_kind(&self, rand: &mut Rng) -> Option<MoveKind> {
         let mut options: Vec<(f64, MoveKind)> = MoveKind::ALL
             .into_iter()
-            // (Copies: the coded cost's own, CostFn::propose)
-            .filter(|&k| !matches!(k, MoveKind::Release | MoveKind::Copies))
+            // (Copies and Clusters: the coded cost's own, CostFn::propose)
+            .filter(|&k| !matches!(k, MoveKind::Release | MoveKind::Copies | MoveKind::Clusters))
             .map(|k| (if k == MoveKind::Letters { self.letter_moves } else { k.weight() }, k))
             .filter(|&(w, k)| self.enabled(k) && self.has_moves(k) && !(k == MoveKind::Operands && w == 0.0))
             .collect();
@@ -1232,7 +1235,7 @@ impl SearchState {
             }
             MoveKind::JsNames => self.swap_js_names(rand),
             MoveKind::Alias => self.alias = (self.alias + rand.range(1, self.alias_choices)) % self.alias_choices,
-            MoveKind::Page | MoveKind::Keys | MoveKind::Copies => {}
+            MoveKind::Page | MoveKind::Keys | MoveKind::Copies | MoveKind::Clusters => {}
             MoveKind::Release => self.toggle_release(rand),
             MoveKind::Letters => {
                 let moves = self.letter_swaps();

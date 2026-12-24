@@ -141,7 +141,6 @@ fn pair(data: &[u8], spots: &Spots, (p, q): (usize, usize), ends: bool, rand: &m
     }
 }
 
-#[cfg(test)]
 impl SearchState {
     fn text_of(&self, who: Named) -> &str {
         match who {
@@ -150,6 +149,74 @@ impl SearchState {
         }
     }
 
+}
+
+/// The names that are one because copies of at least `least` bytes have them: `who` and those it is copied
+/// from or to, and so on.
+fn cluster(coded: &Coded, spots: &Spots, who: Named, least: u32) -> Vec<Named> {
+    let mut links: HashMap<Named, Vec<Named>> = HashMap::new();
+    for c in coded.coding.copies.iter().filter(|c| c.distance != 0 && c.len >= least) {
+        let from = spots.at.partition_point(|s| s.0 < c.at);
+        for &(at, len, x) in spots.at[from..].iter().take_while(|s| s.0 + s.1 <= c.end()) {
+            if let Some((_, l, y)) = spots.starting((at - c.distance) as usize)
+                && l == len
+                && x != y
+            {
+                links.entry(x).or_default().push(y);
+                links.entry(y).or_default().push(x);
+            }
+        }
+    }
+    let mut out = vec![who];
+    let mut k = 0;
+    while let Some(x) = out.get(k) {
+        for y in links.get(x).into_iter().flatten() {
+            if !out.contains(y) {
+                out.push(*y);
+            }
+        }
+        k += 1;
+    }
+    out
+}
+
+impl SearchState {
+    /// Gives a name to all of a cluster, as far as they can have it; whether the first can.
+    fn give_all(&mut self, cluster: &[Named], name: &str) -> bool {
+        let Some((&first, rest)) = cluster.split_first() else { return false };
+        if !self.give_text(first, name) {
+            return false;
+        }
+        for &x in rest {
+            if self.text_of(x) != name {
+                self.give_text(x, name);
+            }
+        }
+        true
+    }
+}
+
+/// The lengths of the copies that make a cluster, at random: the shorter, the more names it has.
+fn least_copy(rand: &mut Rng) -> u32 {
+    [4, 6, 9, 13, 20, 40][rand.below(6)]
+}
+
+/// A random name and those it is linked with by copies get another name: another one's of the same page.
+pub fn a_cluster(state: &mut SearchState, spots: &Spots, rand: &mut Rng) -> bool {
+    let Some(coded) = state.coded.clone() else { return false };
+    let any = |rand: &mut Rng| spots.at[rand.below(spots.at.len())];
+    for _ in 0..8 {
+        let who = any(rand).2;
+        let name = if rand.below(3) == 0 { js_short_names()[rand.below(52)].clone() } else { state.text_of(any(rand).2).to_string() };
+        if state.text_of(who) == name {
+            continue;
+        }
+        let c = cluster(&coded, spots, who, least_copy(rand));
+        if c.len() > 1 && state.give_all(&c, &name) {
+            return true;
+        }
+    }
+    false
 }
 
 /// A rename that takes a random copy of the page's coding further, at its end or its start.
@@ -540,6 +607,25 @@ mod tests {
             let sum = |t: &[(i32, isize)]| t.iter().map(|t| t.1).sum::<isize>();
             let (low, high) = (sum(&tried[..quarter]), sum(&tried[tried.len() - quarter..]));
             assert!(quarter > 20 && 2 * low < high, "{example}: {low} bits and {high} of {quarter} renames each");
+        }
+    }
+
+    /// A cluster gets one name, and the page stays valid.
+    #[test]
+    fn clusters_are_renamed_together() {
+        let (page, state) = start("highway_4k");
+        let spots = spots(&page, &state).unwrap();
+        let coded = state.coded.clone().unwrap();
+        let mut rand = Rng::new(5);
+        for _ in 0..100 {
+            let who = spots.at[rand.below(spots.at.len())].2;
+            let all = cluster(&coded, &spots, who, 6);
+            assert!(all[0] == who && (1..all.len()).all(|k| !all[..k].contains(&all[k])));
+            let mut child = state.clone();
+            if a_cluster(&mut child, &spots, &mut rand) {
+                child.verify().unwrap();
+                crate::js::check_names(child.script.as_ref().unwrap(), &child.js_names).unwrap();
+            }
         }
     }
 }
