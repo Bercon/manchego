@@ -192,6 +192,9 @@ pub struct SearchSetup {
     choices: Vec<Aliases>,
     pub(crate) cost: Arc<PageCost>,
     pub start: SearchState,
+    /// the start with its local names grouped the other ways, which some of the first walks take
+    /// (search::coded)
+    others: Vec<SearchState>,
 }
 
 impl SearchSetup {
@@ -255,6 +258,7 @@ pub fn setup_search(mut state: SearchState, src: &page::PageSources, rename: boo
         cost.cache = None;
     }
     let cost = Arc::new(cost);
+    let mut others = Vec::new();
     // the locals named by source name across functions, or each function's on its own:
     // whichever starts smaller (hand-written names are roles; machine-made ones may not be)
     // (clone_names: and the locals grouped by where the code repeats, search::clones)
@@ -275,9 +279,10 @@ pub fn setup_search(mut state: SearchState, src: &page::PageSources, rename: boo
         let best = (0..starts.len()).min_by_key(|&i| costs[i]).unwrap();
         let line: Vec<String> = starts.iter().zip(&costs).map(|((how, _), c)| format!("{c} {how}")).collect();
         crate::note!("Local names: {}", line.join(", "));
-        state = starts.swap_remove(best).1;
+        state = starts.remove(best).1;
+        others = starts.into_iter().map(|s| s.1).filter(|s| s.local_groups != state.local_groups).collect();
     }
-    Ok(SearchSetup { choices, cost, start: state })
+    Ok(SearchSetup { choices, cost, start: state, others })
 }
 
 /// How many of the best walks the wide polish polishes: the smallest after its polish wins.
@@ -325,10 +330,13 @@ pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o:
     // the walks' starts: the setup's start, or a checkpoint's walks (each checked to cost what
     // it cost when saved)
     let mut state = state;
-    if o.resume.is_none() {
-        let before = search_cost.cost(&mut state);
-        let after = crate::search::polish::consistent_start(&mut state, search_cost.as_ref(), o.search.threads);
+    let consistent = |state: &mut SearchState| {
+        let before = search_cost.cost(state);
+        let after = crate::search::polish::consistent_start(state, search_cost.as_ref(), o.search.threads);
         crate::note!("Consistent start: {} to {} bytes", before.div_ceil(unit), after.div_ceil(unit));
+    };
+    if o.resume.is_none() {
+        consistent(&mut state);
     }
     let mut starts = vec![state];
     let mut base_step = 0;
@@ -358,6 +366,12 @@ pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o:
     // (a page too long for a coding of ours is nowhere near an intro's)
     let zip = compress::bootstrap_in_use() == compress::Bootstrap::Zip;
     if zip || o.cost == SearchCost::Coded && starts.iter().all(|s| cost.page(&mut s.clone()).len() <= crate::recode::LONGEST) {
+        let best = (0..starts.len()).min_by_key(|&k| cost.cost(&mut starts[k].clone())).unwrap();
+        starts = vec![starts.swap_remove(best)];
+        if !zip && o.resume.is_none() {
+            starts.extend(setup.others.clone());
+            starts[1..].iter_mut().for_each(consistent);
+        }
         return coded_search(setup, starts, base_step, &search_cost, &so, o);
     }
     let (mut runs, w) = if o.polish_only {
@@ -471,10 +485,9 @@ pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o:
     Ok((state, searched))
 }
 
-/// The search at the final coding (search.cost coded) from the best of `starts`, and what it found.
+/// The search at the final coding (search.cost coded) from `starts`, and what it found.
 fn coded_search(setup: &SearchSetup, starts: Vec<SearchState>, base_step: usize, cost: &Arc<PageCost>, so: &SearchOptions, o: &Options) -> Result<(SearchState, Searched)> {
-    let start = starts.into_iter().min_by_key(|s| cost.cost(&mut s.clone())).unwrap();
-    let (mut run, coding) = crate::search::coded::search(start, cost.clone(), so, o.polish_only);
+    let (mut run, coding) = crate::search::coded::search(starts, cost.clone(), so, o.polish_only);
     write_checkpoints(setup, std::slice::from_ref(&run), base_step, so, o)?;
     if o.walk_costs {
         println!("Walk costs (bits): {}", run.best_cost);
