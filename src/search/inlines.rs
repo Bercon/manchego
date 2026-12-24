@@ -181,7 +181,7 @@ impl SearchState {
     }
 
     /// Whether use `u` of link `k` prints the value.
-    fn prints_value(&self, k: usize, u: usize) -> bool {
+    pub(crate) fn prints_value(&self, k: usize, u: usize) -> bool {
         let u = &self.a.links[k].uses[u];
         matches!(self.module.node(u.choice), Node::Choice { options, .. } if options[0] == u.value)
     }

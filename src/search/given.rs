@@ -208,7 +208,7 @@ impl SearchState {
     }
 
     /// Whether the hole is a local's that isn't declared now (inlines.rs): its name is free to take.
-    fn is_gone(&self, hole: usize) -> bool {
+    pub(crate) fn is_gone(&self, hole: usize) -> bool {
         let (h, a) = (&self.a.holes, &self.a);
         !a.links.is_empty() && (h.local(0)..h.field(0)).contains(&hole) && self.module.gone(a.locals[hole - h.local(0)].decl())
     }
