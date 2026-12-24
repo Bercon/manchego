@@ -40,6 +40,11 @@ pub trait CostFn: Send + Sync {
         let _ = (state, rand);
         None
     }
+    /// Whether a move made on `parent`, the state last costed, is too bad to be worth costing.
+    fn hopeless(&self, parent: &SearchState, child: &SearchState) -> bool {
+        let _ = (parent, child);
+        false
+    }
     /// The early stop's margin in bits (search.early_stop; 0: off, as for costs without it).
     fn stop_margin(&self) -> usize {
         0

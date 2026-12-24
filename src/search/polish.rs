@@ -231,6 +231,7 @@ fn descend_last(state: &mut SearchState, cost: &dyn CostFn, threads: usize, wide
         let costs = par_map(&ms, threads, |mv| {
             let mut s = base.clone();
             match try_apply(&mut s, mv.clone()) {
+                Some(_) if cost.hopeless(base, &s) => usize::MAX,
                 Some(_) => crate::search::with_stop_bound(stop, || cost.cost(&mut s)),
                 None => usize::MAX,
             }

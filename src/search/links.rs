@@ -6,7 +6,8 @@
 use crate::js::js_short_names;
 use crate::recode::Coded;
 use crate::rng::Rng;
-use crate::search::state::SearchState;
+use crate::search::names::AS_WRITTEN;
+use crate::search::state::{MoveKind, SearchState};
 use crate::search::PageCost;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -176,6 +177,266 @@ fn broken(data: &[u8], spots: &Spots, c: &crate::recode::Copy, start: bool, rand
     (p < data.len() && q > 0).then(|| pair(data, spots, (p, q), start, rand)).flatten()
 }
 
+/// The most bytes looked at past a name that would take a copy further.
+const MOST_ALIKE: usize = 48;
+
+/// What it saves when a copy goes on past a name: `more` bytes are alike after it, and the next copy is that
+/// far off (None: this side of the name's end) and ends that far.
+fn saved(more: u32, next: Option<(Option<u32>, u32)>) -> i32 {
+    let literals = |n: u32| LITERAL + (n as i32) * LITERAL;
+    let all = LITERAL + COMMAND;
+    match next {
+        Some((None, _)) => 0,
+        Some((_, end)) if end <= more => all,
+        Some((Some(gap), _)) => literals(gap.min(more)).min(all),
+        None => literals(more).min(all),
+    }
+}
+
+/// The names of a state: the holes', the script's.
+pub type Names<'n> = (&'n [u32], &'n [usize]);
+
+/// What a page's coding says of its names, to guess what a rename would cost by.
+pub struct Ties {
+    coded: Arc<Coded>,
+    spots: Arc<Spots>,
+    /// per name (holes, then variables) its spots
+    uses: Lists,
+    holes: usize,
+    /// per spot the tree it is said with if it is a literal
+    trees: Vec<Option<u8>>,
+    /// per tree what its bytes cost (Coded::literal_costs)
+    costs: Vec<[u32; 256]>,
+    /// pairs of spots, and what it costs when a copy of one from the other breaks, or saves when it no
+    /// longer does, in 1/16 bit
+    pairs: Vec<(u32, u32, i32)>,
+    /// per spot its pairs
+    of: Lists,
+}
+
+/// Lists of numbers, one after another.
+struct Lists {
+    from: Vec<u32>,
+    all: Vec<u32>,
+}
+
+impl Lists {
+    /// `n` lists of these: (list, number), in their order.
+    fn new(n: usize, of: impl Iterator<Item = (usize, u32)> + Clone) -> Lists {
+        let mut from = vec![0u32; n + 1];
+        of.clone().for_each(|(k, _)| from[k + 1] += 1);
+        (1..=n).for_each(|k| from[k] += from[k - 1]);
+        let mut next = from.clone();
+        let mut all = vec![0; from[n] as usize];
+        for (k, x) in of {
+            all[next[k] as usize] = x;
+            next[k] += 1;
+        }
+        Lists { from, all }
+    }
+    fn of(&self, k: usize) -> &[u32] {
+        &self.all[self.from[k] as usize..self.from[k + 1] as usize]
+    }
+}
+
+/// What a copy more costs, and a literal, in 1/16 bit: about what they are in the examples.
+const COMMAND: i32 = 10 * 16;
+const LITERAL: i32 = 5 * 16;
+
+impl Ties {
+    fn index(&self, who: Named) -> usize {
+        match who {
+            Named::Hole(h) => h,
+            Named::Var(v) => self.holes + v,
+        }
+    }
+
+    pub fn new(cost: &PageCost, state: &SearchState, costs: Vec<[u32; 256]>) -> Option<Ties> {
+        let coded = state.coded.clone()?;
+        let spots = Arc::new(Spots::new(cost, state, &coded.data)?);
+        let holes = state.names.len();
+        let (at, n) = (&spots.at[..], spots.at.len());
+        let data = &coded.data[..];
+        let copies = &coded.coding.copies;
+        // per place of the page the spot that starts there, and the one that ends there
+        const NONE: u32 = u32::MAX;
+        let (mut starts, mut ends) = (vec![NONE; data.len() + 1], vec![NONE; data.len() + 1]);
+        for (k, s) in at.iter().enumerate() {
+            starts[s.0 as usize] = k as u32;
+            ends[(s.0 + s.1) as usize] = k as u32;
+        }
+        let of = |places: &[u32], p: u32| places.get(p as usize).copied().filter(|&k| k != NONE);
+        let mut trees = vec![None; n];
+        let mut pairs: Vec<(u32, u32, i32)> = Vec::with_capacity(n);
+        let mut k = 0;
+        for (i, c) in copies.iter().enumerate() {
+            // the literals in front of it
+            while k < n && at[k].0 < c.at {
+                trees[k] = Some(k);
+                k += 1;
+            }
+            // inside: a break leaves two copies with a literal between them, or literals for a short part
+            while k < n && at[k].0 < c.end() {
+                let s = at[k];
+                if c.distance != 0
+                    && s.0 + s.1 <= c.end()
+                    && let Some(y) = of(&starts, s.0 - c.distance)
+                {
+                    let short = (s.0 - c.at).min(c.end() - s.0 - s.1) as i32;
+                    pairs.push((k as u32, y, LITERAL + COMMAND.min(short * LITERAL)));
+                }
+                k += 1;
+            }
+            if c.distance == 0 {
+                continue;
+            }
+            // past it: the literals after the name up to where they differ again, or the next copy whole
+            if let Some(x) = of(&starts, c.end())
+                && let Some(y) = of(&starts, c.end() - c.distance)
+            {
+                let end = |k: u32| (at[k as usize].0 + at[k as usize].1) as usize;
+                let from = end(x) as u32;
+                let more = data[end(x)..].iter().zip(&data[end(y)..]).take(MOST_ALIKE).take_while(|(x, y)| x == y).count() as u32;
+                pairs.push((x, y, saved(more, copies.get(i + 1).map(|n| (n.at.checked_sub(from), n.end() - from.min(n.end()))))));
+            }
+            // and in front of it
+            if let Some(x) = of(&ends, c.at)
+                && c.at > c.distance
+                && let Some(y) = of(&ends, c.at - c.distance)
+            {
+                let (to, other) = (at[x as usize].0, at[y as usize].0);
+                let more = data[..to as usize].iter().rev().zip(data[..other as usize].iter().rev()).take(MOST_ALIKE).take_while(|(x, y)| x == y).count() as u32;
+                pairs.push((x, y, saved(more, i.checked_sub(1).map(|k| (to.checked_sub(copies[k].end()), to - copies[k].at.min(to))))));
+            }
+        }
+        (k..n).for_each(|k| trees[k] = Some(k));
+        let tree = |k: usize| {
+            let p = at[k].0;
+            (at[k].1 == 1 && p >= 2).then(|| coded.literal_tree(p, [data[p as usize - 2], data[p as usize - 1]]))
+        };
+        let trees = trees.into_iter().map(|k| k.and_then(tree)).collect();
+        let who = |w: Named| match w {
+            Named::Hole(h) => h,
+            Named::Var(v) => holes + v,
+        };
+        let uses = Lists::new(holes + state.js_names.len(), at.iter().enumerate().map(|(k, s)| (who(s.2), k as u32)));
+        let of = Lists::new(n, pairs.iter().enumerate().flat_map(|(k, p)| [(p.0 as usize, k as u32), (p.1 as usize, k as u32)]));
+        Some(Ties { coded, spots, uses, holes, trees, costs, pairs, of })
+    }
+
+    /// What this page is guessed to cost more with the names of `child` in place of `parent`'s, in 1/16 bit: its
+    /// literals', and the copies' that break or no longer do. None where none of those change.
+    pub fn guess(&self, parent: Names, child: &SearchState) -> Option<i32> {
+        // (apart, as they may cancel out)
+        let mut out = [0; 3];
+        let changed = |i: usize| if i < self.holes { parent.0[i] != child.names[i] } else { parent.1[i - self.holes] != child.js_names[i - self.holes] };
+        let h = &child.a.holes;
+        let text = |who: Named, names: &[u32], js: &[usize]| match who {
+            Named::Hole(i) if names[i] == AS_WRITTEN => h.written[i].as_str(),
+            Named::Hole(i) => h.short_name(names[i]),
+            Named::Var(v) => js_short_names()[js[v]].as_str(),
+        };
+        let before = |who: Named| -> &str { text(who, parent.0, parent.1) };
+        let after = |who: Named| -> &str { text(who, &child.names, &child.js_names) };
+        for i in (0..self.uses.from.len() - 1).filter(|&i| changed(i)) {
+            let me = if i < self.holes { Named::Hole(i) } else { Named::Var(i - self.holes) };
+            let (was, is) = (before(me), after(me));
+            for &x in self.uses.of(i) {
+                if let Some(tree) = self.trees[x as usize] {
+                    let costs = &self.costs[tree as usize];
+                    let of = |t: &str| t.bytes().map(|b| costs[b as usize] as i32).sum::<i32>();
+                    out[0] += of(is) - of(was);
+                }
+                for &p in self.of.of(x as usize) {
+                    let (a, b, by) = self.pairs[p as usize];
+                    let y = if a == x { b } else { a };
+                    let other = self.spots.at[y as usize].2;
+                    // (a pair of two changed names once)
+                    if y < x && changed(self.index(other)) {
+                        continue;
+                    }
+                    match (was == before(other), is == after(other)) {
+                        (true, false) => out[1] += by,
+                        (false, true) => out[2] -= by,
+                        _ => {}
+                    }
+                }
+            }
+        }
+        (out != [0; 3]).then(|| out.iter().sum())
+    }
+}
+
+std::thread_local! {
+    /// the ties of the last page and coding this thread made a rename for
+    static TIES: RefCell<Option<Arc<Ties>>> = const { RefCell::new(None) };
+}
+
+/// The ties of the state's page and coding.
+pub fn ties(cost: &PageCost, state: &SearchState) -> Option<Arc<Ties>> {
+    let coded = state.coded.as_ref()?;
+    TIES.with_borrow_mut(|last| {
+        // (the coding held here is no other's)
+        if last.as_ref().is_none_or(|t| !Arc::ptr_eq(&t.coded, coded)) {
+            *last = Ties::new(cost, state, crate::search::coded::literal_costs(coded)).map(Arc::new);
+        }
+        last.clone()
+    })
+}
+
+/// The renames drawn for one to be costed.
+const DRAWS: usize = 32;
+/// How much the draw of the best one is by chance, in bits: the temperature their guesses are drawn at.
+const CHANCE: f64 = 2.0;
+/// What a rename that nothing is known of is taken to cost, in bits: most of them trade two names that cost
+/// the same, and half of the walks' steps would go into those.
+const UNKNOWN: f64 = 4.0;
+
+/// One of a few random renames, by their guesses most likely one of the cheapest, made: its kind.
+pub fn screened(state: &mut SearchState, ties: &Ties, rand: &mut Rng) -> Option<MoveKind> {
+    let was = (state.names.clone(), state.js_names.clone());
+    let parent = (&was.0[..], &was.1[..]);
+    let mut best: Option<(f64, MoveKind, Vec<u32>, Vec<usize>)> = None;
+    for _ in 0..DRAWS {
+        let kind = state.a_rename(&ties.spots, rand);
+        if state.names != was.0 || state.js_names != was.1 {
+            let guess = ties.guess(parent, state).map_or(UNKNOWN, |g| f64::from(g) / 16.0);
+            let cost = guess + CHANCE * (-rand.f64().max(1e-300).ln()).max(1e-300).ln();
+            if best.as_ref().is_none_or(|b| cost < b.0) {
+                best = Some((cost, kind, state.names.clone(), state.js_names.clone()));
+            }
+            state.names.copy_from_slice(&was.0);
+            state.js_names.copy_from_slice(&was.1);
+        }
+    }
+    let (_, kind, names, js_names) = best?;
+    (state.names, state.js_names) = (names, js_names);
+    Some(kind)
+}
+
+impl SearchState {
+    /// A random rename, for `screened`: its kind.
+    fn a_rename(&mut self, spots: &Spots, rand: &mut Rng) -> MoveKind {
+        match rand.below(8) {
+            0..=2 => {
+                past_a_copy(self, spots, rand);
+                MoveKind::Copies
+            }
+            3 if self.letter_moves > 0.0 => {
+                let n = self.a.holes.singles.len();
+                self.trade_letters(rand.below(n), rand.below(n));
+                MoveKind::Letters
+            }
+            _ => {
+                let k = rand.below(self.names.len() + self.js_names.len());
+                let kind = if k < self.names.len() { self.kind_of(k) } else { MoveKind::JsNames };
+                if kind == MoveKind::JsNames { self.apply_move(kind, rand) } else { self.give_one(kind, rand) }
+                kind
+            }
+        }
+    }
+}
+
 /// Of the copies' ends, those at a name: (copies, their ends and starts at two words that differ, those
 /// of these the search can make one word).
 pub fn at_names(coded: &Coded, spots: &Spots) -> (usize, usize, usize) {
@@ -246,6 +507,39 @@ mod tests {
                 }
             }
             assert!(made > 100, "{example}: {made}");
+        }
+    }
+
+    /// Of random renames those guessed the cheapest quarter cost less than half of what the dearest do; the one
+    /// drawn is valid.
+    #[test]
+    fn renames_cost_about_what_is_guessed() {
+        for example in ["kornell_box", "fluid_dynamics_101", "highway_4k"] {
+            let (page, state) = start(example);
+            let cost = CodedCost { page: page.clone() };
+            let ties = ties(&page, &state).unwrap();
+            let was = (&state.names[..], &state.js_names[..]);
+            let now = cost.cost(&mut state.clone()) as isize;
+            let mut rand = Rng::new(5);
+            let mut tried: Vec<(i32, isize)> = Vec::new();
+            for step in 0..300 {
+                let mut child = state.clone();
+                if step % 10 == 0 {
+                    assert!(screened(&mut child, &ties, &mut rand).is_some());
+                    child.verify().unwrap_or_else(|e| panic!("{example}: step {step}: {e}"));
+                    crate::js::check_names(child.script.as_ref().unwrap(), &child.js_names).unwrap_or_else(|e| panic!("{example}: step {step}: {e}"));
+                    continue;
+                }
+                child.apply_move([MoveKind::ModuleNames, MoveKind::LocalNames, MoveKind::JsNames][rand.below(3)], &mut rand);
+                if let Some(guess) = ties.guess(was, &child) {
+                    tried.push((guess, cost.cost(&mut child) as isize - now));
+                }
+            }
+            tried.sort_unstable();
+            let quarter = tried.len() / 4;
+            let sum = |t: &[(i32, isize)]| t.iter().map(|t| t.1).sum::<isize>();
+            let (low, high) = (sum(&tried[..quarter]), sum(&tried[tried.len() - quarter..]));
+            assert!(quarter > 20 && 2 * low < high, "{example}: {low} bits and {high} of {quarter} renames each");
         }
     }
 }

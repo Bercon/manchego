@@ -31,8 +31,11 @@ const ENDLESS_STEPS: usize = 5_000;
 const HEAT: (f64, f64) = (8.0, 0.5);
 /// The share of the walks' moves drawn from the polish's: its single changes, its wide moves.
 const POLISH_MOVES: (f64, f64) = (0.15, 0.15);
-/// The share of the walks' moves that are names the page's copies ask for (links.rs).
-const COPIES: f64 = 0.1;
+/// The share of the walks' moves that are the best of a few renames by a guess (links::screened), where the
+/// search can change all the names.
+const SCREENED: f64 = 0.5;
+/// The guess, in bits, above which the polish leaves a rename out.
+const HOPELESS: i32 = 32;
 /// The windows of the page parsed again by a move that left the page as it was.
 const REFINE: usize = 10;
 
@@ -53,6 +56,11 @@ pub fn set_candidate_seed(seed: u64) {
     CANDIDATE_SEED.with(|s| s.set(seed));
 }
 
+/// What the literals of a coding cost (Coded::literal_costs).
+pub fn literal_costs(coded: &Coded) -> Vec<[u32; 256]> {
+    FOLLOWER.with_borrow_mut(|f| coded.literal_costs(f).to_vec())
+}
+
 /// The cost of `state` whose page is `data`, by its parent's coding (the state's) carried over.
 fn follow_cost(state: &mut SearchState, data: Vec<u8>, key: PageKey) -> usize {
     state.page_key = Some(key);
@@ -67,11 +75,15 @@ fn follow_cost(state: &mut SearchState, data: Vec<u8>, key: PageKey) -> usize {
 
 impl CostFn for CodedCost {
     fn propose(&self, state: &mut SearchState, rand: &mut Rng) -> Option<MoveKind> {
-        if !state.given || rand.f64() >= COPIES {
+        if !state.given || rand.f64() >= SCREENED * state.free_names() {
             return None;
         }
-        let spots = links::spots(&self.page, state)?;
-        links::past_a_copy(state, &spots, rand).then_some(MoveKind::Copies)
+        let ties = links::ties(&self.page, state)?;
+        links::screened(state, &ties, rand)
+    }
+    fn hopeless(&self, parent: &SearchState, child: &SearchState) -> bool {
+        (parent.names != child.names || parent.js_names != child.js_names)
+            && links::ties(&self.page, parent).and_then(|t| t.guess((&parent.names, &parent.js_names), child)).is_some_and(|g| g > HOPELESS * 16)
     }
     fn cost(&self, state: &mut SearchState) -> usize {
         let data = self.page.page(state);

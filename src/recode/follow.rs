@@ -419,6 +419,18 @@ impl Coded {
         })
     }
 
+    /// The tree a literal after these two bytes is said with at a place of the page.
+    pub fn literal_tree(&self, p: u32, before: [u8; 2]) -> u8 {
+        let blocks = &self.coding.literal_blocks;
+        let t = blocks[blocks.partition_point(|x| x.0 <= p).max(1) - 1].1 as usize;
+        self.coding.literal_map[t * 64 + super::context(self.coding.modes[t], before[1], before[0]) as usize]
+    }
+
+    /// Per tree what each byte costs as a literal, in 1/16 bit.
+    pub fn literal_costs(&self, f: &mut Follower) -> &[[u32; 256]] {
+        self.costs(&mut f.work).literals()
+    }
+
     /// The bits of the smallest codes for it, and its stream.
     pub fn stream(&self) -> (u32, Vec<u8>) {
         let page = Page::with_modes(self.data.clone(), &self.coding.modes);

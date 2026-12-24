@@ -178,6 +178,19 @@ impl SearchState {
         }
     }
 
+    /// The kind of the moves that change a hole's name.
+    pub(crate) fn kind_of(&self, hole: usize) -> MoveKind {
+        let h = &self.a.holes;
+        if hole < h.local(0) { MoveKind::ModuleNames } else if hole < h.field(0) { MoveKind::LocalNames } else { MoveKind::Fields }
+    }
+
+    /// The share of the names, the script's too, that the search can change.
+    pub(crate) fn free_names(&mut self) -> f64 {
+        let fixed = self.fixed_names();
+        let free = (0..self.names.len()).filter(|&hole| !self.holds(&fixed, hole)).count() + (0..self.js_names.len()).filter(|&v| !self.js_fixed(v)).count();
+        free as f64 / (self.names.len() + self.js_names.len()).max(1) as f64
+    }
+
     /// Whether the author fixed the name the hole has.
     fn holds(&self, fixed: &Fixed, hole: usize) -> bool {
         self.names[hole] == AS_WRITTEN || fixed.keeps(hole, self.names[hole])

@@ -162,6 +162,11 @@ pub struct Costs {
 const DISTANCES: usize = 16 + (15 << 3) + (48 << 3);
 
 impl Costs {
+    /// What the literals cost, per tree.
+    pub fn literals(&self) -> &[[u32; 256]] {
+        &self.literals
+    }
+
     /// The costs from the code lengths, each off by up to `noise.0` bits at random (by
     /// `noise.1`); a symbol not in use yet is taken as 12 bits, if `own` doesn't say otherwise.
     pub fn set(&mut self, c: &Coding, lengths: &Lengths, noise: (u32, u64), own: Option<&Own>) {
