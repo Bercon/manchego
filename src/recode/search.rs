@@ -531,13 +531,20 @@ pub fn another(page: &Page, from: &Coding, m: &mut Meter, limit: u32, wanted: im
     let mut now = State::new(page, from.clone(), &mut w);
     // (the state's bits are those of the quick codes, a little more than the stream's)
     let limit = limit.max(now.bits);
+    let first = now.clone();
     for _ in 0..TRIES {
         let (changed, margin) = if moves.rand.below(WINDOWS) == 0 { (moves.window(&now, &mut window, &mut edit), MARGIN.1) } else { (moves.parse(&now.c.copies, &mut edit), MARGIN.0) };
-        if changed && now.try_edit(page, &edit, margin, &mut w, |bits| bits <= limit) && close.bits(page, &now.c) <= most {
-            let stream = m.stream(page, &now.c);
-            if wanted(&stream) {
-                return Some(stream);
-            }
+        if !(changed && now.try_edit(page, &edit, margin, &mut w, |bits| bits <= limit)) {
+            continue;
+        }
+        if close.bits(page, &now.c) > most {
+            // the quick codes don't show it, and from here few changes lead back
+            now.clone_from(&first);
+            continue;
+        }
+        let stream = m.stream(page, &now.c);
+        if wanted(&stream) {
+            return Some(stream);
         }
     }
     None
