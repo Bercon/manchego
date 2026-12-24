@@ -15,6 +15,11 @@
 
 #![allow(clippy::field_reassign_with_default, clippy::type_complexity)]
 
+/// The program's allocator (main.rs): with the system's, builds at once wait for each other's memory.
+#[cfg(all(test, feature = "mimalloc"))]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 pub mod api;
 pub mod build;
 pub mod compress;

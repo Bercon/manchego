@@ -7,6 +7,11 @@ use manchego::project::Project;
 use manchego::search::optimizer::Options as SearchOptions;
 use std::path::PathBuf;
 
+/// The program's allocator (main.rs): with the system's, builds at once wait for each other's memory.
+#[cfg(feature = "mimalloc")]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn zip_build(example: &str, o: &Options, overrides: &[(&str, &str)]) -> Output {
     set_bootstrap(Bootstrap::Zip);
     let mut all = vec![("output.server".to_string(), "zip".to_string())];

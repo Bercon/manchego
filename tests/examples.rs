@@ -7,6 +7,11 @@ use manchego::project::{Project, SearchCost};
 use manchego::search::optimizer::Options as SearchOptions;
 use std::path::PathBuf;
 
+/// The program's allocator (main.rs): with the system's, builds at once wait for each other's memory.
+#[cfg(feature = "mimalloc")]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
