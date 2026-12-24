@@ -57,6 +57,11 @@ const HOLD: usize = 500;
 const TRIALS: usize = 2_000;
 const TRIAL: usize = 1_000;
 
+/// One step in this many also tries to do without a symbol used so many times or fewer.
+const RARE: (usize, u32) = (100, 3);
+/// It is given up once the bits are this many over what may be taken.
+const SLACK: f64 = 12.0;
+
 /// What could be copied at each position.
 pub struct Matches {
     /// (distance, longest length)
@@ -168,19 +173,28 @@ impl Moves<'_> {
 
     /// A few copies parsed again; false if they come out as they were.
     fn window(&mut self, now: &State, window: &mut Window, e: &mut Edit) -> bool {
-        let copies = &now.c.copies;
-        let n = copies.len();
+        let n = now.c.copies.len();
         if n == 0 {
             return false;
         }
         let from = self.rand.below(n);
         let to = (from + 1 + self.rand.below(WINDOW.0)).min(n);
+        self.again(now, from, to, NOISE, window, e)
+    }
+
+    /// The copies `from..to` parsed again, each symbol's cost off by up to `noise` bits at most;
+    /// false if they come out as they were or take up too much of the page.
+    fn again(&mut self, now: &State, from: usize, to: usize, noise: usize, window: &mut Window, e: &mut Edit) -> bool {
+        let copies = &now.c.copies;
+        if from >= to {
+            return false;
+        }
         let start = if from == 0 { 0 } else { copies[from - 1].end() as usize };
         let end = copies.get(to).map_or(self.page.data.len(), |c| c.at as usize);
         if end - start > WINDOW.1 {
             return false;
         }
-        let noise = self.rand.below(NOISE + 1) as u32;
+        let noise = self.rand.below(noise + 1) as u32;
         now.parse_again(self.page, from, to, (noise, self.rand.next_u64()), &mut { self.matches }, window, e);
         copies[from..to] != e.new[..]
     }
@@ -532,7 +546,10 @@ fn anneal(page: &Page, matches: &Matches, chain: &Chain, steps: usize) -> (u32, 
     let (mut s, mut trials) = (0, 0);
     while s < steps {
         let t = hot * (HEAT.1 / HEAT.0).powf(s as f64 / steps as f64);
-        for _ in 0..HOLD {
+        for k in 0..HOLD {
+            if k % RARE.0 == 0 {
+                walk.without(t);
+            }
             walk.step(t);
         }
         s += HOLD;
@@ -596,6 +613,35 @@ impl Walk<'_> {
             self.now.know_entries(self.page);
         }
         taken
+    }
+
+    /// Does without a symbol used a few times in its tree, which pays for its length in the code's
+    /// description: each stretch it is in parsed again without it, all of them or none.
+    fn without(&mut self, t: f64) {
+        let bound = self.bound(t);
+        let Some(symbol) = self.now.rare(RARE.1, &mut self.moves.rand) else { return };
+        let before = self.now.clone();
+        self.window.own.as_mut().unwrap().never = Some(symbol);
+        let mut gone = false;
+        for _ in 0..=RARE.1 {
+            let Some(i) = self.now.first_use(self.page, symbol) else {
+                gone = f64::from(self.now.bits) <= bound;
+                break;
+            };
+            let rand = &mut self.moves.rand;
+            let (from, to) = (i.saturating_sub(rand.below(4)), (i + 1 + rand.below(4)).min(self.now.c.copies.len()));
+            let done = self.moves.again(&self.now, from, to, 2, &mut self.window, &mut self.edit)
+                && self.now.try_edit(self.page, &self.edit, i32::MAX, &mut self.w, |bits| f64::from(bits) <= bound + SLACK);
+            if !done {
+                break;
+            }
+        }
+        self.window.own.as_mut().unwrap().never = None;
+        if gone {
+            self.seen();
+        } else {
+            self.now = before;
+        }
     }
 
     /// Changes the trees or the block types whatever it costs, and goes on from there: the parse

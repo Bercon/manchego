@@ -1,5 +1,6 @@
 //! A coding with its symbols counted, so that a change of the parse costs only what it touches.
 
+use crate::rng::Rng;
 use super::finest::Reach;
 use super::held::{Codes, Held};
 use super::codes::{Tables, MAX};
@@ -198,6 +199,9 @@ impl Costs {
     }
 }
 
+/// Kind (literal, command, distance), tree, symbol.
+pub type Symbol = (u8, u8, u16);
+
 /// What a window's symbols cost without the window: the code lengths come from counts it is part of,
 /// so that a symbol it alone uses looks as cheap as if it were there anyway.
 #[derive(Clone, Debug, Default)]
@@ -207,6 +211,8 @@ pub struct Own {
     /// (kind, tree, symbol, the 1/16 bits it costs more)
     more: Vec<(u8, u8, u16, u32)>,
     uses: Vec<Use>,
+    /// a symbol not to be used at all
+    pub never: Option<Symbol>,
 }
 
 /// The 1/16 bits that a new symbol adds to a code's description.
@@ -220,6 +226,7 @@ impl Own {
             fresh.extend(lengths.iter().map(|l| u32::from(*l.iter().max().unwrap()).max(3) * 16 + SAID));
         }
         self.more.clear();
+        self.more.extend(self.never.map(|(kind, t, s)| (kind, t, s, 100 * 16)));
         self.uses.sort_unstable_by_key(|u| (u.kind, u.tree, u.symbol));
         for same in self.uses.chunk_by(|a, b| (a.kind, a.tree, a.symbol) == (b.kind, b.tree, b.symbol)) {
             let u = same[0];
@@ -752,6 +759,39 @@ impl State {
             ring = command_uses(&self.places, &self.c, x, pos, &ring, true, count, &mut extra);
             pos = x.end();
         }
+    }
+
+    /// A symbol used once to `most` times: kind, tree, symbol. None if the tree it looks at has none.
+    pub fn rare(&self, most: u32, rand: &mut Rng) -> Option<Symbol> {
+        let kind = rand.below(3);
+        let t = rand.below(self.trees[kind].len());
+        let counts = &self.trees[kind][t].counts;
+        let from = rand.below(counts.len());
+        let s = (from..counts.len()).chain(0..from).find(|&s| (1..=most).contains(&counts[s]))?;
+        Some((kind as u8, t as u8, s as u16))
+    }
+
+    /// The first copy with a symbol in its literals, its command or its distance; past the last one
+    /// if the literals at the end have it.
+    pub fn first_use(&self, page: &Page, symbol: Symbol) -> Option<usize> {
+        let (mut pos, mut extra) = (0, 0);
+        for (i, x) in self.c.copies.iter().map(Some).chain([None]).enumerate() {
+            let to = x.map_or(page.data.len(), |x| x.at as usize);
+            let found = match x {
+                _ if symbol.0 == 0 => (pos as usize..to).any(|p| u16::from(page.data[p]) == symbol.2 && self.places.literal_tree[p] == symbol.1),
+                Some(x) => {
+                    let mut found = false;
+                    command_uses(&self.places, &self.c, x, pos, &self.rings[i], true, |u| found |= (u.kind, u.tree, u.symbol) == symbol, &mut extra);
+                    found
+                }
+                None => false,
+            };
+            if found {
+                return Some(i);
+            }
+            pos = x.map_or(0, Copy::end);
+        }
+        None
     }
 
     /// The entries in use of the literal (0) or the distance (1) map.
