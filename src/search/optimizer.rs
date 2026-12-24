@@ -34,6 +34,12 @@ pub trait CostFn: Send + Sync {
         let _ = parent;
         Some(self.cost(state))
     }
+    /// A move the cost proposes from what it knows of the page the state was last costed as, made: its
+    /// kind. None: a random one is to be made.
+    fn propose(&self, state: &mut SearchState, rand: &mut Rng) -> Option<MoveKind> {
+        let _ = (state, rand);
+        None
+    }
     /// The early stop's margin in bits (search.early_stop; 0: off, as for costs without it).
     fn stop_margin(&self) -> usize {
         0
@@ -232,7 +238,7 @@ impl Pool {
                         crate::search::coded::set_candidate_seed(seed);
                         let draw = |rand: &mut Rng| -> (Box<SearchState>, MoveKind) {
                             let mut child = time(Step::Clone, || Box::new((*parent).clone()));
-                            let k = time(Step::Mutate, || child.mutate(rand));
+                            let k = time(Step::Mutate, || cost.propose(&mut child, rand).unwrap_or_else(|| child.mutate(rand)));
                             (child, k)
                         };
                         let (mut child, mut kind) = draw(&mut rand);

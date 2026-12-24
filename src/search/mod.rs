@@ -4,6 +4,7 @@ pub mod checkpoint;
 pub mod clones;
 pub mod coded;
 pub mod given;
+pub mod links;
 pub mod names;
 pub mod optimizer;
 pub mod polish;
@@ -203,15 +204,15 @@ impl PageCost {
     pub fn page(&self, state: &mut SearchState) -> Vec<u8> {
         time(Step::ApplyNames, || state.assign_names());
         time(Step::Print, || state.print_shaders());
+        let script = js_short_names();
+        self.write_page(state, &state.hole_names(), |v| script[state.js_names[v]].as_str())
+    }
+
+    /// The bytes with these names in the holes of the shaders (SearchState::hole_names) and of the
+    /// script. After print_shaders.
+    fn write_page<'n>(&self, state: &SearchState, names: &[&'n str], var: impl Fn(usize) -> &'n str) -> Vec<u8> {
         let page = time(Step::Page, || {
-            let names = state.hole_names();
-            let script = js_short_names();
-            self.templates[state.alias].write(
-                |part, out| state.push_code(part, &names, out),
-                |k| names[state.a.uniform_syms[k]],
-                |v| script[state.js_names[v]].as_str(),
-                &state.page_choices,
-            )
+            self.templates[state.alias].write(|part, out| state.push_code(part, names, out), |k| names[state.a.uniform_syms[k]], var, &state.page_choices)
         });
         time(Step::Key, || compress::into_page_bytes(page))
     }

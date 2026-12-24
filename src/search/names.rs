@@ -11,7 +11,7 @@ use crate::glsl::resolve::Symbol;
 use crate::search::state::{any_name, single_names, SearchState};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// In place of a short name: the name as written in the source.
 pub const AS_WRITTEN: u32 = u32::MAX;
@@ -39,6 +39,8 @@ pub struct Holes {
     in_programs: Vec<Range<usize>>,
     /// how many different function signatures there are (Analysis::signature)
     signatures: usize,
+    /// per name of one or two letters its place among the short ones, once asked for
+    places: OnceLock<HashMap<&'static str, u32>>,
 }
 
 impl Holes {
@@ -88,6 +90,7 @@ impl Holes {
             programs,
             in_programs,
             signatures: signature.iter().flatten().max().map_or(0, |&s| s + 1),
+            places: OnceLock::new(),
         }
     }
 
@@ -104,6 +107,12 @@ impl Holes {
     /// The name at a place among the short ones.
     pub fn short_name(&self, n: u32) -> &'static str {
         &self.short[n as usize]
+    }
+
+    /// The place of a name of one or two letters.
+    pub fn place_of(&self, name: &str) -> Option<u32> {
+        let places = || self.short.iter().enumerate().take_while(|(_, n)| n.len() <= 2).map(|(k, n)| (n.as_str(), k as u32)).collect();
+        self.places.get_or_init(places).get(name).copied()
     }
 
     /// Per module symbol the programs that have it.

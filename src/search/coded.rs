@@ -13,7 +13,8 @@ use crate::recode::{self, Coded, Coding, Effort, Follower};
 use crate::search::optimizer::{announce_walks, par_map, run_walks, stopped, Checkpointed, CostFn, Options, Pool, Run};
 use crate::search::polish::polish;
 use crate::search::profile::{time, Step};
-use crate::search::state::SearchState;
+use crate::search::links;
+use crate::search::state::{MoveKind, SearchState};
 use crate::rng::Rng;
 use crate::search::{page_key, PageCost, PageKey};
 use std::cell::{Cell, RefCell};
@@ -30,6 +31,8 @@ const ENDLESS_STEPS: usize = 5_000;
 const HEAT: (f64, f64) = (8.0, 0.5);
 /// The share of the walks' moves drawn from the polish's: its single changes, its wide moves.
 const POLISH_MOVES: (f64, f64) = (0.15, 0.15);
+/// The share of the walks' moves that are names the page's copies ask for (links.rs).
+const COPIES: f64 = 0.1;
 /// The windows of the page parsed again by a move that left the page as it was.
 const REFINE: usize = 10;
 
@@ -63,6 +66,13 @@ fn follow_cost(state: &mut SearchState, data: Vec<u8>, key: PageKey) -> usize {
 }
 
 impl CostFn for CodedCost {
+    fn propose(&self, state: &mut SearchState, rand: &mut Rng) -> Option<MoveKind> {
+        if !state.given || rand.f64() >= COPIES {
+            return None;
+        }
+        let spots = links::spots(&self.page, state)?;
+        links::past_a_copy(state, &spots, rand).then_some(MoveKind::Copies)
+    }
     fn cost(&self, state: &mut SearchState) -> usize {
         let data = self.page.page(state);
         let key = time(Step::Key, || page_key(&data));
@@ -86,7 +96,7 @@ impl CostFn for CodedCost {
 }
 
 /// The state with a coding of its page: the encoder's own, improved.
-fn with_coding(mut state: SearchState, page: &PageCost, effort: Effort) -> SearchState {
+pub(crate) fn with_coding(mut state: SearchState, page: &PageCost, effort: Effort) -> SearchState {
     let data = page.page(&mut state);
     let first = recode::read(&compress::smallest_stream(&data), &data).unwrap_or_else(Coding::plain);
     let coding = recode::improve(&recode::Page::new(&data), &[first], effort);
@@ -173,6 +183,12 @@ pub fn search(start: SearchState, page: Arc<PageCost>, o: &Options, polish_only:
     found.seconds = began.elapsed().as_secs_f64();
     if o.checkpoints {
         found.checkpoints.push(checkpoint(&found, &state, &page, began));
+    }
+    if o.stats
+        && let (Some(coded), Some(spots)) = (&state.coded, links::spots(&page, &state))
+    {
+        let (copies, ends, renames) = links::at_names(coded, &spots);
+        eprintln!("Copies: {copies} from the page; {ends} of their {} ends are at two words that differ, {renames} at a name to give", 2 * copies);
     }
     (found.best, found.best_cost) = (state, best);
     let coding = found.best.coded.as_ref().map(|c| c.coding.clone());
