@@ -122,38 +122,30 @@ pub(crate) fn with_coding(mut state: SearchState, page: &PageCost, effort: Effor
     state
 }
 
-/// The search from `starts`, which the first round's walks share, in bits (compress::cost_of_bits):
-/// `o.steps` a walk in all, over the rounds; 0: the rounds over and over until Ctrl+C. With `polish_only` there are no walks. The
+/// The search from `start`, in bits (compress::cost_of_bits): `o.steps` a walk in all, over the
+/// rounds; 0: the rounds over and over until Ctrl+C. With `polish_only` there are no walks. The
 /// best state has its coding. A seed gives the same search on any number of threads, for the same
 /// number of walks.
-pub fn search(starts: Vec<SearchState>, page: Arc<PageCost>, o: &Options, polish_only: bool) -> (Run, Option<Coding>) {
+pub fn search(start: SearchState, page: Arc<PageCost>, o: &Options, polish_only: bool) -> (Run, Option<Coding>) {
     let began = Instant::now();
     // a ZIP .cmd's page has one coding, of the size PageCost counts itself
     let zip = compress::bootstrap_in_use() == compress::Bootstrap::Zip;
     let cost: Arc<dyn CostFn> = if zip { page.clone() } else { Arc::new(CodedCost { page: page.clone() }) };
     // the walks go on improving the first coding
     let effort = Effort { steps: (24 * o.steps).clamp(24_000, 240_000), ..Effort::default() };
-    let mut starts: Vec<(usize, usize, SearchState)> = starts
-        .into_iter()
-        .map(|s| {
-            let mut s = if zip { s } else { with_coding(s, &page, effort) };
-            if zip {
-                page.tune_order(&s);
-            }
-            s.polish_moves = POLISH_MOVES;
-            // (from here on any valid names: given.rs)
-            s.give_names();
-            let first = cost.cost(&mut s);
-            let polished = polish(&mut s, cost.as_ref(), o.threads, true);
-            crate::note!("Coded search: {first} bits at its first coding, {polished} polished");
-            (polished, first, s)
-        })
-        .collect();
-    starts.sort_by_key(|s| s.0);
-    let (mut best, first) = (starts[0].0, starts[0].1);
-    let mut starts: Vec<SearchState> = starts.into_iter().map(|s| s.2).collect();
-    let mut found = Run { best: starts[0].clone(), best_cost: best, history: vec![(0, first, first)], times: vec![0.0], steps: 0, seconds: 0.0, checkpoints: vec![] };
+    let mut state = if zip { start } else { with_coding(start, &page, effort) };
+    if zip {
+        page.tune_order(&state);
+    }
+    state.polish_moves = POLISH_MOVES;
+    // (from here on any valid names: given.rs)
+    state.give_names();
+    let first = cost.cost(&mut state);
+    let mut best = polish(&mut state, cost.as_ref(), o.threads, true);
+    crate::note!("Coded search: {} bits at its first coding, {} polished", first, best);
+    let mut found = Run { best: state.clone(), best_cost: best, history: vec![(0, first, first)], times: vec![0.0], steps: 0, seconds: 0.0, checkpoints: vec![] };
     found.log(0, best, best, began);
+    let mut starts = vec![state];
     let endless = o.steps == 0;
     let per_round = if endless { ENDLESS_STEPS } else { o.steps.div_ceil(ROUNDS) };
     if !polish_only {
