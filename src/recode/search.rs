@@ -410,6 +410,20 @@ fn change_blocks(c: &mut Coding, end: usize, rand: &mut Rng) -> bool {
     true
 }
 
+/// Other distances with a symbol of their own (NDIRECT), or another number of their low bits in the
+/// symbol (NPOSTFIX).
+fn change_distances(c: &mut Coding, rand: &mut Rng) -> bool {
+    let was = (c.postfix, c.direct);
+    let k = c.direct >> c.postfix;
+    if rand.below(4) == 0 {
+        c.postfix = rand.below(4) as u32;
+        c.direct = k << c.postfix;
+    } else {
+        c.direct = (rand.below(16) as u32) << c.postfix;
+    }
+    was != (c.postfix, c.direct)
+}
+
 /// What a change of the map costs at the code lengths now.
 fn map_guess(now: &State, k: usize, new: &[(usize, u8)], costs: &mut Vec<u32>) -> i32 {
     let map = if k == 0 { &now.c.literal_map } else { &now.c.distance_map };
@@ -622,7 +636,8 @@ impl Walk<'_> {
             moves.parse(&now.c.copies, edit) && now.try_edit(page, edit, MARGIN.0, w, accept)
         } else {
             self.next.clone_from(&now.c);
-            change_blocks(&mut self.next, page.data.len(), &mut moves.rand) && self.become_next(accept)
+            let changed = if moves.rand.below(4) == 0 { change_distances(&mut self.next, &mut moves.rand) } else { change_blocks(&mut self.next, page.data.len(), &mut moves.rand) };
+            changed && self.become_next(accept)
         };
         if done {
             #[cfg(test)]
@@ -633,7 +648,11 @@ impl Walk<'_> {
 
     /// The coding `next`, if `accept` takes its bits.
     fn become_next(&mut self, accept: impl Fn(u32) -> bool) -> bool {
-        let then = State::with(self.page, self.next.clone(), self.now.held().clone(), &mut self.w);
+        let mut then = State::with(self.page, self.next.clone(), self.now.held().clone(), &mut self.w);
+        if (then.c.postfix, then.c.direct) != (self.now.c.postfix, self.now.c.direct) {
+            // the distance codes are of another alphabet
+            then.hold(Reach::None, &mut self.w);
+        }
         let taken = accept(then.bits);
         if taken {
             self.now = then;
