@@ -954,11 +954,9 @@ mod tests {
                 let next = if turn % 2 == 0 { next.refine(turn, 20, &mut f) } else { next };
                 assert!(next.data == d);
                 let page = Page::new(&d);
-                assert_eq!(next.bits, next.counted(), "turn {turn}");
-                let quick = Meter::default().bits(&page, &next.coding);
-                assert!(next.bits <= quick, "turn {turn}");
+                assert_eq!(next.bits, Meter::default().bits(&page, &next.coding), "turn {turn}");
                 let stream = Meter::default().stream(&page, &next.coding);
-                assert_eq!(stream.len(), quick.div_ceil(8) as usize, "turn {turn}");
+                assert_eq!(stream.len(), next.bits.div_ceil(8) as usize, "turn {turn}");
                 assert!(decoded(&stream) == d, "turn {turn}");
                 now = next;
             }
