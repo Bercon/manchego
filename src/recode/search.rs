@@ -491,30 +491,16 @@ fn change_map(now: &State, rand: &mut Rng, costs: &mut Vec<u32>, new: &mut Vec<(
 
 /// The smallest coding found from `starts`. The same whatever the number of threads.
 pub fn improve(page: &Page, starts: &[Coding], e: Effort) -> Coding {
-    let starts: Vec<(usize, Coding)> = starts.iter().map(|c| (0, c.clone())).collect();
-    improve_any(std::slice::from_ref(page), &starts, e).2
-}
-
-/// `improve` over several pages at once: `starts` are codings, each of the page of its number. The
-/// page that gets the smallest coding, its bits and the coding. The first round tries every page
-/// and each next one goes on with what is smallest, so it takes as long as one page.
-pub fn improve_any(pages: &[Page], starts: &[(usize, Coding)], e: Effort) -> (usize, u32, Coding) {
-    let matches: Vec<Matches> = pages.iter().map(|p| Matches::new(&p.data)).collect();
+    let matches = Matches::new(&page.data);
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     let mut chains: Vec<Chain> = (0..e.chains).map(|k| Chain { round: 0, number: k, from: starts[k % starts.len()].clone() }).collect();
-    let mut best: Option<(u32, (usize, Coding))> = None;
-    // per page the parses of the round before's ends, which its chains borrow from
-    let mut others: Vec<Vec<Vec<Copy>>> = vec![Vec::new(); pages.len()];
+    let mut best: Option<(u32, Coding)> = None;
+    let mut others: Vec<Vec<Copy>> = Vec::new();
     for round in 1..=ROUNDS {
-        let mut ends = par_map(&chains, threads, |c| {
-            let page = c.from.0;
-            let (bits, coding) = anneal(&pages[page], &matches[page], &others[page], c, e.steps / ROUNDS);
-            (bits, (page, coding))
-        });
+        let mut ends = par_map(&chains, threads, |c| anneal(page, &matches, &others, c, e.steps / ROUNDS));
         ends.sort_by_key(|x| x.0);
         let top = (ends.len() / 4).max(1);
-        others.iter_mut().for_each(Vec::clear);
-        ends.iter().for_each(|x| others[x.1.0].push(x.1.1.copies.clone()));
+        others = ends.iter().map(|x| x.1.copies.clone()).collect();
         for (k, c) in chains.iter_mut().enumerate() {
             *c = Chain { round, number: k, from: ends[k % top].1.clone() };
         }
@@ -522,8 +508,7 @@ pub fn improve_any(pages: &[Page], starts: &[(usize, Coding)], e: Effort) -> (us
             best = Some(ends.swap_remove(0));
         }
     }
-    let (bits, (page, coding)) = best.unwrap();
-    (page, bits, coding)
+    best.unwrap().1
 }
 
 /// The bits the codes chosen closely may be over the written ones.
@@ -561,8 +546,7 @@ pub fn another(page: &Page, from: &Coding, limit: u32, wanted: impl Fn(&[u8]) ->
 struct Chain {
     round: usize,
     number: usize,
-    /// a page's number and the coding of it to start from
-    from: (usize, Coding),
+    from: Coding,
 }
 
 /// An annealing under way.
@@ -585,7 +569,7 @@ struct Walk<'a> {
 fn anneal(page: &Page, matches: &Matches, others: &[Vec<Copy>], chain: &Chain, steps: usize) -> (u32, Coding) {
     let mut w = Work::default();
     let moves = Moves { page, matches, rand: Rng::new(0x5eed + (chain.round << 16 | chain.number) as u64), others };
-    let mut now = State::new(page, chain.from.1.clone(), &mut w);
+    let mut now = State::new(page, chain.from.clone(), &mut w);
     now.know_entries(page);
     let mut window = Window::default();
     window.own = Some(Own::default());

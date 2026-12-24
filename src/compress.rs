@@ -592,9 +592,9 @@ pub fn smallest_stream(data: &[u8]) -> Vec<u8> {
     streams.into_iter().min_by_key(|s| stream_bits(s)).unwrap()
 }
 
-/// The written file's stream: the one of `coding`, which the size search ended with (search::coded),
-/// or the smallest the encoder makes, made smaller by the search of its parse, block types, maps and
-/// codes (recode) for `effort`. Only a stream that decodes to the page and is smaller replaces the
+/// The written file's stream: the smallest the encoder makes, then made smaller by the search of
+/// its parse, block types, maps and codes (recode) for `effort`, which starts from `coding` if the
+/// size search ended with one. Only a stream that decodes to the page and is smaller replaces the
 /// encoder's. If it is for a `.cmd` of `server`'s, it is one that the short header fits (refit).
 pub fn compress_page(html: &str, server: Option<Bootstrap>, coding: Option<&recode::Coding>, effort: recode::Effort) -> Result<Vec<u8>> {
     let data = page_bytes(html);
@@ -604,13 +604,11 @@ pub fn compress_page(html: &str, server: Option<Bootstrap>, coding: Option<&reco
     let stream = smallest_stream(&data);
     let page = recode::Page::new(&data);
     let coding = match coding {
-        Some(c) if c.fits(&page) => c.clone(),
-        _ if data.len() > recode::LONGEST => return Ok(stream),
-        _ => match recode::read(&stream, &data) {
-            Some(c) => recode::improve(&page, &[c], effort),
-            None => return Ok(stream),
-        },
+        Some(c) if c.fits(&page) => Some(c.clone()),
+        _ => recode::read(&stream, &data),
     };
+    let Some(coding) = coding.filter(|_| data.len() <= recode::LONGEST) else { return Ok(stream) };
+    let coding = recode::improve(&page, &[coding], effort);
     let better = recode::Meter::best().stream(&page, &coding);
     let mut decoded = Vec::new();
     let right = brotli::BrotliDecompress(&mut &better[..], &mut decoded).is_ok() && decoded == data;

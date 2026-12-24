@@ -189,14 +189,13 @@ pub fn search(start: SearchState, page: Arc<PageCost>, o: &Options, polish_only:
             found.checkpoints.push(checkpoint(&found, &starts[0], &page, began));
         }
     }
-    let mut state;
+    let mut state = starts.swap_remove(0);
     if zip {
-        state = starts.swap_remove(0);
         page.tune_order(&state);
-        best = polish(&mut state, cost.as_ref(), o.threads, true);
+    }
+    best = polish(&mut state, cost.as_ref(), o.threads, true);
+    if zip {
         (state, best) = end_line(state, best, &page, o);
-    } else {
-        (state, best) = finish(starts, cost.as_ref(), found.steps, o.threads);
     }
     found.log(found.steps, best, best, began);
     found.seconds = began.elapsed().as_secs_f64();
@@ -212,23 +211,6 @@ pub fn search(start: SearchState, page: Arc<PageCost>, o: &Options, polish_only:
     (found.best, found.best_cost) = (state, best);
     let coding = found.best.coded.as_ref().map(|c| c.coding.clone());
     (found, coding)
-}
-
-/// The best ends of the last round finished: each polished, then their codings improved, all at once
-/// in the time of one, and the smallest taken: how much that takes off differs more between the ends
-/// than their costs do. The state with its final coding, and what it cost before it.
-fn finish(mut ends: Vec<SearchState>, cost: &dyn CostFn, steps: usize, threads: usize) -> (SearchState, usize) {
-    let coded = |s: &SearchState| s.coded.clone().unwrap();
-    let mut met = std::collections::HashSet::new();
-    ends.retain(|s| met.insert(coded(s).data.clone()));
-    let costs: Vec<usize> = ends.iter_mut().map(|s| polish(s, cost, threads, true)).collect();
-    let pages: Vec<recode::Page> = ends.iter().map(|s| recode::Page::new(&coded(s).data)).collect();
-    let codings: Vec<(usize, Coding)> = ends.iter().enumerate().map(|(k, s)| (k, coded(s).coding.clone())).collect();
-    let (k, bits, coding) = recode::improve_any(&pages, &codings, Effort::after(steps));
-    crate::note!("Finish: polished to {costs:?} bits, written in {} from the one of {}", compress::cost_of_bits(bits as usize), costs[k]);
-    let mut state = ends.swap_remove(k);
-    state.coded = Some(Arc::new(Coded::new(&pages[k].data, coding, &mut Follower::default())));
-    (state, costs[k])
 }
 
 /// The smallest page near `state`'s that gets a ZIP .cmd's short header (zip::cmd): 1 page in 256 has
