@@ -38,11 +38,6 @@ const SCREENED: f64 = 0.5;
 const CLUSTERS: f64 = 0.15;
 /// The guess, in bits, above which the polish leaves a rename out.
 const HOPELESS: i32 = 32;
-/// The turns of polishing the last round's best ends and improving their codings.
-const TURNS: usize = 4;
-/// From this many steps a walk all of those ends are polished before the first turn. That takes as
-/// long as 5,000 steps of the walks, which are worth more in a shorter build.
-const POLISHED_FROM: usize = 50_000;
 /// The windows of the page parsed again by a move that left the page as it was.
 const REFINE: usize = 10;
 
@@ -219,36 +214,21 @@ pub fn search(start: SearchState, page: Arc<PageCost>, o: &Options, polish_only:
     (found, coding)
 }
 
-/// The best ends of the last round finished: their codings improved, all at once in the time of one,
-/// and the smallest taken, as how much that takes off differs more between the ends than their costs
-/// do. With the improved coding other changes of the page pay, and with those another coding, so
-/// the page is polished and its coding improved again, until nothing is gained. The state with its
-/// final coding, and what it cost before it.
+/// The best ends of the last round finished: each polished, then their codings improved, all at once
+/// in the time of one, and the smallest taken: how much that takes off differs more between the ends
+/// than their costs do. The state with its final coding, and what it cost before it.
 fn finish(mut ends: Vec<SearchState>, cost: &dyn CostFn, steps: usize, threads: usize) -> (SearchState, usize) {
     let coded = |s: &SearchState| s.coded.clone().unwrap();
-    let effort = Effort::after(steps);
-    let effort = Effort { steps: effort.steps / TURNS, ..effort };
     let mut met = std::collections::HashSet::new();
     ends.retain(|s| met.insert(coded(s).data.clone()));
-    // the smallest so far: its bits, what it cost before its coding was improved, the state
-    let mut best: Option<(u32, usize, SearchState)> = None;
-    for turn in 1..=TURNS {
-        let polished = turn > 1 || steps >= POLISHED_FROM;
-        let costs: Vec<usize> = ends.iter_mut().map(|s| if polished { polish(s, cost, threads, true) } else { cost.cost(s) }).collect();
-        let pages: Vec<recode::Page> = ends.iter().map(|s| recode::Page::new(&coded(s).data)).collect();
-        let codings: Vec<(usize, Coding)> = ends.iter().enumerate().map(|(k, s)| (k, coded(s).coding.clone())).collect();
-        let (k, bits, coding) = recode::improve_any(&pages, &codings, effort);
-        crate::note!("Finish, turn {turn}: {costs:?} bits, written in {} from the one of {}", compress::cost_of_bits(bits as usize), costs[k]);
-        if best.as_ref().is_some_and(|b| bits >= b.0) {
-            break;
-        }
-        let mut state = ends.swap_remove(k);
-        state.coded = Some(Arc::new(Coded::new(&pages[k].data, coding, &mut Follower::default())));
-        ends = vec![state.clone()];
-        best = Some((bits, costs[k], state));
-    }
-    let (_, cost, state) = best.unwrap();
-    (state, cost)
+    let costs: Vec<usize> = ends.iter_mut().map(|s| polish(s, cost, threads, true)).collect();
+    let pages: Vec<recode::Page> = ends.iter().map(|s| recode::Page::new(&coded(s).data)).collect();
+    let codings: Vec<(usize, Coding)> = ends.iter().enumerate().map(|(k, s)| (k, coded(s).coding.clone())).collect();
+    let (k, bits, coding) = recode::improve_any(&pages, &codings, Effort::after(steps));
+    crate::note!("Finish: polished to {costs:?} bits, written in {} from the one of {}", compress::cost_of_bits(bits as usize), costs[k]);
+    let mut state = ends.swap_remove(k);
+    state.coded = Some(Arc::new(Coded::new(&pages[k].data, coding, &mut Follower::default())));
+    (state, costs[k])
 }
 
 /// The smallest page near `state`'s that gets a ZIP .cmd's short header (zip::cmd): 1 page in 256 has
