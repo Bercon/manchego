@@ -11,7 +11,7 @@
 use crate::compress;
 use crate::recode::{self, Coded, Coding, Effort, Follower};
 use crate::search::optimizer::{announce_walks, par_map, run_walks, stopped, Checkpointed, CostFn, Options, Pool, Run};
-use crate::search::polish::{polish, try_all, Move};
+use crate::search::polish::polish;
 use crate::search::profile::{time, Step};
 use crate::search::links;
 use crate::search::state::{MoveKind, SearchState};
@@ -188,20 +188,6 @@ pub fn search(start: SearchState, page: Arc<PageCost>, o: &Options, polish_only:
         page.tune_order(&state);
     }
     best = polish(&mut state, cost.as_ref(), o.threads, true);
-    // every way to share the letters of a few linked names out
-    while state.given
-        && let Some(spots) = links::spots(&page, &state)
-    {
-        let ms: Vec<Move> = links::assignments(&state, &spots).into_iter().map(|names| Move::Names(Arc::new(names))).collect();
-        let before = best;
-        let made;
-        (best, made) = try_all(&mut state, cost.as_ref(), o.threads, &ms, best);
-        crate::note!("Linked names: {} assignments, {made} can be, {before} to {best} bits", ms.len());
-        if best == before {
-            break;
-        }
-        best = polish(&mut state, cost.as_ref(), o.threads, true);
-    }
     if zip {
         (state, best) = end_line(state, best, &page, o);
     }

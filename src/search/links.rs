@@ -10,7 +10,7 @@ use crate::search::names::AS_WRITTEN;
 use crate::search::state::{MoveKind, SearchState};
 use crate::search::PageCost;
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 
 /// Whose name it is: a hole of the shaders, or a variable of the script.
@@ -141,6 +141,7 @@ fn pair(data: &[u8], spots: &Spots, (p, q): (usize, usize), ends: bool, rand: &m
     }
 }
 
+#[cfg(test)]
 impl SearchState {
     fn text_of(&self, who: Named) -> &str {
         match who {
@@ -436,84 +437,6 @@ impl SearchState {
     }
 }
 
-/// The names in a group (`assignments`).
-const GROUP: usize = 4;
-
-/// Every way to give the letters of a small group of names to its names, for the groups the copies
-/// make: a name and the three it breaks most copies with, or is copied from most. Those that change one name
-/// alone or make two trade are left out: the wide moves have them.
-pub fn assignments(state: &SearchState, spots: &Spots) -> Vec<Vec<(Named, String)>> {
-    let Some(coded) = &state.coded else { return Vec::new() };
-    let data = &coded.data[..];
-    let mut links: HashMap<Named, HashMap<Named, usize>> = HashMap::new();
-    let mut link = |x: Named, y: Named, by: usize| {
-        if x != y {
-            *links.entry(x).or_default().entry(y).or_default() += by;
-            *links.entry(y).or_default().entry(x).or_default() += by;
-        }
-    };
-    for c in coded.coding.copies.iter().filter(|c| c.distance != 0) {
-        for (p, ends) in [(c.at as usize, true), (c.end() as usize, false)] {
-            let q = p - c.distance as usize;
-            let of = |p: usize| if ends { spots.ending(p) } else { spots.starting(p) };
-            if q > 0
-                && p < data.len()
-                && let (Some(x), Some(y)) = (of(p), of(q))
-            {
-                link(x.2, y.2, 2);
-            }
-        }
-        let from = spots.at.partition_point(|s| s.0 < c.at);
-        for &(at, _, x) in spots.at[from..].iter().take_while(|s| s.0 + s.1 <= c.end()) {
-            if let Some((_, _, y)) = spots.starting((at - c.distance) as usize) {
-                link(x, y, 1);
-            }
-        }
-    }
-    let mut whose: Vec<Named> = links.keys().copied().collect();
-    whose.sort_unstable();
-    let mut out = Vec::new();
-    let mut seen: HashSet<Vec<(Named, String)>> = HashSet::new();
-    for x in whose {
-        let mut near: Vec<(usize, Named)> = links[&x].iter().map(|(&y, &n)| (n, y)).collect();
-        near.sort_by_key(|&(n, y)| (std::cmp::Reverse(n), y));
-        let mut group: Vec<Named> = std::iter::once(x).chain(near.into_iter().map(|n| n.1)).take(GROUP).collect();
-        group.sort();
-        let now: Vec<&str> = group.iter().map(|&y| state.text_of(y)).collect();
-        let mut letters = now.clone();
-        letters.sort();
-        letters.dedup();
-        for k in 0..letters.len().pow(group.len() as u32) {
-            let to: Vec<&str> = (0..group.len()).map(|i| letters[k / letters.len().pow(i as u32) % letters.len()]).collect();
-            let changed: Vec<usize> = (0..group.len()).filter(|&i| to[i] != now[i]).collect();
-            let trade = changed.len() == 2 && to[changed[0]] == now[changed[1]] && to[changed[1]] == now[changed[0]];
-            if changed.len() < 2 || trade {
-                continue;
-            }
-            // (the others of the group stay as they are, or the chains could change them)
-            let all: Vec<(Named, String)> = group.iter().zip(&to).map(|(&y, t)| (y, t.to_string())).collect();
-            if seen.insert(all.clone()) {
-                out.push(all);
-            }
-        }
-    }
-    out
-}
-
-impl SearchState {
-    /// Gives these names all at once; false, and the state is no more to be used, where they can't be.
-    pub fn give_texts(&mut self, all: &[(Named, String)]) -> bool {
-        for _ in 0..2 {
-            for (who, name) in all {
-                if self.text_of(*who) != name && !self.give_text(*who, name) {
-                    return false;
-                }
-            }
-        }
-        all.iter().all(|(who, name)| self.text_of(*who) == name)
-    }
-}
-
 /// Of the copies' ends, those at a name: (copies, their ends and starts at two words that differ, those
 /// of these the search can make one word).
 pub fn at_names(coded: &Coded, spots: &Spots) -> (usize, usize, usize) {
@@ -618,22 +541,5 @@ mod tests {
             let (low, high) = (sum(&tried[..quarter]), sum(&tried[tried.len() - quarter..]));
             assert!(quarter > 20 && 2 * low < high, "{example}: {low} bits and {high} of {quarter} renames each");
         }
-    }
-
-    /// The assignments of the linked groups that can be made give every name of the group its letter.
-    #[test]
-    fn groups_are_given_whole() {
-        let (page, state) = start("kornell_box");
-        let all = assignments(&state, &spots(&page, &state).unwrap());
-        let mut made = 0;
-        for names in all.iter().step_by(7) {
-            let mut s = state.clone();
-            if s.give_texts(names) {
-                made += 1;
-                assert!(names.iter().all(|(who, name)| s.text_of(*who) == name));
-                s.verify().unwrap();
-            }
-        }
-        assert!(made > 10, "{made} of {}", all.len());
     }
 }
