@@ -263,8 +263,8 @@ fn bounds(a: &Alphabet, q: &Said, first: Bound, price: &mut f32) -> Vec<Bound> {
     all
 }
 
-/// Unless `deep`, the most bits a code length code may cost over the cheapest for the symbols as
-/// they are said now.
+/// With one length changed at a time, the most bits a code length code may cost over the cheapest
+/// for the symbols as they are said now.
 const NEAR: u32 = 12;
 
 /// What rounding may do to a bound.
@@ -340,7 +340,7 @@ fn path(a: &Alphabet, q: &Said, bounds: &[Bound], limit: u32) -> Option<(u32, Ve
 }
 
 /// The code length symbols' uses in a path.
-fn uses(steps: &[(u8, u16)]) -> [u32; 18] {
+pub fn uses(steps: &[(u8, u16)]) -> [u32; 18] {
     let mut out = [0; 18];
     for &(s, n) in steps {
         out[s as usize] += if s < 16 { 1 } else { repeats(s, n as usize) };
@@ -358,11 +358,21 @@ pub struct Found {
     pub bits: u32,
 }
 
+/// How many of the code length code's lengths `finest` changes at a time.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Reach {
+    /// it stays the cheapest for the start's description (some 0.3 ms a tree)
+    None,
+    One,
+    /// (some 0.1 s)
+    Two,
+}
+
 /// The smallest code under `limit` bits, symbols and description, for symbols used `counts` times
 /// (three or more of them); `start`: how often a good one's description uses each code length
-/// symbol. The code length code changes one length at a time, or two at once with `deep`, the rest
-/// as is cheapest then, until no change helps.
-pub fn finest(counts: &[u32], start: &[u32; 18], limit: u32, deep: bool) -> Option<Found> {
+/// symbol. The code length code changes as far as `reach` says, the rest of it as is cheapest then,
+/// until no change helps.
+pub fn finest(counts: &[u32], start: &[u32; 18], limit: u32, reach: Reach) -> Option<Found> {
     let a = Alphabet::new(counts);
     let mut price = a.sums[a.last] as f32 / std::f32::consts::LN_2;
     let mut best: Option<Found> = None;
@@ -429,10 +439,10 @@ pub fn finest(counts: &[u32], start: &[u32; 18], limit: u32, deep: bool) -> Opti
             }
         };
         add(&[]);
-        for s in 0..18 {
+        for s in 0..if reach == Reach::None { 0 } else { 18 } {
             for l in 0..=5u8 {
                 add(&[(s, l)]);
-                if deep {
+                if reach == Reach::Two {
                     for t in 0..s {
                         for m in 0..=5u8 {
                             add(&[(s, l), (t, m)]);
@@ -443,7 +453,7 @@ pub fn finest(counts: &[u32], start: &[u32; 18], limit: u32, deep: bool) -> Opti
         }
         all.sort_unstable();
         let least = all.first().map_or(0, |x| x.0);
-        let far = if deep { u32::MAX } else { least + NEAR };
+        let far = if reach == Reach::Two { u32::MAX } else { least + NEAR };
         let won = all.iter().take_while(|x| x.0 <= far).position(|x| attempt(x.1, &mut limit, &mut best));
         let Some(won) = won else { return best };
         // those not tried yet may be next time
@@ -487,7 +497,7 @@ mod tests {
                 let said: u32 = lengths[..end].iter().map(|&l| u32::from(q[l])).sum();
                 least = least.min(header(&q) + said + lengths.iter().zip(&counts).map(|(&l, &c)| l as u32 * c).sum::<u32>());
             }
-            let found = finest(&counts, &[1; 18], u32::MAX / 2, true).unwrap();
+            let found = finest(&counts, &[1; 18], u32::MAX / 2, Reach::Two).unwrap();
             assert!(found.bits <= least + 1, "{counts:?}: {} bits, {least}", found.bits);
             // its bits are those of its parts, and it is complete
             let symbols: u32 = found.lengths.iter().zip(&counts).map(|(&l, &c)| u32::from(l) * c).sum();

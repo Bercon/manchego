@@ -2,6 +2,7 @@
 //! its parse, the rest is parsed again at the code lengths of the first. A few milliseconds less
 //! than a stream of Brotli's own, and a smaller one, as the first page's coding was searched.
 
+use super::held::Codes;
 use super::read::word_bytes;
 use super::state::{alike, lengths, Costs, Edit, Lengths, Offers, Places, State, Trees, View, Window, Work};
 use super::{Coding, Copy, Meter, Page, Word};
@@ -541,7 +542,7 @@ impl Coded {
         }
         coding.copies.extend_from_slice(&copies[k..]);
         // parsed again at its own code lengths it would be 0-1 bits smaller, at half the time more
-        let s = State::placed(&page, coding, places, &mut f.work);
+        let s = State::placed(&page, coding, places, Codes::default(), &mut f.work);
         Coded::of(page.data, s)
     }
 }

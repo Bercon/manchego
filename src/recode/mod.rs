@@ -4,6 +4,7 @@
 //!
 //!   codes    prefix codes: lengths, the exact size of a description, the description
 //!   finest   the smallest code for a histogram, its description counted
+//!   held     such a code kept while its counts change a little
 //!   maps     context maps: their size, and what is free in them chosen
 //!   read     a stream's choices, as a `Coding`
 //!   mod      a `Coding`'s exact size and its stream
@@ -17,6 +18,7 @@
 pub mod codes;
 mod finest;
 mod follow;
+mod held;
 mod maps;
 mod read;
 mod search;

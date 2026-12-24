@@ -1,7 +1,7 @@
 //! Brotli's prefix codes (RFC 7932, 3.2-3.5): the lengths of a code from its symbols' counts, the
 //! bits its description takes, and the description itself.
 
-use super::finest::{finest, skipped};
+use super::finest::{finest, skipped, Reach};
 use std::collections::HashMap;
 
 /// The most symbols an alphabet here has (insert-and-copy lengths: 704).
@@ -372,6 +372,15 @@ impl Code {
         let single = lengths.iter().filter(|&&l| l != 0).count() <= 1;
         Code { codes: codes(&lengths), lengths, form, single, alphabet }
     }
+    /// How often the description uses each code length symbol; each once if it lists the symbols.
+    fn uses(&self) -> [u32; 18] {
+        let Form::Complex(_, _, tokens) = &self.form else { return [1; 18] };
+        let mut out = [0; 18];
+        for t in tokens {
+            out[t.0 as usize] += 1;
+        }
+        out
+    }
     pub fn put(&self, out: &mut Bits, symbol: usize) {
         if !self.single {
             debug_assert!(self.lengths[symbol] != 0, "symbol {symbol} has no code");
@@ -503,20 +512,26 @@ impl Tables {
         x
     }
 
+    /// The bits of the description of a code of these lengths.
+    pub fn said(&mut self, lengths: &[u8]) -> u32 {
+        describe(lengths, lengths.len(), &mut self.runs, None)
+    }
+
+    /// The quick code's bits, and how often its description uses each code length symbol.
+    pub fn uses(&mut self, real: &[u32]) -> (u32, [u32; 18]) {
+        let (code, bits) = self.chosen(real, real.len(), Care::Quick);
+        (bits, code.uses())
+    }
+
     fn chosen(&mut self, real: &[u32], alphabet: usize, care: Care) -> (Code, u32) {
         let (bits, smoothed) = self.quick(real, alphabet);
         let lengths = Tables::lengths_of(real, smoothed);
         let mut form = Form::None;
         describe(&lengths, alphabet, &mut self.runs, Some(&mut form));
+        let code = Code::new(lengths, form, alphabet);
         if care != Care::Quick && real.iter().filter(|&&x| x != 0).count() > 2 {
-            let mut uses = [1; 18];
-            if let Form::Complex(_, _, tokens) = &form {
-                uses = [0; 18];
-                for t in tokens {
-                    uses[t.0 as usize] += 1;
-                }
-            }
-            if let Some(f) = finest(real, &uses, bits, care == Care::Best) {
+            let reach = if care == Care::Best { Reach::Two } else { Reach::One };
+            if let Some(f) = finest(real, &code.uses(), bits, reach) {
                 let mut tokens = Vec::new();
                 for &(s, n) in &f.steps {
                     if s < 16 { tokens.push((s, 0)) } else { repeat(&mut tokens, s, n as usize) }
@@ -524,7 +539,7 @@ impl Tables {
                 return (Code::new(f.lengths, Form::Complex(f.said, skipped(&f.said), tokens), alphabet), f.bits);
             }
         }
-        (Code::new(lengths, form, alphabet), bits)
+        (code, bits)
     }
 }
 

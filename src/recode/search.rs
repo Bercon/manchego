@@ -1,6 +1,7 @@
 //! The changes `improve` tries: annealing over the parse, the block types and the context maps,
 //! each candidate's stream measured in exact bits.
 
+use super::finest::Reach;
 use super::follow::DICTIONARY;
 use super::state::{Edit, State, Window, Work};
 use super::{Blocks, Care, Coding, Copy, Meter, Page, Word};
@@ -47,6 +48,9 @@ const NOISE: usize = 8;
 /// A small change whose symbols cost this many bits more at the code lengths it starts from isn't
 /// measured; a window's; a context map's.
 const MARGIN: (i32, i32, i32) = (2, 8, 12);
+
+/// The trees' codes are chosen with care every so many steps, and held in between.
+const HOLD: usize = 500;
 
 /// What could be copied at each position.
 pub struct Matches {
@@ -490,11 +494,10 @@ struct Chain {
 
 /// The smallest coding one annealing meets, and its bits with codes chosen closely.
 fn anneal(page: &Page, matches: &Matches, chain: &Chain, steps: usize) -> (u32, Coding) {
-    let mut m = Meter::default();
     let mut w = Work::default();
     let mut moves = Moves { page, matches, rand: Rng::new(0x5eed + (chain.round << 16 | chain.number) as u64) };
     let mut now = State::new(page, chain.from.clone(), &mut w);
-    let (mut best, mut least) = (now.c.clone(), now.bits);
+    let (mut best, mut least) = (now.c.clone(), u32::MAX);
     let mut edit = Edit::default();
     let mut window = Window::default();
     let mut next = now.c.clone();
@@ -502,6 +505,12 @@ fn anneal(page: &Page, matches: &Matches, chain: &Chain, steps: usize) -> (u32, 
     now.know_entries(page);
     let hot = HEAT.0 * 0.5f64.powi(chain.round as i32);
     for s in 0..steps {
+        if s % HOLD == 0 {
+            now.hold(if s == 0 { Reach::One } else { Reach::None }, &mut w);
+            if now.bits < least {
+                (best, least) = (now.c.clone(), now.bits);
+            }
+        }
         let t = hot * (HEAT.1 / HEAT.0).powf(s as f64 / steps as f64);
         let bound = f64::from(now.bits) - t * moves.rand.f64().max(1e-300).ln();
         let accept = |bits: u32| f64::from(bits) <= bound;
@@ -520,18 +529,21 @@ fn anneal(page: &Page, matches: &Matches, chain: &Chain, steps: usize) -> (u32, 
             }
         } else {
             next.clone_from(&now.c);
-            if !change_blocks(&mut next, page.data.len(), &mut moves.rand) || !accept(m.bits(page, &next)) {
+            if !change_blocks(&mut next, page.data.len(), &mut moves.rand) {
                 continue;
             }
-            now = State::new(page, next.clone(), &mut w);
+            let then = State::with(page, next.clone(), now.held().clone(), &mut w);
+            if !accept(then.bits) {
+                continue;
+            }
+            now = then;
             now.know_entries(page);
         }
         #[cfg(test)]
-        assert_eq!(now.bits, m.bits(page, &now.c), "step {s}");
+        assert_eq!(now.bits, State::with(page, now.c.clone(), now.held().clone(), &mut w).bits, "step {s}");
         if now.bits < least {
             (best, least) = (now.c.clone(), now.bits);
         }
     }
-    m.care = Care::Close;
-    (m.bits(page, &best), best)
+    (Meter { care: Care::Close, ..Meter::default() }.bits(page, &best), best)
 }

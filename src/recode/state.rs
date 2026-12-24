@@ -1,5 +1,7 @@
 //! A coding with its symbols counted, so that a change of the parse costs only what it touches.
 
+use super::finest::Reach;
+use super::held::{Codes, Held};
 use super::codes::{Tables, MAX};
 use super::search::Matches;
 use super::{
@@ -74,6 +76,9 @@ pub struct State {
     /// literals by cluster, commands by type, distances by cluster
     trees: Trees,
     tree_bits: [Vec<u32>; 3],
+    /// codes chosen with care for the trees a while ago (`hold`), measured by if they still do better
+    /// than the quick ones
+    held: Codes,
     /// the code lengths now, for a first guess of a change's worth: set by `know_lengths`
     lengths: Lengths,
     /// symbols in each block
@@ -638,14 +643,46 @@ impl State {
     /// `c` counted, without its code lengths: enough for its bits.
     pub fn counted(page: &Page, c: Coding, w: &mut Work) -> State {
         let places = Places::new(page, &c);
-        State::placed(page, c, places, w)
+        State::placed(page, c, places, Codes::default(), w)
     }
 
     /// `c` counted, ready to be changed.
     pub fn new(page: &Page, c: Coding, w: &mut Work) -> State {
-        let mut s = State::counted(page, c, w);
-        s.lengths = lengths(&s.trees, w);
+        State::with(page, c, Codes::default(), w)
+    }
+
+    /// `new`, with the codes held for a coding like it.
+    pub fn with(page: &Page, c: Coding, held: Codes, w: &mut Work) -> State {
+        let places = Places::new(page, &c);
+        let mut s = State::placed(page, c, places, held, w);
+        let tail = s.last();
+        for kind in 0..3 {
+            s.lengths[kind].resize(s.trees[kind].len(), Vec::new());
+            for t in 0..s.trees[kind].len() {
+                s.keep_lengths(kind, t, tail, w);
+            }
+        }
         s
+    }
+
+    pub fn held(&self) -> &Codes {
+        &self.held
+    }
+
+    /// Chooses codes with care for the trees that changed since theirs were.
+    pub fn hold(&mut self, reach: Reach, w: &mut Work) {
+        let tail = self.last();
+        for kind in 0..3 {
+            for t in 0..self.trees[kind].len() {
+                if self.held[kind][t].stale {
+                    self.held[kind][t] = self.with_tail(kind, t, tail, |h, held| held.choose(&h.counts, reach, &mut w.tables));
+                    self.tree_bits[kind][t] = self.measure_tree(kind, t, tail, w);
+                    self.keep_lengths(kind, t, tail, w);
+                    self.held[kind][t].stale = false;
+                }
+            }
+        }
+        self.bits = self.total();
     }
 
     /// Counts the symbols by the entries of the maps, for `try_map`.
@@ -718,6 +755,7 @@ impl State {
             self.trees[kind].push(Histogram::new(alphabet));
             self.tree_bits[kind].push(0);
             self.lengths[kind].push(vec![0; alphabet]);
+            self.held[kind].push(Held::default());
         }
         let map = |c: &mut Coding, e: usize, t: u8| std::mem::replace(if k == 0 { &mut c.literal_map[e] } else { &mut c.distance_map[e] }, t);
         let mut old: Vec<(usize, u8)> = Vec::with_capacity(new.len());
@@ -745,7 +783,7 @@ impl State {
         let kept = !touched.is_empty() && accept(self.bits);
         if kept {
             for &(_, t) in &touched {
-                self.keep_lengths(kind, t as usize, w);
+                self.keep_lengths(kind, t as usize, None, w);
             }
             if k == 0 {
                 for (t, &e) in self.places.literal_tree.iter_mut().zip(&self.places.literal_entry) {
@@ -766,19 +804,24 @@ impl State {
             self.trees[kind].truncate(many);
             self.tree_bits[kind].truncate(many);
             self.lengths[kind].truncate(many);
+            self.held[kind].truncate(many);
         }
         w.touched = touched;
         kept
     }
 
     /// `counted`, with the places known.
-    pub fn placed(page: &Page, c: Coding, places: Places, w: &mut Work) -> State {
+    pub fn placed(page: &Page, c: Coding, places: Places, mut held: Codes, w: &mut Work) -> State {
         let n = page.data.len();
         let alphabet = distance_alphabet(c.postfix, c.direct);
         let clusters = |m: &[u8]| m.iter().max().map_or(1, |&x| x as usize + 1);
         let sizes = [(clusters(&c.literal_map), 256), (c.command_blocks.iter().map(|b| b.1 as usize + 1).max().unwrap(), MAX), (clusters(&c.distance_map), alphabet)];
+        for (held, (k, _)) in held.iter_mut().zip(sizes) {
+            held.resize_with(k, Held::default);
+        }
         let mut s = State {
             bits: 0,
+            held,
             trees: sizes.map(|(k, a)| vec![Histogram::new(a); k]),
             tree_bits: sizes.map(|(k, _)| vec![0; k]),
             lengths: Default::default(),
@@ -884,23 +927,46 @@ impl State {
         }
     }
 
-    fn measure_tree(&mut self, kind: usize, t: usize, tail: Tail, w: &mut Work) -> u32 {
+    fn last(&self) -> Tail {
+        self.tail(self.c.copies.last().map_or(0, Copy::end), self.places.command_block.len() as u32)
+    }
+
+    /// `with` a tree and its held code, the insert-only command counted as the cheapest of its
+    /// symbols for as long as this takes.
+    fn with_tail<T>(&mut self, kind: usize, t: usize, tail: Tail, with: impl FnOnce(&Histogram, &Held) -> T) -> T {
         let h = &mut self.trees[kind][t];
-        // the insert-only command as the cheapest of its symbols, for as long as this takes
         let tail = tail.filter(|x| kind == 1 && x.0 as usize == t).map(|x| h.tail_symbol(x.1));
         if let Some(s) = tail {
             h.count(1, s, true);
         }
-        let bits = w.quick(h, kind).0;
+        let out = with(h, &self.held[kind][t]);
         if let Some(s) = tail {
             h.count(1, s, false);
         }
-        bits
+        out
     }
 
-    fn keep_lengths(&mut self, kind: usize, t: usize, w: &mut Work) {
-        let h = &self.trees[kind][t];
-        self.lengths[kind][t] = Tables::lengths_of(&h.counts, w.quick(h, kind).1);
+    fn measure_tree(&mut self, kind: usize, t: usize, tail: Tail, w: &mut Work) -> u32 {
+        self.with_tail(kind, t, tail, |h, held| match held.fit(&h.counts, &mut w.tables) {
+            Some((bits, None)) => bits,
+            Some((bits, Some(_))) => bits.min(w.quick(h, kind).0),
+            None => w.quick(h, kind).0,
+        })
+    }
+
+    /// The lengths of the code a tree was measured by, and that code held.
+    fn keep_lengths(&mut self, kind: usize, t: usize, tail: Tail, w: &mut Work) {
+        let fit = self.with_tail(kind, t, tail, |h, held| held.fit(&h.counts, &mut w.tables).filter(|x| x.1.is_none() || x.0 <= w.quick(h, kind).0));
+        let (h, held) = (&self.trees[kind][t], &mut self.held[kind][t]);
+        held.stale = true;
+        let Some((_, new)) = fit else {
+            self.lengths[kind][t] = Tables::lengths_of(&h.counts, w.quick(h, kind).1);
+            return;
+        };
+        if let Some(new) = new {
+            *held = new;
+        }
+        self.lengths[kind][t].clone_from(&held.lengths);
     }
 
     fn split(&self, kind: usize) -> Split {
@@ -1064,7 +1130,7 @@ impl State {
                 *self.rings.last_mut().unwrap() = ring;
             }
             for &(kind, t) in &touched {
-                self.keep_lengths(kind as usize, t as usize, w);
+                self.keep_lengths(kind as usize, t as usize, tail, w);
             }
         } else {
             for (i, &(kind, t)) in touched.iter().enumerate().take(16) {
