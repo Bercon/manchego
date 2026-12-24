@@ -589,7 +589,11 @@ mod tests {
             let now = cost.cost(&mut state.clone()) as isize;
             let mut rand = Rng::new(5);
             let mut tried: Vec<(i32, isize)> = Vec::new();
-            for step in 0..300 {
+            // (on a small page many letters cost the same, and most renames nothing)
+            for step in 0..1_500 {
+                if tried.len() == 240 {
+                    break;
+                }
                 let mut child = state.clone();
                 if step % 10 == 0 {
                     assert!(screened(&mut child, &ties, &mut rand).is_some());
