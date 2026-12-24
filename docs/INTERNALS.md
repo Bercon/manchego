@@ -96,7 +96,7 @@ A seed and a number of walks give the same page on any number of threads.
 
 #### The search at Brotli's cost
 
-`search.cost: brotli` is the search of earlier versions: each candidate is compressed with Brotli quality 11, in the generic mode only.
+With `search.cost: brotli` each candidate is compressed with Brotli quality 11, in the generic mode only.
 
 - **Costs** are the `.cmd`'s bits without the zero bits that pad the stream's last byte, cached by a 128-bit hash of the page (`--debug no-cost-cache` goes without; the build prints the hit rate). A call stops after its first parse pass when its predicted cost is clearly above what the walk would accept ([search.early_stop](SETTINGS.md#searchearly_stop)).
 - **Walks** are DLAS (diversified late acceptance search), independent, walk i on seed `search.seed` + i, each with its own queue and threads. Worker threads cost a queue of candidates, and results come back in queue order, so a seed always gives the same search. A move that changes nothing visible is drawn again from the same seeded generator, up to 3 times. After each quarter of its steps a walk quick-polishes its best and goes on from it.
@@ -115,7 +115,7 @@ What each of these gained is in [EXPERIMENTS.md](EXPERIMENTS.md#search-algorithm
 ### 6. Compression and bootstrap
 
 - **The stream.** The page is compressed with Brotli at quality 11, with a 64 KB window, in both encoder modes and all block sizes. The smallest stream, or the coding the search ended with, is then made smaller by changing its parse, block types, context maps and codes (`src/recode/`, [BROTLI.md](BROTLI.md#the-written-files-own-coding)), and decoded to check that it is the page.
-- **The encoder** is rust-brotli 9.1.5 with a small patch (`vendor/brotli`, through `[patch.crates-io]`): three limits of quality 11's search that are constants in the crate are parameters, [`brotli:`](SETTINGS.md#brotli) in the project file, beside a few experiments that are off by default. [BROTLI.md](BROTLI.md#past-quality-11) says why the defaults are what they are.
+- **The encoder** is rust-brotli 9.1.5 with a small patch (`vendor/brotli`, through `[patch.crates-io]`): three limits of quality 11's search that are constants in the crate are parameters, [`brotli:`](SETTINGS.md#brotli) in the project file, beside a few experiments that are off by default. [BROTLI.md](BROTLI.md#past-quality-11) has the defaults.
 - **The bootstrap** is `output.server`'s ([BOOTSTRAP.md](BOOTSTRAP.md)). The search's sizes are its `.cmd`'s (`compress::Bootstrap`, set for the process like the encoder setting).
 - **The first bytes.** The usual headers of `tcp` (135 bytes) and `tcp_firefox` (142) have no `exit`: `open_stream` rewrites the stream's first bits so that it [ends the batch file](BOOTSTRAP.md#leaving-cmd-without-exit). It turns down a stream with a CR LF or LF CR in it, and `compress_page` then has the encoder write the page as another stream of the same size (`Bootstrap::refit`, `recode::another`: small changes of the parse until no pair is left).
 - **Other entries.** `output.bootstrap: cmd_safe` also writes `<name>_safe.cmd`, and `none` writes the bare stream as `<name>.html.br` instead of the `.cmd` ([output.bootstrap](SETTINGS.md#outputbootstrap)).
@@ -175,7 +175,7 @@ The links (`map.rs`) come from matching tokens, not from tracking them through t
 3. Tokens found once in the sources match where they are.
 4. What's left between two matches in the same file is spread over the source tokens between them (approximate).
 
-So reordered declarations and statements and inlined functions keep their links. Numbers compare by value and strings by their contents. A value put in for a token (`1920` for `P_W`, the music string) also links to its entry in `parameters.yaml` and to the constants it names. The examples' tests check that at least 90% of every page's code links to a file (93% to 100% today).
+So reordered declarations and statements and inlined functions keep their links. Numbers compare by value and strings by their contents. A value put in for a token (`1920` for `P_W`, the music string) also links to its entry in `parameters.yaml` and to the constants it names. The examples' tests check that at least 90% of every page's code links to a file (they have 93% to 100%).
 
 ### The source's names
 

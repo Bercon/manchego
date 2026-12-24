@@ -209,7 +209,8 @@ brotli:
     # between clusters while the metablock gets smaller. 0: none.
     context_map_search: 0
 
-# The size search: independent walks run at once, the smallest kept. Each key is also a
+# The size search: many walks run at once, in rounds, each from the best of the one before (with cost
+# brotli they are independent and the smallest is kept). Each key is also a
 # command-line option (--steps, --seed, --walks, --queue, --threads); manchego with no options
 # builds as these say.
 search:

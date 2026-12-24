@@ -675,6 +675,15 @@ mode ran many searches and continued the best. Both were removed:
 | **Letters as part of the search state** (`opt.letter_moves 0.1`: the shader names' one-letter alphabet searched, a move trading two letters and the quick polish's letter swaps; fresh 20k builds, the nine examples, six seeds; then 200k builds) | **Kept, on by default.** On 200k builds (resumed from the 100k checkpoints of today's search for 100k steps, the nine examples, three seeds) −73 bytes over 27 builds (20/1/6, p 0.009) at 9% more time, and −49 against the default given 110k steps (18/0/9, p 0.12; the mean walk −45, 22/1/4, p 0.001); the extra 10k steps alone gave −24. On fresh 20k builds: against 20k steps −215 bytes over 54 builds (41/2/11, p < 0.001) at 51% more time; against 30k steps (40% more time) −86 (33/1/20, p 0.10), still at 8% more time. The walks' mean is 27 worse than at 30k steps: the gain is in the polishes' letter swaps. From the 50k checkpoints for 20k steps −13 (12/1/8) at 39% more time. kornell_box and fluid_dynamics_101 gain most (11–17 bytes each over three seeds). |
 | **The names' alphabet by letter frequency** (`opt.name_alphabet frequency`: the letters the page uses most first) | Not kept. +7 bytes over 27 fresh 20k builds (15/0/12); `--steps 1` −10 on the ten examples. |
 
+**INCENDIUM's settings one at a time** (at Brotli's cost, 50k steps where known): without `keep_short_names` 33 bytes
+bigger (8 December 2026), the page as long but the `advect` shader's names compressing worse; with the `fields` move 11.5 bigger and with
+`js_names` 10; without the old packer's hand-picked names 3 bigger; without the `operands` move 1 bigger; comma bodies and
+the `inline`, `inline-multi` and `reuse` passes changed nothing; `dce` 1.5 bigger on average, and `opt.js.minify` on the
+hand-minified script 4.5. `group_local_names` was worth about 44 bytes there, and cost highway_4k and knits_n_sips about 25 each.
+
+**The first letter of the WebGL aliases free** instead of always `j[0]` (10-second searches): kornell_box 944 to 939 bytes and minimal
+726 to 717; core_critical and highway_4k within the noise.
+
 ### Freer names on INCENDIUM (December 2026)
 
 INCENDIUM's project file holds the search back: `keep_short_names` with `short_name_release: 0.01`
@@ -752,6 +761,16 @@ Measured and left out:
 
 ## Brotli encoder
 
+- **The defaults** (`zopfli_passes` 3 and `refine_iterations` 1000 instead of stock's 2 and 100), measured with the
+  search at Brotli's cost: 45 bytes smaller over the ten examples at 20k steps, on every seed, at 1.26× the time.
+  INCENDIUM at equal time 6.9 bytes smaller on average (5 of 8 seeds). They won the settings race on five of nine
+  examples, and the `--no-search` builds were 58 bytes smaller in total. The gain isn't even: knits_n_sips and
+  core_critical 25–32 bytes smaller, virgo_1302 15 bigger, highway_4k 7 and kornell_box 3. Measured again:
+  [above](#re-measured-on-todays-search-december-2026).
+- **rust-brotli against Google's C encoder:** the same stream on about 97% of pages, a few bytes either way on the rest.
+- **A per-thread pool of the encoder's buffers** took 9% off a call at 32 threads (allocator contention).
+- **Inside a call,** beside the shares [above](#what-the-measurements-established): histogram clustering 9–16%, block
+  splitting 3%.
 - **Parameters:** block size, NPOSTFIX/NDIRECT, a size hint, literal context modelling off, every
   window from 16 bits up: none gives a smaller stream for our pages.
 - **15 quality-11 limits raised, 465 settings per page:** 2 bytes on 11 searched pages, 94 on 10
@@ -822,7 +841,7 @@ Measured and left out:
   | 32 | 21%, none | 16%, 19 (1) |
 
   A stopped call skips passes 2 and 3 and everything after the parse, about 60% of a call (the
-  shares under [BROTLI.md](BROTLI.md#what-else-was-measured)), so a margin of 16 would take about
+  shares under [What the measurements established](#what-the-measurements-established)), so a margin of 16 would take about
   20% off the walks' Brotli time, 32 about 10–12%. Without lost acceptances a walk takes the same
   steps, so its pages stay the same; mature walks at 32 bits lost none.
   - *Most losses came from stale pairs.* A state polished or resumed keeps the estimate and cost

@@ -27,13 +27,12 @@ Minifier, Closure Compiler and a PNG bootstrap. Changes for Manchego:
 * **The script is readable:** `gl.CONSTANT` names that `opt.js.minify` turns into numbers, and
   `CODE_WEBGL_ALIASES` instead of the hardcoded `G[j[0]+j[6]]` loop and the `webgl.csv` rename
   table. The calls are bare inside `with (gl)` as in the release, each marked
-  `/*@WEBGL*/.method(...)`, which the build writes as its alias or full name: about 14 bytes
-  smaller than `gl.` in front of every call (100k-step searches, seeds 0-2: 3763, 3767, 3762
-  against 3770, 3791, 3774). The build picks `j[2]+j[6]`, safe in Chrome and Firefox. The release's
-  `j[0]+j[6]` loop works in Firefox too (the nfo recommends Firefox).
+  `/*@WEBGL*/.method(...)`, which the build writes as its alias or full name, smaller
+  than `gl.` in front of every call. The build picks the letters, safe in Chrome and Firefox. The
+  release's `j[0]+j[6]` loop works in Firefox too (the nfo recommends Firefox).
 * **Everything else is the original:** the sample loop (`i` counts on from `TEXTURE_MAG_FILTER`, 10240,
   to 10640: 44 frames of nine samples), the opacity workaround for browser crashes, and the shaders,
-  hash included. The sampler `A` is never looked up (it stays on texture unit 0), which Manchego now
+  hash included. The sampler `A` is never looked up (it stays on texture unit 0), which Manchego
   accepts.
 
 ## Checked

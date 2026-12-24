@@ -194,7 +194,7 @@ To cmd, a line that starts with `:` is a label, which it skips. `Content-Encodin
 
 ## Comparing the methods
 
-The TCP bootstrap gives up some of what HttpListener did for it, for 65 (or 58) bytes. All of them work in the browsers they target. `tcp` was tested in headless Chrome and Edge 159 and `tcp_firefox` in those and in headless Firefox 162, on Windows 11, with the browser sent to the page by the test and not by `saps`. A real double-click was tried by hand for one intro: the `tcp` file with Chrome as the default browser and the `tcp_firefox` file with Firefox. `http` is the bootstrap Manchego shipped before.
+The TCP bootstrap gives up some of what HttpListener does, for 65 (or 58) bytes. All of them work in the browsers they target. `tcp` was tested in headless Chrome and Edge 159 and `tcp_firefox` in those and in headless Firefox 162, on Windows 11, with the browser sent to the page by the test and not by `saps`. A real double-click was tried by hand for one intro: the `tcp` file with Chrome as the default browser and the `tcp_firefox` file with Firefox.
 
 **What works the same:**
 
@@ -227,7 +227,7 @@ Use `http` where the compo machine's browser is unknown. Use [`safe`](#the-safe-
 
 ## The HttpListener bootstrap
 
-`output.server: http`, Manchego's bootstrap before the TCP one. Every byte of the file is both a Windows batch file and a Brotli stream. When you double-click it:
+`output.server: http`. Every byte of the file is both a Windows batch file and a Brotli stream. When you double-click it:
 
 1. cmd reads the first line and runs it. The line starts PowerShell.
 2. PowerShell starts a web server on `http://[::1]:9999/` and opens the default browser there.

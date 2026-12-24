@@ -139,7 +139,7 @@ fluid_dynamics_101, kornell_box, knits_n_sips, highway_4k, newton_protocol and c
 
 #### Browsers
 
-The loop gives each alias to the last property with it in the browser's for-in order, and browsers enumerate in different orders: with index 9, `bindBuffer`, `bindTexture` and `blendColor` all get `br`, and Chrome gives it to `bindTexture`, Firefox to `blendColor`. [`opt.webgl_aliases.mode`](SETTINGS.md#optwebgl_aliases) picks which methods may be renamed: those that get their alias in the orders of the browsers it names (by default Chrome and Firefox), or with `unique` only those whose alias no other WebGL property has. Fewer qualify for `unique`: core_critical came out about 55 bytes bigger than with `chrome_firefox`, no smaller than with no aliases.
+The loop gives each alias to the last property with it in the browser's for-in order, and browsers enumerate in different orders: with index 9, `bindBuffer`, `bindTexture` and `blendColor` all get `br`, and Chrome gives it to `bindTexture`, Firefox to `blendColor`. [`opt.webgl_aliases.mode`](SETTINGS.md#optwebgl_aliases) picks which methods may be renamed: those that get their alias in the orders of the browsers it names (by default Chrome and Firefox), or with `unique` only those whose alias no other WebGL property has. Fewer qualify for `unique`, which can cost all that the aliases save ([EXPERIMENTS.md](EXPERIMENTS.md#names)).
 
 The orders are `page::WEBGL1` (Chrome 158), `page::FIREFOX` (Firefox 161) and `page::SAFARI` (Safari 27) for WebGL 1, and `page::WEBGL2` (Chrome 156), `page::FIREFOX2` (Firefox 161) and `page::SAFARI2` (Safari 27) for WebGL 2, recorded with [tools/webgl_order.html](../tools/webgl_order.html), which records both: open it in a browser to record another one.
 
@@ -149,4 +149,4 @@ The build reads which methods the script calls and how often (after the `DEBUG` 
 
 The loop aliases the constants too (`COLOR_ATTACHMENT0`), and their for-in order isn't recorded. With a first index other than 0 a method's alias can be a constant's (constants start with a capital, methods don't), so such a method is never renamed.
 
-`letters` sets the alias length: 2 (default) or 3, which lets more methods have an alias of their own but makes every call one byte longer. `auto` tries both. In the examples 3 letters never won: core_critical and highway_4k came out 25 and 8 bytes bigger with `auto`. Letting the first index vary made kornell_box 944 -> 939 and minimal 726 -> 717 bytes (10-second searches); core_critical and highway_4k stayed within noise.
+`letters` sets the alias length: 2 (default) or 3, which lets more methods have an alias of their own but makes every call one byte longer. `auto` tries both. In the examples 3 letters never win ([EXPERIMENTS.md](EXPERIMENTS.md#names)).

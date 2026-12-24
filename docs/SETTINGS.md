@@ -88,7 +88,7 @@ The details go to `data/build.log`: each rewrite of the measured shader passes, 
 
 For developing the search and the polish, not for normal builds. `--checkpoints DIR` writes the search's states to `DIR/step_<N>.json`, and `--resume FILE` starts from a checkpoint instead of the search's start. What a checkpoint holds depends on [`search.cost`](#searchcost):
 - **`coded`** (the default): the best state after each round of walks and at the end. `--checkpoint-every` changes nothing, and the build warns. A resume starts from the best of the checkpoint's walks.
-- **`brotli`**: every walk's best state at the end of the walks, and with `--checkpoint-every N` (`25k`) also every N steps. Each walk's current state (DLAS's, which drifts on ties between improvements) is saved beside its best, with its cost (`current`); a resume uses the best, and checkpoints without `current` (older ones) load as before. Walk i goes on from the checkpoint's walk i.
+- **`brotli`**: every walk's best state at the end of the walks, and with `--checkpoint-every N` (`25k`) also every N steps. Each walk's current state (DLAS's, which drifts on ties between improvements) is saved beside its best, with its cost (`current`); a resume uses the best, and `current` may be missing. Walk i goes on from the checkpoint's walk i.
 
 With `--steps 0` a resume has no walks, only the polish.
 
@@ -216,7 +216,7 @@ These are errors:
 - an entry that neither the shaders nor the script has;
 - in the script, a name already in use, or a variable written as a shorthand property (`{device}`).
 
-Use it to pin a name the script needs (a uniform it looks up by a string that is not a template literal), or to carry over names found by an earlier search. Pinned names shrink the search space, so a short search can do better with good pins; on INCENDIUM, removing the old packer's hand-picked names cost 3 bytes at 50 000 steps.
+Use it to pin a name the script needs (a uniform it looks up by a string that is not a template literal), or to carry over names found by an earlier search. Pinned names shrink the search space, so a short search can do better with good pins.
 
 ### `source.webgl_context`
 
@@ -240,7 +240,7 @@ What the build may change to make the intro smaller. None of it can break the in
 
 Default `false`. Runs Oxc on the script: constant folding, dead code removal, shorter statements, one-letter names for every variable (top level included), and `gl.CONSTANT` becomes its number. Without it the script is kept as written, stripped of comments and whitespace; a WebGPU script's flag constants (`GPUBufferUsage.STORAGE`) still become numbers.
 
-Use it for a readable script. Leave it off for a hand-minified one: Oxc's output is not always smaller after Brotli. On INCENDIUM's hand-minified script it cost 4.5 bytes on average. It also changes which script names the search may rename: without it, top-level variables keep their names, since the HTML may name them (`onclick="f()"`).
+Use it for a readable script. Leave it off for a hand-minified one: Oxc's output is not always smaller after Brotli. It also changes which script names the search may rename: without it, top-level variables keep their names, since the HTML may name them (`onclick="f()"`).
 
 ### `opt.js.compress_variants`
 
@@ -294,10 +294,7 @@ Default: no pass skipped. The shader passes not run, as a list: `skip_passes: [r
 
 Without `rename` the shader names stay as written, and the name moves (`module_names`, `local_names`, `fields`) are off.
 
-All passes are on by default because they usually help. Skip one when it makes the file bigger: a shorter page can compress worse.
-- On INCENDIUM, `simplify`, `inline-locals` and `float-loops` each take about 70 bytes off the page but land within the seed spread of the file size.
-- `dce` made it 1.5 bytes bigger on average.
-- `inline`, `inline-multi` and `reuse` changed nothing ([EXPERIMENTS.md](EXPERIMENTS.md#shader-and-script-passes)).
+All passes are on by default because they usually help. Skip one when it makes the file bigger: a shorter page can compress worse ([EXPERIMENTS.md](EXPERIMENTS.md#shader-and-script-passes)).
 
 Skip `rename` to reproduce another packer's naming, or to read the minified output with its source names. Compare with `--no-search` first, then with several seeds.
 
@@ -339,10 +336,7 @@ The kinds are the same in every language: `statements` moves a shader's statemen
 
 With `module_names`, `local_names`, `fields` or `js_names` off, `copies` and `clusters` leave those names alone too. A module-scope or local name can still change to make room for another, and `letters` still trades the letters of all shader names.
 
-A move kind in the list is off for good: with `swizzles` off the swizzles print as written, and with `commas` off there are no comma bodies. Turn a move off when it costs bytes on average at the step counts you use: each move kind makes the space larger, and a larger space needs more steps. On INCENDIUM at 50 000 steps:
-- turning on `fields` cost 11.5 bytes, and `js_names` 10 (with the search of December 2026 `fields` pays in long searches: [EXPERIMENTS.md](EXPERIMENTS.md#freer-names-on-incendium-december-2026));
-- `operands` saved 1;
-- `commas` changed nothing ([EXPERIMENTS.md](EXPERIMENTS.md#shader-and-script-passes)).
+A move kind in the list is off for good: with `swizzles` off the swizzles print as written, and with `commas` off there are no comma bodies. Turn a move off when it costs bytes on average at the step counts you use: each move kind makes the space larger, and a larger space needs more steps. Measure it on several seeds ([EXPERIMENTS.md](EXPERIMENTS.md#names)).
 
 ### `opt.keep_short_names`
 
@@ -352,19 +346,19 @@ Default `false`. Names that are one letter long as written keep their letter:
 
 `short_name_release` makes this a soft rule.
 
-Use it when the source already uses one-letter names chosen with care, typically a hand-minified or previously packed shader. It shrinks the name space, so a short search finds good names sooner. On INCENDIUM turning it off cost about 33 bytes at 50 000 steps, the largest single effect in the 2026-12-08 ablation: the page was the same length, but the search's naming of the `advect` shader compressed worse. Longer searches don't make up for it: 47 bytes at 500 000 steps ([EXPERIMENTS.md](EXPERIMENTS.md#freer-names-on-incendium-december-2026)).
+Use it when the source already uses one-letter names chosen with care, typically a hand-minified or previously packed shader. It shrinks the name space, so a short search finds good names sooner. Longer searches don't make up for good names lost: the author's are a start the search doesn't find by itself ([EXPERIMENTS.md](EXPERIMENTS.md#freer-names-on-incendium-december-2026)).
 
 ### `opt.short_name_release`
 
 Default `0`. With `keep_short_names`: the share of the search's moves (0 up to, not including, 1) that release one of the kept one-letter names to the search, or give a released one its letter back. A released shader name is ranked like any other. A released script variable can be swapped like any other, and gets its letter back only where the letter is free in its scopes. At `0.01` one move in a hundred is such a move: the search starts from the author's names and drops one only when the acceptance rule takes the change.
 
-Use it when the hand-picked names are good but probably not all of them are best. On INCENDIUM `0.1`, with the `fields` move on as well, was 7 to 8 bytes smaller than `0.01` without it in searches of 500 000 steps and more ([EXPERIMENTS.md](EXPERIMENTS.md#freer-names-on-incendium-december-2026)); `0.3` was no better. It's an error without `keep_short_names`.
+Use it when the hand-picked names are good but probably not all of them are best. Values from `0.01` to `0.1` are worth trying ([EXPERIMENTS.md](EXPERIMENTS.md#freer-names-on-incendium-december-2026)). It's an error without `keep_short_names`.
 
 ### `opt.group_local_names`
 
 Default `false`. Names locals by role: the k-th local of a given source name shares one name in every function, and the search's `local_names` move splits and merges these groups. When it is on, the build costs the grouped and the ungrouped starting names and starts from whichever is smaller (hand-written names tend to be roles; machine-made ones may not be).
 
-Use it when several functions use the same local names for the same purpose (`p`, `d`, `col`): equal names in equal places repeat, and repeats compress. It helps INCENDIUM by about 44 bytes and costs highway_4k and knits_n_sips about 25 each, so measure it per intro.
+Use it when several functions use the same local names for the same purpose (`p`, `d`, `col`): equal names in equal places repeat, and repeats compress. It helps some intros and costs others bytes, so measure it per intro ([EXPERIMENTS.md](EXPERIMENTS.md#names)).
 
 ### `opt.local_group_moves`
 
@@ -383,7 +377,7 @@ Default `true`. Groups locals by where the code repeats, without the compressor 
 
 One-letter (with `keep_short_names`), pinned and kept names stay out of it. Without search the clone grouping is used as it is. With search it is one of the starting candidates, and restarts (`experimental.restart`) regroup: every other fresh restart and the first strain of each round try another random clustering.
 
-Use it unless a measurement says otherwise: on INCENDIUM with scrambled local names it beat the hand naming (3987.6 against 3995.0 after 20 000 steps, five seeds).
+Use it unless a measurement says otherwise.
 
 ### `opt.literal_spellings`
 
@@ -391,15 +385,15 @@ Default `true`. A float literal with an exponent may also print without it (`1e-
 
 ### `opt.spare_bytes`
 
-Default `true`. After a search at the final coding, puts spaces between tokens and the zeros of `.5` and `1.` into the page where they make it smaller: a copy that would end there runs on. The page's markup, scripts and shaders keep their tokens. It took 1.0 bytes a page off for 2.5% more processor time (27 builds of 20k steps).
+Default `true`. After a search at the final coding, puts spaces between tokens and the zeros of `.5` and `1.` into the page where they make it smaller: a copy that would end there runs on. The page's markup, scripts and shaders keep their tokens. It takes about a byte a page off for 2.5% more processor time.
 
 ### `opt.letter_moves`
 
-Default `0.1`; `0` turns it off. The weight of the `letters` move kind (as in the [table](#optskip_moves); `choices` is 0.1). The search's names are ranks: the i-th symbol takes the i-th free short name, so the ranks alone never change which letters appear (the default search's walks go on with [a name of its own](INTERNALS.md#the-search-step-by-step) for each symbol). With this above 0 the state also holds a permutation of the one-letter names, and a `letters` move picks a letter the shaders print and trades it with another: with an unused letter every name with the first letter gets the second (Pakettic's rename), with a used one the two trade in every scope at once. The quick polish (also the mid-walk ones) then tries every such trade: about 52 for each letter in use. Letters a fixed name keeps (`source.names`, `/*@NAME*/`, `keep_short_names`) stay out. The script's names keep their own letters.
+Default `0.1`; `0` turns it off. The weight of the `letters` move kind (as in the [table](#optskip_moves); `choices` is 0.1). The search's names are ranks: the i-th symbol takes the i-th free short name, so the ranks alone never change which letters appear (the default search's walks go on with [a name of its own](INTERNALS.md#the-search-step-by-step) for each symbol). With this above 0 the state also holds a permutation of the one-letter names, and a `letters` move picks a letter the shaders print and trades it with another: with an unused letter every name with the first letter gets the second (Pakettic's rename), with a used one the two trade in every scope at once. The polish tries every such trade: about 52 for each letter in use. Letters a fixed name keeps (`source.names`, `/*@NAME*/`, `keep_short_names`) stay out. The script's names keep their own letters.
 
 Checkpoints save the permutation; one saved without it loads as no permutation.
 
-At `0.1`, on fresh 20k builds of the nine examples (six seeds), 215 bytes smaller over 54 builds (41 smaller, 11 bigger) at 51% more build time. Against the default at 30k steps, which takes about as long, 86 bytes smaller (33 smaller, 20 bigger, p 0.10) at 8% more time. Its walks are no better than those at 30k steps: the gain is in the polish's letter trades. On 200k builds (resumed from 100k checkpoints, three seeds) 73 bytes smaller over 27 builds (20 smaller, 6 bigger) at 9% more time, and 49 smaller than the default given that time in steps (18 smaller, 9 bigger; the mean walk 45 smaller, 22 to 4, p 0.001) ([EXPERIMENTS.md](EXPERIMENTS.md#names)).
+How it measured: [EXPERIMENTS.md](EXPERIMENTS.md#names).
 
 ### `opt.webgl_aliases`
 
@@ -417,7 +411,7 @@ WebGL method aliases, TeapotTracer's `for(j in g)g[j[0]+j[6]]=g[j]`, written whe
   Inside `with (context)` the calls are written `/*@WEBGL*/.method(...)` and come out bare ([WRITING_INTROS.md](WRITING_INTROS.md#webgl-aliases)). Then no alias may be a keyword, and the script's names are kept off the context's properties and the loop's keys. The name search keeps its own names off them, and the build skips any letter choice whose keys include a name the search doesn't rename.
 - **`letters`**, default `2`. Letters in an alias: `2`, `3`, or `auto`, which tries both and keeps the smaller page. Three letters let more methods have a key of their own, but every call is a letter longer.
 - **`loop_var`**, default `j`. The loop's variable, a global the loop leaves the last name in. Change it if the script uses `j`.
-- **`candidates`**, default `6`. How many letter choices the build keeps per group (two or three letters, starting at the first letter or not), best by the estimate, before compressing each. The search switches between all of them. More candidates can make the unsearched page smaller: with `letters: auto` and `candidates: 100`, knits_n_sips lost 18 bytes and core_critical and highway_4k 2 each. But in a 50 000-step search on knits_n_sips the search never left the 2-letter choice it started with, so the searched size didn't change ([EXPERIMENTS.md](EXPERIMENTS.md#names)).
+- **`candidates`**, default `6`. How many letter choices the build keeps per group (two or three letters, starting at the first letter or not), best by the estimate, before compressing each. The search switches between all of them. More candidates can make the unsearched page smaller, but hardly the searched one ([EXPERIMENTS.md](EXPERIMENTS.md#names)).
 
 `--opt.webgl_aliases.mode off` shows what the aliases are worth without editing the project.
 
@@ -438,7 +432,7 @@ The effort of Brotli's quality 11. One setting serves every Brotli call of a bui
 - **`context_literal_costs`**, default `false`. The passes after the first cost each literal by the clustered histogram of its block type and context in the previous pass's metablock, as the stream codes it, instead of one order-0 histogram. A metablock built per pass.
 - **`context_map_search`**, default `0`. Rounds of an exact local search of the literal context map: single (block type, context) entries move to another cluster or a new one while the metablock as written gets smaller. Many metablock writes per stream, so about three times a build's time with `search.cost: brotli`. The written file tries 4 rounds when this is 0.
 
-Higher values are slower and may compress better. Measured with the search at Brotli's cost, the defaults beat stock on five of the nine examples. They made the `--no-search` builds 58 bytes smaller in total, and cost about 20–25% more time per step ([BROTLI.md](BROTLI.md#past-quality-11)). `--brotli.zopfli_passes 2 --brotli.refine_iterations 100` gives stock rust-brotli. The build prints the setting when it is not the default.
+Higher values are slower and may compress better. With `search.cost: brotli` the defaults take about 20–25% more time per step than stock, and make smaller pages at equal time ([EXPERIMENTS.md](EXPERIMENTS.md#brotli-encoder)). `--brotli.zopfli_passes 2 --brotli.refine_iterations 100` gives stock rust-brotli. The build prints the setting when it is not the default.
 
 ## search
 
@@ -451,7 +445,7 @@ Ctrl+C during the search stops every walk; the build then polishes and writes th
 Default `coded`. What a candidate page costs (with [`output.server: zip`](#outputserver) always its bits [packed with PPMd](PPMD.md#the-search)):
 
 - `coded`: the bits of its final coding. The written file isn't the stream Brotli's own encoder makes but a smaller one, looked for at the end ([BROTLI.md](BROTLI.md#the-written-files-own-coding)). Each state of the search keeps the coding of its page, and a candidate's is its parent's, carried over. That is several times faster than a Brotli call and closer to the written file.
-- `brotli`: a Brotli call at quality 11 per candidate, the search of earlier versions: independent DLAS walks (diversified late acceptance search, history 5), as in [pakettic](https://github.com/vsariola/pakettic), then the polish of the smallest. The written file still gets its final coding.
+- `brotli`: a Brotli call at quality 11 per candidate, in independent DLAS walks (diversified late acceptance search, history 5), as in [pakettic](https://github.com/vsariola/pakettic), then the polish of the smallest. The written file still gets its final coding.
 
 [EXPERIMENTS.md](EXPERIMENTS.md#searching-at-the-final-coding-december-2026) compares the two, and [Search algorithms](EXPERIMENTS.md#search-algorithms) covers what was tried and removed. The settings below marked *brotli only* change nothing with `coded`; the build warns when one is set.
 
@@ -477,7 +471,7 @@ Default `auto`. A walk's candidates in flight. Each candidate is a mutation of t
 
 With `cost: coded`, `auto` is `1`: a walk a thread. Fewer and longer walks at queue 8 end level at the same time.
 
-With `cost: brotli`, queue 4 beats 8 and 32 per step, and 1 is about the same as 4 ([EXPERIMENTS.md](EXPERIMENTS.md#what-the-measurements-established)). There `auto` is `8` for a build of 50k steps or fewer, and its walks make 1.85 times the steps asked plus 15k (52k for 20k; at most 10 times): with the default walks (threads / queue) that is half as many walks, each deeper, in about the time of the queue-4 build (over the examples together; one page can take from about 0.8 to 1.6 times as long). The build prints when it chose this; `--queue 4` gives the queue-4 build. On fresh builds of the nine examples (three seeds), `auto` came to 241 bytes smaller in total than `--queue 4` at 5k steps in 1.06× the time, 117 smaller at 20k and level at 50k (12 smaller), both in 0.99×; at 200k steps the same trade lost 74 bytes, and the checkpoints put the crossing at about 50–60k steps ([EXPERIMENTS.md](EXPERIMENTS.md#re-measured-on-todays-search-december-2026)). The other settings that follow the steps (the wide polish, the mildest ascent's moves) go by the steps asked, not the walks' own. A resumed build (`--resume`) keeps queue 4, as its checkpoint's walks were made with.
+With `cost: brotli`, `auto` is `8` for a build of 50k steps or fewer, and its walks make 1.85 times the steps asked plus 15k (52k for 20k; at most 10 times): with the default walks (threads / queue) that is half as many walks as at queue 4, each deeper, in about the same time (over the examples together; one page can take from about 0.8 to 1.6 times as long). The build prints when it chose this. Longer builds get queue 4, where the deeper walks no longer pay ([EXPERIMENTS.md](EXPERIMENTS.md#re-measured-on-todays-search-december-2026)). The other settings that follow the steps (the wide polish, the mildest ascent's moves) go by the steps asked, not the walks' own. A resumed build (`--resume`) uses queue 4.
 
 ### `search.threads`
 
@@ -489,19 +483,19 @@ Default unset: all hardware threads. The worker threads, shared out among the wa
 - `quick`: the smallest walk's end, with every single change (operand order, alternatives, comma bodies, swizzle letters, alias choice) until none helps.
 - `wide`: after that, also every pair swap of the names and orders and every relocation ([opt.skip_moves](#optskip_moves)). It does this on the three smallest walks and keeps the smallest. A 20 000-step walk tries only a few of these moves from where it ends.
 
-On the nine examples at the default steps (seed 0), `wide` came to 111 bytes smaller in total (28 545 against 28 656), at 790 s of build time against 563 s. Its time depends on the size of the page and not on the steps, up to about another 20 000-step search, so `auto` leaves it out of shorter builds. On longer ones it is cheaper and still pays: resumed from checkpoints of 200k-step builds (three seeds), it beat spending its time on more steps at every step tried, by 61 bytes in total over the 27 builds at 200k, for about 12 s each ([EXPERIMENTS.md](EXPERIMENTS.md#the-final-polish)). Command line: `--polish` (`wide`), `--no-polish` (`quick`).
+The time of `wide` depends on the size of the page and not on the steps, up to about another 20 000-step search, so `auto` leaves it out of shorter builds. On longer ones it is cheaper, and pays more than the same time in steps ([EXPERIMENTS.md](EXPERIMENTS.md#the-final-polish)). Command line: `--polish` (`wide`), `--no-polish` (`quick`).
 
 ### `search.mildest_ascent`
 
 *brotli only*. Default unset: 10 after the quick polish, 20 after the wide one; `0` turns it off. After the polish, a step uphill and down again. The polish ends where no single change helps. Of the single changes its last round tried, the 10 (or 20) that worsen the page least are each made alone, and each is followed by the quick polish: first with the changed part held, then everything. The smallest result is kept when it beats the polish; otherwise the polish's page stays. It is deterministic, so the rebuild command gives the same page.
 
-From the polished 200k-step builds of the nine examples (three seeds) it took 29 bytes off the 27 pages: smaller on 9, the same on 18, bigger on none, at about a fifth more polish time. On fresh 20k builds (three seeds) it took off 5 bytes (smaller on 8, bigger on 1) at 6% more build time. With the wide polish 20 moves are the default: on 54 polished 200k pages (two sets of checkpoints, three seeds each) they took 19 bytes more off than 10 (smaller on 10, bigger on none) for about 5 s more a build, under 1% of a 200k build ([EXPERIMENTS.md](EXPERIMENTS.md#the-final-polish)). The build log lists the moves and their costs.
+It makes about a page in three a few bytes smaller, for about 6% more build time after the quick polish and under 1% of a 200k build after the wide one ([EXPERIMENTS.md](EXPERIMENTS.md#the-final-polish)). The build log lists the moves and their costs.
 
 ### `search.early_stop`
 
 *brotli only*, and with [`output.server: zip`](#outputserver), whose PPMd coding of a candidate stops once it has passed the last change and is this many bits above the limit. Default `8`; `0` turns it off. A candidate's Brotli call stops after the first of its three parse passes when the cost it predicts is this many bits above what the walk would accept (in the polish, above the best so far). The prediction is the parent's cost plus the difference of the two pages' pass-1 estimates. A stopped candidate is rejected, as it almost always would be anyway, and the walk goes on to the next.
 
-It changes the result, slightly: a few accepted moves are lost, about 1 in 100 early in a build and under 1 in 1000 later. On fresh 10k builds of seven examples (two seeds), 8 bits took 28% off the build time, 16 bits 20% and 24 bits 15%, and at the same steps every margin's pages were as small as without it (the differences within the noise). The polish and the mildest ascent stop candidates too ([EXPERIMENTS.md](EXPERIMENTS.md#build-speed)). Command line: `--search.early_stop N`.
+It changes the result, slightly: a few accepted moves are lost, about 1 in 100 early in a build and under 1 in 1000 later. At `8` a build at Brotli's cost takes about 28% less time, and its pages are as small as without it. The polish and the mildest ascent stop candidates too ([EXPERIMENTS.md](EXPERIMENTS.md#build-speed)). Command line: `--search.early_stop N`.
 
 ## experimental
 
@@ -513,7 +507,7 @@ Off by default (`0`). Restarts within each walk: a search episode ends when its 
 
 With `strains: S`, each round after the first searches S strains of the best state so far, each with a different random share of its linked parts randomized (per shader declaration and page group). `strain_share` (above 0, at most 1) fixes that share; at 0 it is 1/S. `strains` needs `restart`.
 
-`restart: 4000, strains: 3` helped INCENDIUM at 30 s builds. `seed: 1, restart: 8000, strains: 3` at 300 000 steps gave its best result in the days of one long search.
+`restart: 4000, strains: 3` is a start for short builds, `restart: 8000` for 300 000 steps.
 
 ### `experimental.mid_polish_letters`
 

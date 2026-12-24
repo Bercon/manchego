@@ -14,8 +14,10 @@ in [EXPERIMENTS.md](EXPERIMENTS.md), what is left in [FUTURE.md](FUTURE.md).
 
 ## The search
 
+- Kirkpatrick, S., Gelatt, C. D. & Vecchi, M. P. (1983). Optimization by simulated annealing.
+  *Science* 220. The acceptance rule of the default search's walks, and of the final coding.
 - Namazi, M., Sanderson, C., Newton, M. A. H. & Sattar, A. (2018). Diversified late acceptance
-  search. *AI 2018*. arXiv:1806.09328. The acceptance rule of every walk.
+  search. *AI 2018*. arXiv:1806.09328. The acceptance rule of the walks at Brotli's cost.
 - Burke, E. K. & Bykov, Y. (2017). The late acceptance hill-climbing heuristic. *European Journal
   of Operational Research* 258(1). The rule DLAS extends.
 - Hoos, H. H. & Stützle, T. (2004). *Stochastic Local Search: Foundations and Applications*.
@@ -54,8 +56,6 @@ in [EXPERIMENTS.md](EXPERIMENTS.md), what is left in [FUTURE.md](FUTURE.md).
 
 ## Methods tried and dropped
 
-- Kirkpatrick, S., Gelatt, C. D. & Vecchi, M. P. (1983). Optimization by simulated annealing.
-  *Science* 220.
 - Earl, D. J. & Deem, M. W. (2005). Parallel tempering: theory, applications, and new
   perspectives. *Physical Chemistry Chemical Physics* 7.
 - Lourenço, H. R., Martin, O. C. & Stützle, T. (2003). Iterated local search. In *Handbook of

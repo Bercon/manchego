@@ -11,17 +11,16 @@ the change is to the walks' later steps. `tools/checkpoint_builds.sh` writes fre
 
 ## Where it stands
 
-Since December 2026 the written file is a coding of our own, and the search costs its candidates by
-it ([BROTLI.md](BROTLI.md#the-written-files-own-coding)). [Twenty
-experiments](EXPERIMENTS.md#twenty-experiments-on-the-coded-pages-december-2026) on top of that took another 57 bytes a
-page off. What they say about what is worth trying:
+The written file is a coding of our own, and the search costs its candidates by it
+([BROTLI.md](BROTLI.md#the-written-files-own-coding)). What [the experiments on
+it](EXPERIMENTS.md#twenty-experiments-on-the-coded-pages-december-2026) say about what is worth trying:
 
-- **The names were the largest gain left,** and mostly because legal namings could not be reached. Look first for
-  other choices the state can't express.
+- **Choices the state can't express** hide the largest gains: letting the names reach every legal naming gave more than
+  all else together. Look for others first.
 - **Moves that ask the page pay.** Its coding says where a copy ends and what a literal costs. A guess from that,
   made 32 times for each candidate costed, beats drawing at random.
 - **One good end and a long final stage** beat several ends and several turns, at 20k steps.
-- **Gains don't add up.** What helped the old code by 1–3 bytes was often worth nothing on the new. Measure on the merged code.
+- **Gains don't add up.** What helps by 1–3 bytes alone is often worth nothing beside the rest. Measure on the merged code.
 
 ## Next steps
 
@@ -48,9 +47,9 @@ operands stand the other way round, could propose the order that lets it go on.
 
 ### 3. The finish of long builds
 
-Several ends finished, turns of polish and final stage, and parts taken from other ends lost at 20k steps on today's code, but
-together gained 1.9 ±0.7 bytes a page at 100k on the code before. They are in the history (50ded55, 2e804d2 and 3f5d8fd),
-each with its revert.
+Several ends finished, turns of polish and final stage, and parts taken from other ends lose at 20k steps. At 100k they are
+not measured on the merged code; without the freer names they gained 1.9 ±0.7 bytes a page together. The code is in the git
+history (50ded55, 2e804d2 and 3f5d8fd), each with its revert.
 
 ### 4. The start
 

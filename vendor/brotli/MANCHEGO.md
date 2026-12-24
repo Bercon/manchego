@@ -20,24 +20,22 @@ values, so the default streams are byte-identical to the crate's):
 
 The last five are manchego's encoder experiments, off by default (manchego's docs/EXPERIMENTS.md).
 
-Why, and what they gain: [docs/BROTLI.md](../../docs/BROTLI.md).
+Why, and what they gain: [docs/BROTLI.md](../../docs/BROTLI.md) and [docs/EXPERIMENTS.md](../../docs/EXPERIMENTS.md#brotli-encoder).
 
 ## Faster, same streams
 
-Changes for speed only: every stream is the crate's byte for byte. The first rows (up to the
-clearing) were checked against the unchanged crate on 1188 streams (the example pages and random
-edits of them, both modes, three encoder settings, quality 10 and 11, windows of 16 and 22 bits) and
-take about 20% off a quality-11 call on the example pages, 14-17% off a build. The rows after it
-halve what was left: about 53% off a full call on 4K pages and 45% on 1K pages, and 54% off one
-stopped after the first pass (below). They were checked against the encoder before them with the
-10,998 streams of `brotli_probe streams` on 47 pages.
+Changes for speed only: every stream is the crate's byte for byte. Together they take about 60% off a
+quality-11 call on 4K pages and 55% on 1K pages. The first rows (up to the clearing) are checked against the
+unchanged crate on 1188 streams (the example pages and random edits of them, both modes, three encoder
+settings, quality 10 and 11, windows of 16 and 22 bits), the rows after it against the encoder with only the
+first ones on the 10,998 streams of `brotli_probe streams` on 47 pages.
 
 | Change | Where |
 |---|---|
 | The optimal parse probes the 16 distance-cache distances once per distinct distance cache at a position, not once per start candidate: about half the candidates share one. The hits are replayed with each candidate's own cost, in the same order | `UpdateNodes`, `ProbeDistanceCache` (`hq.rs`) |
 | A start candidate is written once, in its sorted place in the queue, instead of built on the stack, copied in and swapped back (a store-forwarding stall per position) | `StartPosQueue::push_slot` (`hq.rs`) |
 | The common prefix of two byte strings is found eight bytes at a time | `FindMatchLengthWithLimit` (`static_dict.rs`) |
-| No redundant clearing (the same streams, no measurable time). The H10 bucket table remembers the buckets a call set and puts back only those, so it is handed back to the allocator all "invalid" and manchego's pool hands it out again so: neither the pool's zeroing nor the fill of 2^17 buckets (1 MB of writes a call). The H10 forest, the matches and the Zopfli nodes, which the encoder writes before it reads, are asked without zeroing (`manchego::Want`). A pooled call on INCENDIUM's page writes 1.6 MB instead of 3.8, on kornell_box's 0.4 instead of 2.0 (`brotli_probe alloc`). An allocator that ignores the hints (stock's) gets the old behaviour. Checked: the 3276 streams of `brotli_probe streams` (14 pages, 12 edits each, both modes, three settings, quality 10 and 11, windows 16 and 22) are the same as before, and `compress::tests::skipped_clearing_is_not_needed` fills the unzeroed buffers with garbage and checks the table is clean when freed | `H10Buckets` (`hash_to_binary_tree.rs`), `try_create_hq_zopfli_backward_references` (`hq.rs`), `manchego.rs`; the pool in manchego's `compress.rs` |
+| No redundant clearing (the same streams, no measurable time). The H10 bucket table remembers the buckets a call set and puts back only those, so it is handed back to the allocator all "invalid" and manchego's pool hands it out again so: neither the pool's zeroing nor the fill of 2^17 buckets (1 MB of writes a call). The H10 forest, the matches and the Zopfli nodes, which the encoder writes before it reads, are asked without zeroing (`manchego::Want`). A pooled call on INCENDIUM's page writes 1.6 MB instead of 3.8, on kornell_box's 0.4 instead of 2.0 (`brotli_probe alloc`). An allocator that ignores the hints (stock's) zeroes them all. Checked: the 3276 streams of `brotli_probe streams` (14 pages, 12 edits each, both modes, three settings, quality 10 and 11, windows 16 and 22) are the same with and without, and `compress::tests::skipped_clearing_is_not_needed` fills the unzeroed buffers with garbage and checks the table is clean when freed | `H10Buckets` (`hash_to_binary_tree.rs`), `try_create_hq_zopfli_backward_references` (`hq.rs`), `manchego.rs`; the pool in manchego's `src/compress/pool.rs` |
 | The search for short matches walks a chain of the positions with the same two bytes instead of looking at each of the last 63 | `PairChains` (`hq.rs`) |
 | Of a distance cache's 16 probes only those are made that can give a longer copy: the two bytes that would end it are compared at all 16 distances first, in four loads | `ProbesWithPair` (`hq.rs`) |
 | The nodes' costs are an array of their own, and a parse's command costs are tables by copy length: the shortest useful copy is searched, and a copy's lengths are costed, eight at a time | `ComputeMinimumCopyLength`, `Offer::lengths`, `LengthCosts` (`hq.rs`) |
