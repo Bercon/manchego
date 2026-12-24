@@ -17,7 +17,7 @@ pub struct Edit {
 }
 
 /// One use of a symbol more or less.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct Use {
     kind: u8,
     tree: u8,
@@ -163,12 +163,23 @@ const DISTANCES: usize = 16 + (15 << 3) + (48 << 3);
 
 impl Costs {
     /// The costs from the code lengths, each off by up to `noise.0` bits at random (by
-    /// `noise.1`); a symbol not in use yet is taken as 12 bits.
-    pub fn set(&mut self, c: &Coding, lengths: &Lengths, noise: (u32, u64)) {
+    /// `noise.1`); a symbol not in use yet is taken as 12 bits, if `own` doesn't say otherwise.
+    pub fn set(&mut self, c: &Coding, lengths: &Lengths, noise: (u32, u64), own: Option<&Own>) {
+        let fresh = |kind: usize, t: usize| own.map_or(12 * 16, |o| o.fresh[kind][t]);
         self.literals.clear();
-        self.literals.extend(lengths[0].iter().enumerate().map(|(t, l)| noisy(0, t, l, noise)));
+        self.literals.extend(lengths[0].iter().enumerate().map(|(t, l)| noisy(0, t, l, noise, fresh(0, t))));
         self.commands.clear();
-        self.commands.extend(lengths[1].iter().enumerate().map(|(t, l)| noisy(1, t, l, noise)));
+        self.commands.extend(lengths[1].iter().enumerate().map(|(t, l)| noisy(1, t, l, noise, fresh(1, t))));
+        self.trees.clear();
+        self.trees.extend(lengths[2].iter().enumerate().map(|(t, l)| noisy(2, t, l, noise, fresh(2, t))));
+        for &(kind, t, s, more) in own.map_or(&[][..], |o| &o.more) {
+            let (t, s) = (t as usize, s as usize);
+            *match kind {
+                0 => &mut self.literals[t][s],
+                1 => &mut self.commands[t][s],
+                _ => &mut self.trees[t][s],
+            } += more;
+        }
         self.said.clear();
         self.unsaid.clear();
         for costs in &self.commands {
@@ -176,8 +187,6 @@ impl Costs {
             self.unsaid.push(std::array::from_fn(|insert| Near(COMMANDS[insert].map(|(_, extra, s)| costs[s as usize] + u32::from(extra) * 16))));
         }
         self.alphabet = distance_alphabet(c.postfix, c.direct);
-        self.trees.clear();
-        self.trees.extend(lengths[2].iter().enumerate().map(|(t, l)| noisy(2, t, l, noise)));
         self.distances.clear();
         for clusters in c.distance_map.as_chunks::<4>().0 {
             let trees = clusters.map(|t| &self.trees[t as usize]);
@@ -189,11 +198,47 @@ impl Costs {
     }
 }
 
-/// The costs of a tree's symbols (`Costs::set`).
-fn noisy<const N: usize>(kind: usize, tree: usize, lengths: &[u8], noise: (u32, u64)) -> [u32; N] {
+/// What a window's symbols cost without the window: the code lengths come from counts it is part of,
+/// so that a symbol it alone uses looks as cheap as if it were there anyway.
+#[derive(Clone, Debug, Default)]
+pub struct Own {
+    /// per tree, a symbol not in use: the longest length, and `SAID`
+    fresh: [Vec<u32>; 3],
+    /// (kind, tree, symbol, the 1/16 bits it costs more)
+    more: Vec<(u8, u8, u16, u32)>,
+    uses: Vec<Use>,
+}
+
+/// The 1/16 bits that a new symbol adds to a code's description.
+const SAID: u32 = 3 * 16;
+
+impl Own {
+    /// The symbols `self.uses` taken out of the trees.
+    fn set(&mut self, trees: &Trees, lengths: &Lengths) {
+        for (fresh, lengths) in self.fresh.iter_mut().zip(lengths) {
+            fresh.clear();
+            fresh.extend(lengths.iter().map(|l| u32::from(*l.iter().max().unwrap()).max(3) * 16 + SAID));
+        }
+        self.more.clear();
+        self.uses.sort_unstable_by_key(|u| (u.kind, u.tree, u.symbol));
+        for same in self.uses.chunk_by(|a, b| (a.kind, a.tree, a.symbol) == (b.kind, b.tree, b.symbol)) {
+            let u = same[0];
+            let (kind, t, s) = (u.kind as usize, u.tree as usize, u.symbol as usize);
+            let n = trees[kind][t].counts[s];
+            let left = n.saturating_sub(same.len() as u32);
+            let more = if left == 0 { self.fresh[kind][t].saturating_sub(u32::from(lengths[kind][t][s]) * 16) } else { ((n as f32 / left as f32).log2() * 16.0) as u32 };
+            if more > 0 {
+                self.more.push((u.kind, u.tree, u.symbol, more));
+            }
+        }
+    }
+}
+
+/// The costs of a tree's symbols (`Costs::set`), of those not in use `fresh`.
+fn noisy<const N: usize>(kind: usize, tree: usize, lengths: &[u8], noise: (u32, u64), fresh: u32) -> [u32; N] {
     let mut out = [0; N];
     for (x, &l) in out.iter_mut().zip(lengths) {
-        *x = if l == 0 { 12 * 16 } else { u32::from(l) * 16 };
+        *x = if l == 0 { fresh } else { u32::from(l) * 16 };
     }
     if noise.0 > 0 {
         let salt = noise.1.rotate_left(tree as u32 * 7);
@@ -214,6 +259,8 @@ fn noisy<const N: usize>(kind: usize, tree: usize, lengths: &[u8], noise: (u32, 
 pub struct Window {
     /// the costs `State::parse_again` parses by
     costs: Costs,
+    /// the window's own symbols taken out of those, if so
+    pub own: Option<Own>,
     literals: Vec<u32>,
     cost: Vec<u32>,
     way: Vec<u32>,
@@ -1014,7 +1061,18 @@ impl State {
         (e.from, e.to) = (from, to);
         e.new.clear();
         let mut costs = std::mem::take(&mut w.costs);
-        costs.set(&self.c, &self.lengths, noise);
+        if let Some(own) = &mut w.own {
+            own.uses.clear();
+            let (mut pos, mut extra) = (start as u32, 0);
+            for i in from..to {
+                literal_uses(&self.places, &page.data, pos, copies[i].at, true, &mut own.uses);
+                command_uses(&self.places, &self.c, &copies[i], pos, &self.rings[i], true, |u| own.uses.push(u), &mut extra);
+                pos = copies[i].end();
+            }
+            literal_uses(&self.places, &page.data, pos, end as u32, true, &mut own.uses);
+            own.set(&self.trees, &self.lengths);
+        }
+        costs.set(&self.c, &self.lengths, noise, w.own.as_ref());
         let view = View { page, c: &self.c, places: &self.places, costs: &costs };
         w.parse(&view, start..end, &self.rings[from], copies.get(to), offers, &mut e.new);
         w.costs = costs;

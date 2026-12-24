@@ -3,7 +3,7 @@
 
 use super::finest::Reach;
 use super::follow::DICTIONARY;
-use super::state::{Edit, State, Window, Work};
+use super::state::{Edit, Own, State, Window, Work};
 use super::{Blocks, Care, Coding, Copy, Meter, Page, Word};
 use crate::rng::Rng;
 use crate::search::optimizer::par_map;
@@ -500,6 +500,7 @@ fn anneal(page: &Page, matches: &Matches, chain: &Chain, steps: usize) -> (u32, 
     let (mut best, mut least) = (now.c.clone(), u32::MAX);
     let mut edit = Edit::default();
     let mut window = Window::default();
+    window.own = Some(Own::default());
     let mut next = now.c.clone();
     let (mut costs, mut new) = (Vec::new(), Vec::new());
     now.know_entries(page);

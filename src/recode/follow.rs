@@ -381,7 +381,7 @@ impl Coded {
     fn costs(&self, w: &mut Work) -> &Costs {
         self.costs.get_or_init(|| {
             let mut out = Costs::default();
-            out.set(&self.coding, self.lengths(w), (0, 0));
+            out.set(&self.coding, self.lengths(w), (0, 0), None);
             out
         })
     }
