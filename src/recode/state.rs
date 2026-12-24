@@ -288,12 +288,14 @@ pub type Lengths = [Vec<Vec<u8>>; 3];
 /// The counts of their symbols.
 pub type Trees = [Vec<Histogram>; 3];
 
-/// The quick codes' lengths of the trees.
-pub fn lengths(trees: &Trees, w: &mut Work) -> Lengths {
-    let mut kind = 0;
-    trees.each_ref().map(|trees| {
-        kind += 1;
-        trees.iter().map(|h| Tables::lengths_of(&h.counts, w.quick(h, kind - 1).1)).collect()
+/// The code lengths of the trees: the held codes' (after `State::adopt`), else the quick ones'.
+pub fn lengths(trees: &Trees, held: &Codes, w: &mut Work) -> Lengths {
+    std::array::from_fn(|kind| {
+        let held = held[kind].iter().map(Some).chain(std::iter::repeat(None));
+        trees[kind].iter().zip(held).map(|(h, held)| match held {
+            Some(held) if held.suits(&h.counts) => held.lengths.clone(),
+            _ => Tables::lengths_of(&h.counts, w.quick(h, kind).1),
+        }).collect()
     })
 }
 
@@ -687,12 +689,6 @@ fn literal_uses(places: &Places, data: &[u8], from: u32, to: u32, more: bool, us
 }
 
 impl State {
-    /// `c` counted, without its code lengths: enough for its bits.
-    pub fn counted(page: &Page, c: Coding, w: &mut Work) -> State {
-        let places = Places::new(page, &c);
-        State::placed(page, c, places, Codes::default(), w)
-    }
-
     /// `c` counted, ready to be changed.
     pub fn new(page: &Page, c: Coding, w: &mut Work) -> State {
         State::with(page, c, Codes::default(), w)
@@ -857,7 +853,7 @@ impl State {
         kept
     }
 
-    /// `counted`, with the places known.
+    /// `c` counted, without its code lengths: enough for its bits.
     pub fn placed(page: &Page, c: Coding, places: Places, mut held: Codes, w: &mut Work) -> State {
         let n = page.data.len();
         let alphabet = distance_alphabet(c.postfix, c.direct);
@@ -947,9 +943,25 @@ impl State {
         self.lengths = lengths;
     }
 
-    /// The coding, its bits and its symbols' counts.
-    pub fn parts(self) -> (Coding, u32, Trees) {
-        (self.c, self.bits, self.trees)
+    /// The coding, its bits, its symbols' counts and the codes held for them.
+    pub fn parts(self) -> (Coding, u32, Trees, Codes) {
+        (self.c, self.bits, self.trees, self.held)
+    }
+
+    /// The held codes made to suit the trees as they are, those too far off by now dropped.
+    pub fn adopt(&mut self, w: &mut Work) {
+        let tail = self.last();
+        for kind in 0..3 {
+            for t in 0..self.trees[kind].len() {
+                let quick = self.with_tail(kind, t, tail, |h, _| w.quick(h, kind).0);
+                if quick < self.tree_bits[kind][t] {
+                    self.tree_bits[kind][t] = quick;
+                    self.held[kind][t] = Held::default();
+                }
+                self.fit(kind, t, tail, w);
+            }
+        }
+        self.bits = self.total();
     }
 
     fn tail(&self, pos: u32, end: u32) -> Tail {
@@ -1001,19 +1013,26 @@ impl State {
         })
     }
 
+    /// Makes a tree's held code suit it; false if it is measured by the quick one instead.
+    fn fit(&mut self, kind: usize, t: usize, tail: Tail, w: &mut Work) -> bool {
+        let fit = self.with_tail(kind, t, tail, |h, held| held.fit(&h.counts, &mut w.tables).filter(|x| x.1.is_none() || x.0 <= w.quick(h, kind).0));
+        let held = &mut self.held[kind][t];
+        held.stale = true;
+        if let Some((_, Some(new))) = fit {
+            *held = new;
+            return true;
+        }
+        fit.is_some()
+    }
+
     /// The lengths of the code a tree was measured by, and that code held.
     fn keep_lengths(&mut self, kind: usize, t: usize, tail: Tail, w: &mut Work) {
-        let fit = self.with_tail(kind, t, tail, |h, held| held.fit(&h.counts, &mut w.tables).filter(|x| x.1.is_none() || x.0 <= w.quick(h, kind).0));
-        let (h, held) = (&self.trees[kind][t], &mut self.held[kind][t]);
-        held.stale = true;
-        let Some((_, new)) = fit else {
+        if self.fit(kind, t, tail, w) {
+            self.lengths[kind][t].clone_from(&self.held[kind][t].lengths);
+        } else {
+            let h = &self.trees[kind][t];
             self.lengths[kind][t] = Tables::lengths_of(&h.counts, w.quick(h, kind).1);
-            return;
-        };
-        if let Some(new) = new {
-            *held = new;
         }
-        self.lengths[kind][t].clone_from(&held.lengths);
     }
 
     fn split(&self, kind: usize) -> Split {

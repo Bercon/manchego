@@ -56,6 +56,11 @@ impl Held {
         (sum, missing, idle)
     }
 
+    /// Whether it has a code for every symbol in use.
+    pub fn suits(&self, counts: &[u32]) -> bool {
+        self.lengths.len() == counts.len() && self.sum(counts).1 == 0
+    }
+
     /// The bits of the code for these counts, and the code made to suit them if that is another: a
     /// symbol new in use gets a code beside another's, and one no longer in use gives its place
     /// away. None if there is no code, or it is too far off.

@@ -2,6 +2,7 @@
 //! its parse, the rest is parsed again at the code lengths of the first. A few milliseconds less
 //! than a stream of Brotli's own, and a smaller one, as the first page's coding was searched.
 
+use super::finest::Reach;
 use super::held::Codes;
 use super::read::word_bytes;
 use super::state::{alike, lengths, Costs, Edit, Lengths, Offers, Places, State, Trees, View, Window, Work};
@@ -14,14 +15,23 @@ use std::sync::{LazyLock, OnceLock};
 pub struct Coded {
     pub data: Vec<u8>,
     pub coding: Coding,
-    /// the exact bits of its stream, with quick codes
+    /// the bits of its stream, with those codes (or quick ones, where they are smaller)
     pub bits: u32,
     trees: Trees,
+    /// codes chosen with care for a page some steps before this one, made to suit this one
+    held: Codes,
+    /// those steps
+    age: u32,
+    /// the codes chosen anew, if it was long ago, once a page is made from this one
+    again: OnceLock<Codes>,
     /// the trees' code lengths, once a page is made from this one
     lengths: OnceLock<Lengths>,
     /// and what they make its symbols cost
     costs: OnceLock<Costs>,
 }
+
+/// The codes are chosen with care anew after this many pages, each made from the one before.
+const AGE: u32 = 30;
 
 /// What `follow` works in, kept from call to call.
 #[derive(Default)]
@@ -366,16 +376,39 @@ const AROUND: usize = 1;
 impl Coded {
     pub fn new(data: &[u8], coding: Coding, f: &mut Follower) -> Coded {
         let page = Page::with_modes(data.to_vec(), &coding.modes);
-        Coded::of(page.data.clone(), State::counted(&page, coding, &mut f.work))
+        let mut s = State::new(&page, coding, &mut f.work);
+        s.hold(Reach::One, &mut f.work);
+        Coded::of(page.data.clone(), s, 0)
     }
 
-    fn of(data: Vec<u8>, s: State) -> Coded {
-        let (coding, bits, trees) = s.parts();
-        Coded { data, coding, bits, trees, lengths: OnceLock::new(), costs: OnceLock::new() }
+    fn of(data: Vec<u8>, s: State, age: u32) -> Coded {
+        let (coding, bits, trees, held) = s.parts();
+        Coded { data, coding, bits, trees, held, age, again: OnceLock::new(), lengths: OnceLock::new(), costs: OnceLock::new() }
+    }
+
+    /// The codes a page made from this one starts with, and their age there.
+    fn codes(&self, w: &mut Work) -> (Codes, u32) {
+        if self.age < AGE {
+            return (self.held.clone(), self.age + 1);
+        }
+        let codes = self.again.get_or_init(|| {
+            let page = Page::with_modes(self.data.clone(), &self.coding.modes);
+            let mut s = State::with(&page, self.coding.clone(), self.held.clone(), w);
+            s.hold(Reach::None, w);
+            s.held().clone()
+        });
+        (codes.clone(), 1)
+    }
+
+    /// Its bits, counted anew.
+    #[cfg(test)]
+    pub fn counted(&self) -> u32 {
+        let page = Page::new(&self.data);
+        State::with(&page, self.coding.clone(), self.held.clone(), &mut Work::default()).bits
     }
 
     fn lengths(&self, w: &mut Work) -> &Lengths {
-        self.lengths.get_or_init(|| lengths(&self.trees, w))
+        self.lengths.get_or_init(|| lengths(&self.trees, &self.held, w))
     }
 
     fn costs(&self, w: &mut Work) -> &Costs {
@@ -398,7 +431,8 @@ impl Coded {
     pub fn refine(&self, seed: u64, windows: usize, f: &mut Follower) -> Coded {
         let mut rand = Rng::new(seed);
         let page = Page::with_modes(self.data.clone(), &self.coding.modes);
-        let mut s = State::counted(&page, self.coding.clone(), &mut f.work);
+        let (held, age) = self.codes(&mut f.work);
+        let mut s = State::placed(&page, self.coding.clone(), Places::new(&page, &self.coding), held, &mut f.work);
         s.know_lengths(self.lengths(&mut f.work).clone());
         f.finder.set(&self.data);
         let mut edit = Edit::default();
@@ -416,7 +450,7 @@ impl Coded {
                 s.try_edit(&page, &edit, 8, &mut f.work, |bits| bits <= now);
             }
         }
-        Coded::of(page.data, s)
+        Coded::of(page.data, s, age)
     }
 
     /// The coding of `data`, made from this page's.
@@ -542,8 +576,10 @@ impl Coded {
         }
         coding.copies.extend_from_slice(&copies[k..]);
         // parsed again at its own code lengths it would be 0-1 bits smaller, at half the time more
-        let s = State::placed(&page, coding, places, Codes::default(), &mut f.work);
-        Coded::of(page.data, s)
+        let (held, age) = self.codes(&mut f.work);
+        let mut s = State::placed(&page, coding, places, held, &mut f.work);
+        s.adopt(&mut f.work);
+        Coded::of(page.data, s, age)
     }
 }
 
