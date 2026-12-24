@@ -40,10 +40,6 @@ pub trait CostFn: Send + Sync {
         let _ = (state, rand);
         None
     }
-    /// The share of the candidates that get a second move.
-    fn second_moves(&self) -> f64 {
-        0.0
-    }
     /// Whether a move made on `parent`, the state last costed, is too bad to be worth costing.
     fn hopeless(&self, parent: &SearchState, child: &SearchState) -> bool {
         let _ = (parent, child);
@@ -247,13 +243,7 @@ impl Pool {
                         crate::search::coded::set_candidate_seed(seed);
                         let draw = |rand: &mut Rng| -> (Box<SearchState>, MoveKind) {
                             let mut child = time(Step::Clone, || Box::new((*parent).clone()));
-                            let k = time(Step::Mutate, || {
-                                let k = cost.propose(&mut child, rand).unwrap_or_else(|| child.mutate(rand));
-                                if cost.second_moves() > 0.0 && rand.f64() < cost.second_moves() {
-                                    child.mutate(rand);
-                                }
-                                k
-                            });
+                            let k = time(Step::Mutate, || cost.propose(&mut child, rand).unwrap_or_else(|| child.mutate(rand)));
                             (child, k)
                         };
                         let (mut child, mut kind) = draw(&mut rand);
