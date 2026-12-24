@@ -102,6 +102,12 @@ pub enum PairKind {
     Fields,
     /// a statement run (Analysis::stmt_runs)
     Stmt(usize),
+    /// two members of an annotated group of statements, or of terms (Analysis::forced, terms)
+    Forced(usize),
+    Terms(usize),
+    /// relocations in these two: the member at place i moves to place j
+    ForcedMove(usize),
+    TermsMove(usize),
     Decls,
     Js,
     /// relocations (the polish undoes them by restoring the state): a decl moves from place i
@@ -123,7 +129,7 @@ impl PairKind {
             PairKind::ModuleRank => MoveKind::ModuleNames,
             PairKind::LocalGroups | PairKind::LocalMove => MoveKind::LocalNames,
             PairKind::Fields => MoveKind::Fields,
-            PairKind::Stmt(_) => MoveKind::Statements,
+            PairKind::Stmt(_) | PairKind::Forced(_) | PairKind::Terms(_) | PairKind::ForcedMove(_) | PairKind::TermsMove(_) => MoveKind::Statements,
             PairKind::Decls | PairKind::DeclMove => MoveKind::Decls,
             PairKind::Js | PairKind::JsRename => MoveKind::JsNames,
             PairKind::Give(kind) => kind,
@@ -1227,15 +1233,14 @@ impl SearchState {
                 if k >= a.stmt_runs.len() + a.forced.len() {
                     let g = &a.terms[k - a.stmt_runs.len() - a.forced.len()];
                     let (i, j) = rand.pair(0, g.len());
-                    swap_terms(&mut self.module, g[i], g[j]);
+                    if rand.below(2) == 0 { move_term(&mut self.module, g, i, j) } else { swap_terms(&mut self.module, g[i], g[j]) }
                 } else if k < a.stmt_runs.len() {
                     let (block, lo, hi) = a.stmt_runs[k];
                     let Node::Block { stmts, .. } = self.module.node_mut(block) else { unreachable!() };
                     swap(stmts, rand, lo, Some(hi));
                 } else {
                     let (block, members) = &a.forced[k - a.stmt_runs.len()];
-                    let (i, j) = rand.pair(0, members.len());
-                    swap_members(&mut self.module, *block, members, i, j);
+                    order_members(&mut self.module, *block, members, |segs| swap(segs, rand, 0, None));
                 }
             }
             MoveKind::Choices if a.has_conds && rand.below(a.choices.len() + 1) == 0 => self.module.cond_parens = !self.module.cond_parens,
@@ -1528,6 +1533,18 @@ impl SearchState {
             for (k, &(_, lo, hi)) in self.a.stmt_runs.iter().enumerate() {
                 out.extend(pairs(hi, lo).into_iter().map(|(i, j)| (PairKind::Stmt(k), i, j)));
             }
+            // (a move to the next place is a swap)
+            let moves = |n: usize| (0..n).flat_map(move |i| (0..n).filter(move |&j| i.abs_diff(j) > 1).map(move |j| (i, j)));
+            let mut group = |swap: PairKind, relocate: PairKind, n: usize| {
+                out.extend(pairs(n, 0).into_iter().map(|(i, j)| (swap, i, j)));
+                out.extend(moves(n).map(|(i, j)| (relocate, i, j)));
+            };
+            for (k, (_, members)) in self.a.forced.iter().enumerate() {
+                group(PairKind::Forced(k), PairKind::ForcedMove(k), members.len());
+            }
+            for (k, g) in self.a.terms.iter().enumerate() {
+                group(PairKind::Terms(k), PairKind::TermsMove(k), g.len());
+            }
         }
         if self.shader_on(MoveKind::Decls) {
             let n = self.module.decls.len();
@@ -1591,6 +1608,13 @@ impl SearchState {
                 let Node::Block { stmts, .. } = self.module.node_mut(block) else { unreachable!() };
                 stmts.swap(i, j);
             }
+            PairKind::Forced(k) | PairKind::ForcedMove(k) => {
+                let a = self.a.clone();
+                let (block, members) = &a.forced[k];
+                order_members(&mut self.module, *block, members, |segs| if matches!(kind, PairKind::Forced(_)) { segs.swap(i, j) } else { relocate(segs, i, j) });
+            }
+            PairKind::Terms(k) => swap_terms(&mut self.module, self.a.terms[k][i], self.a.terms[k][j]),
+            PairKind::TermsMove(k) => move_term(&mut self.module, &self.a.terms[k], i, j),
             PairKind::Decls => {
                 let decls = &self.module.decls;
                 if matches!(self.module.node(decls[i]), Node::Precision { .. })
@@ -2195,8 +2219,23 @@ pub fn swap_terms(m: &mut Module, a: Id, b: Id) {
     }
 }
 
+/// The term at place i of a group moves to place j, the ones between shift.
+fn move_term(m: &mut Module, group: &[Id], i: usize, j: usize) {
+    if i < j {
+        (i..j).for_each(|k| swap_terms(m, group[k], group[k + 1]));
+    } else {
+        (j..i).rev().for_each(|k| swap_terms(m, group[k], group[k + 1]));
+    }
+}
+
 /// Members i and j of a forced group trade places (each keeps its statements' current order).
 pub fn swap_members(m: &mut Module, block: Id, members: &[Vec<Id>], i: usize, j: usize) {
+    order_members(m, block, members, |segs| segs.swap(i, j));
+}
+
+/// The members of a forced group in another order: `order` changes the list of them, in their
+/// current order, each with its statements.
+fn order_members(m: &mut Module, block: Id, members: &[Vec<Id>], order: impl FnOnce(&mut Vec<(usize, Vec<Id>)>)) {
     let Node::Block { stmts, .. } = m.node_mut(block) else { unreachable!() };
     let member_of = |s: Id| members.iter().position(|x| x.contains(&s));
     let lo = stmts.iter().position(|&s| member_of(s).is_some()).unwrap();
@@ -2210,7 +2249,7 @@ pub fn swap_members(m: &mut Module, block: Id, members: &[Vec<Id>], i: usize, j:
             _ => segs.push((k, vec![s])),
         }
     }
-    segs.swap(i, j);
+    order(&mut segs);
     let flat: Vec<Id> = segs.into_iter().flat_map(|x| x.1).collect();
     stmts.splice(lo..hi, flat);
 }
@@ -2788,7 +2827,7 @@ impl SwizzleFinder {
 
 #[cfg(test)]
 mod tests {
-    use super::{MoveKind, SearchState};
+    use super::{MoveKind, PairKind, SearchState};
     use crate::glsl::ast::{Id, Module, Node};
     use std::collections::HashSet;
     use crate::glsl::program::parse_program;
@@ -3024,6 +3063,13 @@ mod tests {
         assert!(text(&s).contains("h*=2.;h+=3.;h+=a;h-=a;"), "{}", text(&s));
         super::swap_members(&mut s.module, *block, members, 1, 2);
         assert!(text(&s).contains("h*=2.;h+=3.;h-=a;h+=a;"), "{}", text(&s));
+        // the polish tries every pair of them
+        let pairs: Vec<_> = s.pair_moves().into_iter().filter(|m| m.0 == PairKind::Forced(0)).collect();
+        assert_eq!(pairs.iter().map(|m| (m.1, m.2)).collect::<Vec<_>>(), [(0, 1), (0, 2), (1, 2)]);
+        let before = text(&s);
+        assert!(s.swap_pair(PairKind::Forced(0), 0, 2) && text(&s).contains("h+=a;h-=a;h*=2.;h+=3.;"), "{}", text(&s));
+        assert!(s.swap_pair(PairKind::Forced(0), 0, 2) && text(&s) == before);
+        assert!(s.swap_pair(PairKind::ForcedMove(0), 0, 2) && text(&s).contains("h-=a;h+=a;h*=2.;h+=3.;"), "{}", text(&s));
     }
 
     /// Every combination of a state's statement alternatives, printed and checked.
@@ -3344,6 +3390,10 @@ const k = 2.; /*@END_ALTERNATIVE*/
         assert!(text(&s).contains("h=(a-3.+a*2.+h)/2.;"), "{}", text(&s));
         super::swap_terms(&mut s.module, a.terms[0][0], a.terms[0][2]);
         assert!(text(&s).contains("h=(a+h+a*2.-3.)/2.;"), "{}", text(&s));
+        let relocated = s.pair_moves().into_iter().filter(|m| m.0 == PairKind::TermsMove(0)).map(|m| (m.1, m.2));
+        assert_eq!(relocated.collect::<Vec<_>>(), [(0, 2), (2, 0)]);
+        assert!(s.swap_pair(PairKind::TermsMove(0), 0, 2) && text(&s).contains("h=(a+a*2.-3.+h)/2.;"), "{}", text(&s));
+        assert!(s.swap_pair(PairKind::TermsMove(0), 2, 0) && text(&s).contains("h=(a+h+a*2.-3.)/2.;"), "{}", text(&s));
     }
 
     #[test]
