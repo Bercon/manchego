@@ -62,6 +62,9 @@ struct Ctx {
     funcs: HashMap<String, Id>,
     globals: HashSet<String>,
     written_globals: HashSet<String>,
+    /// pointers, and all that may be written without its name (remote_names)
+    pointers: HashSet<String>,
+    remote: HashSet<String>,
     fx: Effects,
     /// written globals each function reads (transitively)
     reads: HashMap<String, HashSet<String>>,
@@ -79,7 +82,8 @@ impl Ctx {
                 _ => None,
             })
             .collect();
-        let mut written = HashSet::new();
+        let (pointers, remote) = remote_names(m);
+        let mut written = remote.clone();
         for (_, f) in &funcs_list {
             written.extend(written_names(m, fbody(m, *f), &funcs));
         }
@@ -118,8 +122,46 @@ impl Ctx {
                 break;
             }
         }
-        Ctx { funcs_list, funcs, globals, written_globals, fx: Effects::new(m, &m.decls), reads }
+        Ctx { funcs_list, funcs, globals, written_globals, pointers, remote, fx: Effects::new(m, &m.decls), reads }
     }
+}
+
+/// WGSL: the names of pointers, and of what a write may reach without its name or as an argument:
+/// what they point to, and the textures stored to.
+fn remote_names(m: &Module) -> (HashSet<String>, HashSet<String>) {
+    let (mut pointers, mut remote) = (HashSet::new(), HashSet::new());
+    if m.lang != Lang::Wgsl {
+        return (pointers, remote);
+    }
+    for n in m.decls.iter().flat_map(|&d| walk(m, d)) {
+        match m.node(n) {
+            Node::VarDecl { name, ty, .. } | Node::Param { name, ty, .. } if m.type_name(*ty).starts_with("ptr<") => pointers.extend([name.clone()]),
+            Node::VarDecl { name, init: Some(i), .. } if matches!(m.node(*i), Node::Unary { op: "&", .. }) => pointers.extend([name.clone()]),
+            Node::Unary { op: "&", expr } => remote.extend(names_in(m, *expr)),
+            Node::Call { callee, args } if m.type_name(*callee) == "textureStore" => remote.extend(names_in(m, args[0])),
+            _ => {}
+        }
+    }
+    remote.extend(pointers.iter().cloned());
+    (pointers, remote)
+}
+
+/// Whether the statement may write one of `reads`, some of them remote names, by another name or as
+/// an argument.
+fn writes_remote(m: &Module, s: Id, reads: &HashSet<String>, ctx: &Ctx) -> bool {
+    // (what a pointer reads may be written by its own name)
+    let by_pointer = !reads.is_disjoint(&ctx.pointers);
+    walk(m, s).iter().any(|&n| match m.node(n) {
+        Node::Assign { lhs, .. } | Node::IncDec { lhs, .. } => match m.node(lhs_root(m, *lhs)) {
+            Node::Ident { name } => ctx.pointers.contains(name) || (by_pointer && ctx.remote.contains(name)),
+            _ => true,
+        },
+        Node::Call { callee, args } if crate::glsl::effects::wgsl_builtin_writes(m.type_name(*callee)) => {
+            m.type_name(*callee) != "textureStore" || by_pointer || !names_in(m, args[0]).is_disjoint(reads)
+        }
+        Node::Call { callee, .. } => ctx.fx.impure.contains(m.type_name(*callee)),
+        _ => false,
+    })
 }
 
 fn fbody(m: &Module, f: Id) -> Id {
@@ -186,7 +228,11 @@ fn statement_index(m: &Module, parents: &HashMap<Id, Id>, block: Id, node: Id) -
 /// No statement writes one of names (by name; impure calls may write globals).
 fn unwritten(m: &Module, stmts: &[Id], names: &HashSet<String>, ctx: &Ctx) -> bool {
     let global_reads = names.iter().any(|n| ctx.globals.contains(n));
+    let remote_reads = !names.is_disjoint(&ctx.remote);
     for &s in stmts {
+        if remote_reads && writes_remote(m, s, names, ctx) {
+            return false;
+        }
         if written_names(m, s, &ctx.funcs).iter().any(|n| names.contains(n)) {
             return false;
         }
@@ -212,7 +258,7 @@ fn declared_in(m: &Module, stmts: &[Id]) -> HashSet<String> {
 /// The value's inputs that may change: written locals / globals it names, globals its calls read.
 fn value_reads(m: &Module, init: Id, written: &HashSet<String>, ctx: &Ctx) -> (HashSet<String>, HashSet<String>) {
     let names = names_in(m, init);
-    let mut reads: HashSet<String> = names.iter().filter(|n| written.contains(*n) || ctx.written_globals.contains(*n)).cloned().collect();
+    let mut reads: HashSet<String> = names.iter().filter(|n| written.contains(*n) || ctx.written_globals.contains(*n) || ctx.remote.contains(*n)).cloned().collect();
     for x in walk(m, init) {
         if let Node::Call { callee, .. } = m.node(x)
             && let Some(r) = ctx.reads.get(m.type_name(*callee)) {

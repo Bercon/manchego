@@ -414,3 +414,33 @@ fn float_loops() {
         assert_eq!(first(body), want, "{body}");
     }
 }
+
+/// A local isn't replaced by its value past a write the names don't show: through a pointer, of what
+/// a pointer points to, or into a storage texture. Without one in between it is.
+#[test]
+fn values_wait_for_writes_at_a_distance() {
+    let run = |body: &str| {
+        let src = format!(
+            "@group(0)@binding(0)var o:texture_storage_2d<r32float,read_write>;fn add(p:ptr<function,f32>){{*p+=1.;}}fn put(){{textureStore(o,vec2(1),vec4(3.));}}\
+             @fragment fn main(@location(0)u:vec4f)->@location(0)vec4f{{var x=u.y;let q=&x;{body}}}"
+        );
+        let mut m = parse(&src).unwrap();
+        let many = crate::glsl::simplify::multi_use_locals(&m).len();
+        crate::glsl::simplify::simplify_all(&mut m);
+        (many, print_module(&m, &m.decls, None, false).unwrap())
+    };
+    let load = "textureLoad(o,vec2(1)).x";
+    for (value, write) in [("x*u.x", "*q=2.;"), ("x*u.x", "add(q);"), ("x*u.x", "add(&x);"), ("*q*u.x", "x=2.;"), ("*q*u.x", "*q=2.;"), (load, "textureStore(o,vec2(1),vec4(2.));"), (load, "put();")] {
+        for (uses, n) in [("vec4f(a,a,x,1)", 1), ("vec4f(a,0,x,1)", 0)] {
+            let (many, text) = run(&format!("let a={value};{write}return {uses};"));
+            assert!(many == 0 && text.contains("let a="), "{value} {write} {uses}: {many} {text}");
+            let (many, _) = run(&format!("let a={value};return {uses};"));
+            assert_eq!(many, n, "{value} {uses}");
+        }
+    }
+    // a write of another variable by its own name reaches nothing else, wherever pointers are
+    let (many, _) = run("var z=u.z;let w=&z;let a=x*u.x;z=2.;add(w);return vec4f(a,a,x,z);");
+    assert_eq!(many, 0);
+    let (many, _) = run("var z=u.z;let a=x*u.x;z=2.;return vec4f(a,a,x,z);");
+    assert_eq!(many, 1);
+}
