@@ -16,7 +16,7 @@ use crate::search::profile::{time, Step};
 use crate::search::links;
 use crate::search::state::{MoveKind, SearchState};
 use crate::rng::Rng;
-use crate::search::{page_key, PageCost, PageKey};
+use crate::search::{page_key, stop_at, PageCost, PageKey, STOPPED};
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 use std::time::Instant;
@@ -63,16 +63,29 @@ pub fn literal_costs(coded: &Coded) -> Vec<[u32; 256]> {
     FOLLOWER.with_borrow_mut(|f| coded.literal_costs(f).to_vec())
 }
 
-/// The cost of `state` whose page is `data`, by its parent's coding (the state's) carried over.
+/// The cost of `state` whose page is `data`, by its parent's coding (the state's) carried over;
+/// STOPPED when it is all but sure to be over the bound.
 fn follow_cost(state: &mut SearchState, data: Vec<u8>, key: PageKey) -> usize {
     state.page_key = Some(key);
     let mut coded = state.coded.take().expect("a coding to start from");
     if coded.data != data {
-        coded = Arc::new(time(Step::Follow, || FOLLOWER.with_borrow_mut(|f| coded.follow(data, f))));
+        let most = stop_at().min(f64::from(u32::MAX)) as u32;
+        let Some(next) = time(Step::Follow, || FOLLOWER.with_borrow_mut(|f| coded.follow_under(data, most, f))) else {
+            state.stop_estimate = None;
+            return STOPPED;
+        };
+        coded = Arc::new(next);
     }
     let bits = coded.bits;
     state.coded = Some(coded);
-    compress::cost_of_bits(bits as usize)
+    exact(state, bits)
+}
+
+/// The cost of a state of so many bits. The bounds of its children are in bits, so its own estimate.
+fn exact(state: &mut SearchState, bits: u32) -> usize {
+    let cost = compress::cost_of_bits(bits as usize);
+    state.stop_estimate = Some((cost as f64, cost));
+    cost
 }
 
 impl CostFn for CodedCost {
@@ -90,6 +103,10 @@ impl CostFn for CodedCost {
     fn hopeless(&self, parent: &SearchState, child: &SearchState) -> bool {
         (parent.names != child.names || parent.js_names != child.js_names)
             && links::ties(&self.page, parent).and_then(|t| t.guess((&parent.names, &parent.js_names), child)).is_some_and(|g| g > HOPELESS * 16)
+    }
+    /// (`Coded::follow_under` has a margin of its own, on what it can tell before the end)
+    fn stop_margin(&self) -> usize {
+        1
     }
     fn cost(&self, state: &mut SearchState) -> usize {
         let data = self.page.page(state);
@@ -109,7 +126,7 @@ impl CostFn for CodedCost {
         let bits = next.bits;
         state.page_key = Some(key);
         state.coded = Some(Arc::new(next));
-        Some(compress::cost_of_bits(bits as usize))
+        Some(exact(state, bits))
     }
 }
 

@@ -70,6 +70,11 @@ pub fn with_stop_bound<R>(bound: f64, f: impl FnOnce() -> R) -> R {
 /// polish takes it for a move not valid there).
 pub const STOPPED: usize = usize::MAX;
 
+/// The bound this thread's cost may stop at.
+pub fn stop_at() -> f64 {
+    STOP_BOUND.with(Cell::get)
+}
+
 /// The early stop's bound for the pages of states made from `parent` that cost more than
 /// `accepted` only to be rejected: Brotli's first-pass estimate at which such a page is predicted
 /// (the parent's cost plus the difference of their estimates) to cost `margin` bits more than

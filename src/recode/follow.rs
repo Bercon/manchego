@@ -5,7 +5,7 @@
 use super::finest::Reach;
 use super::held::Codes;
 use super::read::word_bytes;
-use super::state::{alike, lengths, ring_after, turned, Costs, Counts, Edit, Lengths, Offers, Places, State, View, Window, Work, FIRST_RING};
+use super::state::{alike, lengths, ring_after, turned, Costs, Counts, Edit, Lengths, Offers, Places, State, Tally, View, Window, Work, FIRST_RING};
 use super::{Coding, Copy, Meter, Page, Word};
 use crate::rng::Rng;
 use std::sync::{LazyLock, OnceLock};
@@ -489,6 +489,10 @@ impl Dictionary {
     }
 }
 
+/// How many bits over what is asked a coding has to be, at the code lengths of the page it is made
+/// from, to be given up: at lengths of its own it is mostly smaller, by 20 bits once in ten.
+const STOP_MARGIN: i64 = 20;
+
 /// Copies parsed again around a change, on either side.
 const AROUND: usize = 1;
 
@@ -586,6 +590,11 @@ impl Coded {
 
     /// The coding of `data`, made from this page's.
     pub fn follow(&self, data: Vec<u8>, f: &mut Follower) -> Coded {
+        self.follow_under(data, u32::MAX, f).expect("no bits are too many")
+    }
+
+    /// `follow`, given up as soon as it is all but sure to come to over `most` bits.
+    pub fn follow_under(&self, data: Vec<u8>, most: u32, f: &mut Follower) -> Option<Coded> {
         let same = shared(&self.data, &data);
         let n = data.len() as u32;
         // what is to be parsed again
@@ -642,7 +651,9 @@ impl Coded {
         // the symbols are those of the old page, less those of what goes and with those of what
         // comes; a block that is gone changes the numbers of the others, and they are counted anew
         let blocks = |c: &Coding| [c.literal_blocks.len(), c.command_blocks.len(), c.distance_blocks.len()];
-        let mut counts = (blocks(old) == blocks(&coding)).then(|| self.counts.clone());
+        let lengths = self.lengths(&mut f.work);
+        let mut tally = (blocks(old) == blocks(&coding)).then(|| Tally { n: self.counts.clone(), lengths, change: 0 });
+        let most = i64::from(most) - i64::from(self.bits) + STOP_MARGIN;
         let costs = self.costs(&mut f.work);
         // from start to end: what stays, and the windows; how far each is: in the kept copies, and
         // in the old ones, and the last distances there in both
@@ -658,8 +669,8 @@ impl Coded {
         for &(from, to) in &windows {
             let j = coding.copies.len();
             coding.copies.extend_from_slice(&copies[k..from]);
-            if let Some(counts) = &mut counts {
-                counts.reached(old, &coding, i, j, from - k, &mut rings);
+            if let Some(tally) = &mut tally {
+                tally.reached(old, &coding, i, j, from - k, &mut rings);
             } else {
                 rings[1] = coding.copies[j..].iter().fold(rings[1], |r, c| turned(&r, c.distance));
             }
@@ -678,9 +689,14 @@ impl Coded {
             k = (to + 1).min(copies.len());
             let old_to = after.map_or(old.copies.len(), |_| origin[to] as usize + 1);
             let new = j..coding.copies.len();
-            if let Some(counts) = &mut counts {
-                rings[0] = counts.stretch(old, &self.data, i..old_to, after.is_none(), &rings[0], false);
-                rings[1] = counts.stretch(&coding, &page.data, new, after.is_none(), &rings[1], true);
+            if let Some(tally) = &mut tally {
+                rings[0] = tally.stretch(old, &self.data, i..old_to, after.is_none(), &rings[0], false);
+                rings[1] = tally.stretch(&coding, &page.data, new, after.is_none(), &rings[1], true);
+                // what is still to come may make up for it only with fewer bytes
+                let rest = |c: Option<&Copy>, end: usize| end - c.map_or(end, |c| c.end() as usize);
+                if i64::from(tally.change) > most && rest(after, page.data.len()) >= rest(after.map(|_| &old.copies[old_to - 1]), self.data.len()) {
+                    return None;
+                }
             } else {
                 rings[1] = coding.copies[new].iter().fold(rings[1], |r, c| turned(&r, c.distance));
             }
@@ -690,8 +706,12 @@ impl Coded {
         coding.copies.extend_from_slice(&copies[k..]);
         // parsed again at its own code lengths it would be 0-1 bits smaller, at half the time more
         let (held, age) = self.codes(&mut f.work);
-        let mut s = if let Some(mut counts) = counts {
-            counts.reached(old, &coding, i, j, copies.len() - k, &mut rings);
+        let mut s = if let Some(mut tally) = tally {
+            tally.reached(old, &coding, i, j, copies.len() - k, &mut rings);
+            if i64::from(tally.change) > most {
+                return None;
+            }
+            let mut counts = tally.n;
             counts.tail(old, self.data.len() as u32, false);
             counts.tail(&coding, n, true);
             State::measured(coding, counts, held, Places::default(), Vec::new(), n, &mut f.work)
@@ -701,7 +721,7 @@ impl Coded {
             State::placed(&page, coding, places, held, &mut f.work)
         };
         s.adopt(&mut f.work);
-        Coded::of(page.data, s, age)
+        Some(Coded::of(page.data, s, age))
     }
 
     /// The copies from the `copies.len()`th on as they can stay in `data`, which has the stretches
