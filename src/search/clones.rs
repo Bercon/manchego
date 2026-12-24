@@ -218,7 +218,9 @@ pub fn js_partners(template: &str, vars: usize) -> Vec<Vec<usize>> {
         rest = &after[end + 1..];
     }
     toks.extend(tokens(rest).into_iter().map(Ok));
-    let mut runs: HashMap<Vec<&str>, Vec<usize>> = HashMap::new();
+    // (in order: the sum of a pair's shares depends on it in its last bits, and with it which of two
+    // partners is the stronger)
+    let mut runs: BTreeMap<Vec<&str>, Vec<usize>> = BTreeMap::new();
     for at in 0..toks.len().saturating_sub(K - 1) {
         let w = &toks[at..at + K];
         if !w.iter().any(|t| t.is_err()) {
@@ -263,6 +265,23 @@ mod tests {
     #[test]
     fn tokens_of_printed_code() {
         assert_eq!(tokens("var b=vec3i(g)+.5;x.yz-=1e3"), vec!["var", "b", "=", "vec3i", "(", "g", ")", "+", ".5", ";", "x", ".", "yz", "-", "=", "1e3"]);
+    }
+
+    /// The partners of the examples' variables come in one order: the search picks from them by place.
+    #[test]
+    fn partners_are_the_same_each_time() {
+        use crate::build::{prepare, setup_search, Options};
+        for example in ["highway_4k", "core_critical"] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples").join(example).join("manchego.yaml");
+            let project = crate::project::Project::load(&path).unwrap();
+            let o = Options { log_passes: false, ..Options::default() };
+            let p = prepare(&project, &o).unwrap();
+            let start = setup_search(p.state.clone(), &p.src, p.rename, p.clone_names, &o).unwrap().start;
+            let script = start.script.as_ref().unwrap();
+            for _ in 0..200 {
+                assert_eq!(js_partners(&script.template, script.names.len()), *start.js_partners, "{example}");
+            }
+        }
     }
 
     #[test]
