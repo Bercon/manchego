@@ -516,14 +516,23 @@ pub fn build_page_with(
 /// (`` `u` ``), a `$name` (old starts with `$`) wherever the name is whole (all in one pass:
 /// `$a$b` renamed one by one would run the first new name into the second old one).
 pub fn rename_uniforms(js: &str, uniforms: &[(String, String)]) -> String {
-    let mut out = js.to_string();
-    let mut dollar: Vec<(&str, &str)> = Vec::new();
-    for (old, new) in uniforms {
-        match old.strip_prefix('$') {
-            Some(o) => dollar.push((o, new)),
-            None => out = out.replace(&format!("`{old}`"), &format!("`{new}`")),
+    let dollar: Vec<(&str, &str)> = uniforms.iter().filter_map(|(old, new)| Some((old.strip_prefix('$')?, new.as_str()))).collect();
+    // all in one pass: one after another, a new name that is a later one's old name was renamed again, and
+    // two uniforms had one name
+    let mut out = String::with_capacity(js.len());
+    let mut rest = js;
+    while let Some(at) = rest.find('`') {
+        let name = &rest[at + 1..];
+        let new = name.find('`').and_then(|n| uniforms.iter().find(|(old, _)| !old.starts_with('$') && *old == name[..n]).map(|(_, new)| (n, new)));
+        out.push_str(&rest[..=at]);
+        rest = name;
+        if let Some((n, new)) = new {
+            out.push_str(new);
+            out.push('`');
+            rest = &name[n + 1..];
         }
     }
+    out.push_str(rest);
     if dollar.is_empty() {
         return out;
     }
@@ -564,8 +573,6 @@ pub struct PageTemplate {
     annotations: crate::annotations::Annotations,
     /// the same page cut up for write(): the groups nested, the uniforms' names gaps too
     pieces: Vec<Piece<Gap>>,
-    /// the uniforms' original names, the ones the pieces have gaps for
-    uniforms: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -622,8 +629,7 @@ impl PageTemplate {
         }
         parts.push(page[last..].to_string());
         let gaps: Vec<Gap> = found.iter().map(|f| f.2).collect();
-        let uniforms = uniforms.iter().map(|u| u.0.clone()).collect();
-        let mut t = PageTemplate { parts, gaps, annotations: src.annotations.clone(), pieces: Vec::new(), uniforms };
+        let mut t = PageTemplate { parts, gaps, annotations: src.annotations.clone(), pieces: Vec::new() };
         // the markers must be where the groups need them (Oxc kept them in place); a name hole
         // as some name (a member may be a variable alone)
         let mut check = String::new();
@@ -647,23 +653,10 @@ impl PageTemplate {
     /// `out`, `uniform` and `name` are the names of the uniforms new() was given (in their order)
     /// and of the script's variables.
     pub fn write<'n>(&self, code: impl Fn(usize, &mut String), uniform: impl Fn(usize) -> &'n str, name: impl Fn(usize) -> &'n str, choices: &[Vec<usize>]) -> String {
-        // rename_uniforms renames one uniform after another: a new name that is a later one's old
-        // name is renamed again
-        let renamed = |k: usize| {
-            let mut new = uniform(k);
-            if !self.uniforms[k].starts_with('$') {
-                for (j, old) in self.uniforms.iter().enumerate().skip(k + 1) {
-                    if old == new {
-                        new = uniform(j);
-                    }
-                }
-            }
-            new
-        };
         let fill = |gap: &Gap, out: &mut String| match *gap {
             Gap::Code(k) => code(k, out),
             Gap::Name(k) => out.push_str(name(k)),
-            Gap::Uniform(k) => out.push_str(renamed(k)),
+            Gap::Uniform(k) => out.push_str(uniform(k)),
         };
         let mut out = String::with_capacity(PAGE_SIZE);
         self.annotations.write(&self.pieces, choices, &fill, &mut out);
@@ -834,6 +827,14 @@ pub fn shader_define(text: &str, name: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::{resolve_blocks, shader_define, sniffs_as_html};
+
+    /// A uniform's new name may be another one's old name: each is renamed once.
+    #[test]
+    fn uniforms_are_renamed_at_once() {
+        let to = |names: &[(&str, &str)]| names.iter().map(|&(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+        assert_eq!(super::rename_uniforms("f(`e`,g(`r`),`x`,`e`)", &to(&[("e", "r"), ("r", "a")])), "f(`r`,g(`a`),`x`,`r`)");
+        assert_eq!(super::rename_uniforms("`r``e``$e$r`[i]", &to(&[("e", "r"), ("r", "e"), ("$e", "r"), ("$r", "e")])), "`e``r``re`[i]");
+    }
 
     #[test]
     fn debug_and_drop_blocks() {
