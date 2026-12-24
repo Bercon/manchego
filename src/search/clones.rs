@@ -195,7 +195,7 @@ pub fn clone_groups(state: &SearchState, rand: Option<&mut Rng>) -> Vec<Vec<(usi
             groups.push(m);
         }
     }
-    let uses = |g: &Vec<(usize, usize)>| g.iter().map(|&(_, s)| a.locals[s].nodes.len()).sum::<usize>();
+    let uses = |g: &Vec<(usize, usize)>| g.iter().map(|&(_, s)| crate::search::inlines::printed_uses(&a.in_links, &a.locals[s].nodes)).sum::<usize>();
     groups.sort_by_key(|g| std::cmp::Reverse(uses(g)));
     groups
 }

@@ -83,7 +83,8 @@ pub enum Node {
     Comma { left: Id, right: Id },
     // -- statements (Assign and IncDec are expressions too: `a=b=c`, `sin(s+=.7)`, `x[i++]`)
     /// One declarator (statement or module scope). kind: "", "const", "uniform".
-    VarDecl { kind: &'static str, name: String, ty: Id, init: Option<Id>, section: Option<Section> },
+    /// gone: not printed, as all its uses print its value (search::links)
+    VarDecl { kind: &'static str, name: String, ty: Id, init: Option<Id>, section: Option<Section>, gone: bool },
     Assign { lhs: Id, op: &'static str, rhs: Id },
     /// prefix: `++i` (the new value) rather than `i++`; a statement is always postfix.
     IncDec { lhs: Id, op: &'static str, prefix: bool },
@@ -309,6 +310,17 @@ impl Module {
         }
         id
     }
+    /// Whether a statement is a declaration that isn't printed.
+    pub fn gone(&self, id: Id) -> bool {
+        matches!(self.node(id), Node::VarDecl { gone: true, .. })
+    }
+    pub fn set_gone(&mut self, id: Id, on: bool) {
+        if self.gone(id) != on
+            && let Node::VarDecl { gone, .. } = self.node_mut(id)
+        {
+            *gone = on;
+        }
+    }
     /// Copy the subtree at `id` (from `src`) into this module; returns the new root.
     pub fn import(&mut self, src: &Module, id: Id) -> Id {
         let mut n = src.node(id).clone();
@@ -366,14 +378,14 @@ pub fn is_stmt_choice(m: &Module, id: Id) -> bool {
 }
 
 /// The statements as printed: each statement ALTERNATIVE replaced by its active option's
-/// statements (recursively).
+/// statements (recursively), the declarations that are gone left out.
 pub fn flat_stmts(m: &Module, stmts: &[Id]) -> Vec<Id> {
     let mut out = Vec::with_capacity(stmts.len());
     for &s in stmts {
         if is_stmt_choice(m, s) {
             let Node::Block { stmts: inner, .. } = m.node(m.active(s)) else { unreachable!() };
             out.extend(flat_stmts(m, inner));
-        } else {
+        } else if !m.gone(s) {
             out.push(s);
         }
     }
@@ -595,7 +607,7 @@ pub fn tree_eq(a: &Module, ai: Id, b: &Module, bi: Id, resolve_a: bool) -> bool 
 /// resolve_a: a Block holding a statement ALTERNATIVE compares as its printed statements.
 fn flat_block(a: &Module, na: &Node, resolve_a: bool) -> Option<Vec<Id>> {
     match na {
-        Node::Block { stmts, .. } if resolve_a && stmts.iter().any(|&s| is_stmt_choice(a, s)) => Some(flat_stmts(a, stmts)),
+        Node::Block { stmts, .. } if resolve_a && stmts.iter().any(|&s| is_stmt_choice(a, s) || a.gone(s)) => Some(flat_stmts(a, stmts)),
         _ => None,
     }
 }

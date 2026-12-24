@@ -12,7 +12,8 @@
 //!
 //! A symbol takes a name another one in its way has by a chain (Kempe's, of graph colouring): that one
 //! takes the symbol's old name, those in the way of this take the new one, and so on. A chain is always
-//! valid and its own inverse, and any valid names can be reached by chains.
+//! valid and its own inverse, and any valid names can be reached by chains. A local that isn't declared,
+//! as its value is written out (inlines.rs), stands in no chain's way: it takes a third name.
 
 use crate::glsl::ast::{children, is_stmt_choice, Id, Lang, Module, Node};
 use crate::glsl::effects::walk;
@@ -206,14 +207,21 @@ impl SearchState {
         !a.script_syms.contains(&hole) || h.short_name(name).len() == 1
     }
 
-    /// The holes that trade the names `to` and the hole's own so that it gets `to`; None where a name
-    /// among them is fixed or can't be the other.
-    fn chain(&self, fixed: &Fixed, hole: usize, to: u32) -> Option<Vec<u32>> {
+    /// Whether the hole is a local's that isn't declared now (inlines.rs): its name is free to take.
+    fn is_gone(&self, hole: usize) -> bool {
+        let (h, a) = (&self.a.holes, &self.a);
+        !a.links.is_empty() && (h.local(0)..h.field(0)).contains(&hole) && self.module.gone(a.locals[hole - h.local(0)].decl())
+    }
+
+    /// The holes that trade the names `to` and the hole's own so that it gets `to`, and those of locals
+    /// not declared that have to take a third one; None where a name among them is fixed or can't be the
+    /// other.
+    fn chain(&self, fixed: &Fixed, hole: usize, to: u32) -> Option<(Vec<u32>, Vec<u32>)> {
         let from = self.names[hole];
         if from == to {
             return None;
         }
-        let mut chain = vec![hole as u32];
+        let (mut chain, mut away) = (vec![hole as u32], Vec::new());
         let mut k = 0;
         while let Some(&x) = chain.get(k) {
             let other = if self.names[x as usize] == from { to } else { from };
@@ -221,26 +229,38 @@ impl SearchState {
                 return None;
             }
             for &y in &self.a.conflicts[x as usize] {
-                if self.names[y as usize] == other && !chain.contains(&y) {
-                    chain.push(y);
+                if self.names[y as usize] == other && !chain.contains(&y) && !away.contains(&y) {
+                    if self.is_gone(y as usize) && !self.holds(fixed, y as usize) { away.push(y) } else { chain.push(y) }
                 }
             }
             k += 1;
         }
-        Some(chain)
+        Some((chain, away))
     }
 
     /// Gives the hole the name (its place among the short ones) by a chain; false, and nothing
     /// changed, where it can't have it.
     pub fn give(&mut self, hole: usize, to: u32) -> bool {
         let fixed = self.fixed_names();
-        let Some(chain) = self.chain(&fixed, hole, to) else { return false };
+        let Some((chain, away)) = self.chain(&fixed, hole, to) else { return false };
         let from = self.names[hole];
         for &x in &chain {
             let n = &mut self.names[x as usize];
             *n = if *n == from { to } else { from };
         }
+        for y in away {
+            self.names[y as usize] = self.spare_name(y as usize);
+        }
         true
+    }
+
+    /// The name most used of those none in the hole's way has.
+    fn spare_name(&self, hole: usize) -> u32 {
+        let free = |n: u32| !self.a.conflicts[hole].iter().any(|&y| self.names[y as usize] == n);
+        let mut names: Vec<u32> = self.names.iter().copied().filter(|&n| n != AS_WRITTEN && self.may_have(hole, n) && free(n)).collect();
+        names.sort_unstable();
+        let most = names.chunk_by(|a, b| a == b).max_by_key(|c| (c.len(), std::cmp::Reverse(c[0]))).map(|c| c[0]);
+        most.unwrap_or_else(|| (0..).find(|&n| self.may_have(hole, n) && free(n)).unwrap())
     }
 
     /// Every other name for every hole of the kinds, each chain once: the names in use, and one letter
@@ -252,10 +272,10 @@ impl SearchState {
         names.sort_unstable();
         names.dedup();
         let mut out = Vec::new();
-        for hole in self.holes_of(kind) {
+        for hole in self.holes_of(kind).filter(|&hole| !self.is_gone(hole)) {
             for &n in &names {
                 // (found from its first hole)
-                if self.chain(&fixed, hole, n).is_some_and(|c| c.iter().all(|&x| x as usize >= hole || !self.holes_of(kind).contains(&(x as usize)))) {
+                if self.chain(&fixed, hole, n).is_some_and(|(c, _)| c.iter().all(|&x| x as usize >= hole || !self.holes_of(kind).contains(&(x as usize)))) {
                     out.push((hole, n));
                 }
             }
@@ -374,6 +394,28 @@ mod tests {
         // `w`'s initial value is `y`: they can't have one name
         let y = s.names[hole(&s, "y")];
         assert!(s.give(hole(&s, "w"), y) && s.names[hole(&s, "y")] != y);
+        text(&mut s);
+    }
+
+    /// A local that gave way to its value gives its name up, and comes back with one that is free.
+    #[test]
+    fn a_gone_local_is_in_no_names_way() {
+        let src = "precision highp float;uniform vec4 V;void main(){float x=V.x*V.y;float y=V.z;y+=x;y*=x;gl_FragColor=vec4(y);}";
+        let mut s = SearchState::new(parse_program(&[("common", ""), ("scene", src)]).unwrap(), true, true).unwrap();
+        s.ungroup_locals();
+        s.give_names();
+        assert_eq!(s.a.links.len(), 1);
+        let (x, y) = (hole(&s, "x"), hole(&s, "y"));
+        let was = s.names[x];
+        s.toggle_link(0);
+        assert!(s.give(y, was));
+        assert!(s.names[y] == was && s.names[x] != was);
+        text(&mut s);
+        s.toggle_link(0);
+        assert!(s.names[x] != s.names[y] && text(&mut s).contains("float"));
+        // declared, it trades
+        let x_now = s.names[x];
+        assert!(s.give(y, x_now) && s.names[x] == was);
         text(&mut s);
     }
 

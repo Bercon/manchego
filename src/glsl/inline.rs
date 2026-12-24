@@ -320,7 +320,7 @@ fn inline_one(m: &mut Module, counter: &mut u64, target: Option<&str>) -> Option
                 let ty = m.deep_copy(param_name_type(m, p).1);
                 // WGSL: a parameter is immutable (and a pointer can only be a let)
                 let kind = if m.lang == Lang::Wgsl { "let" } else { "" };
-                decls.push(m.add(Node::VarDecl { kind, name: pnames[k].clone(), ty, init: Some(a), section: None }));
+                decls.push(m.add(Node::VarDecl { kind, name: pnames[k].clone(), ty, init: Some(a), section: None, gone: false }));
             }
         }
         let mut spliced = decls;
@@ -340,7 +340,7 @@ fn inline_one(m: &mut Module, counter: &mut u64, target: Option<&str>) -> Option
         } else {
             let r = prefix[..prefix.len() - 1].to_string();
             let ty = m.deep_copy(ret);
-            spliced.push(m.add(Node::VarDecl { kind: "", name: r.clone(), ty, init: Some(result), section: None }));
+            spliced.push(m.add(Node::VarDecl { kind: "", name: r.clone(), ty, init: Some(result), section: None, gone: false }));
             let ident = m.add(Node::Ident { name: r });
             replace_in_stmt(m, s, call, ident);
             bs.splice(k..k, spliced);
@@ -451,7 +451,7 @@ fn inline_out_call(m: &mut Module, f: Id, caller: Id, call: Id, counter: &mut u6
             substitute(m, holder, &pn, a);
         } else {
             let ty = m.deep_copy(pty);
-            decls.push(m.add(Node::VarDecl { kind: "", name: pn, ty, init: Some(a), section: None }));
+            decls.push(m.add(Node::VarDecl { kind: "", name: pn, ty, init: Some(a), section: None, gone: false }));
         }
     }
     let mut bs = stmts_of(m, block);

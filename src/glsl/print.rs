@@ -351,13 +351,7 @@ impl<'a> Printer<'a> {
 
     fn stmts(&mut self, m: &Module, stmts: &[Id]) {
         // statement #alternatives print their active option inline (pretty: and the others as comments)
-        let flat;
-        let stmts = if self.pretty {
-            stmts
-        } else {
-            flat = flat_stmts(m, stmts);
-            &flat
-        };
+        let stmts = &if self.pretty { stmts.iter().copied().filter(|&s| !m.gone(s)).collect() } else { flat_stmts(m, stmts) };
         let mut k = 0;
         while k < stmts.len() {
             let s = stmts[k];
@@ -426,7 +420,7 @@ impl<'a> Printer<'a> {
             Node::Mark { .. } => {}
             Node::Choice { options, hidden } if is_stmt_choice(m, s) => {
                 let Node::Block { stmts, .. } = m.node(options[0]) else { unreachable!() };
-                for (k, &x) in stmts.iter().enumerate() {
+                for (k, &x) in stmts.iter().filter(|&&x| !m.gone(x)).enumerate() {
                     if k > 0 {
                         self.nl();
                     }

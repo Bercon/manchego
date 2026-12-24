@@ -244,6 +244,9 @@ pub fn setup_search(mut state: SearchState, src: &page::PageSources, rename: boo
         state.js_partners = Arc::new(crate::search::clones::js_partners(&s.template, s.names.len()));
     }
     state.init_soft();
+    if !state.a.links.is_empty() {
+        crate::note!("Locals the search may replace by their value: {}, {} uses", state.a.links.len(), state.a.links.iter().map(|l| l.uses.len()).sum::<usize>());
+    }
     if state.release > 0.0 {
         crate::note!("Short names: {} kept, {:.1}% of the moves release or restore one", state.soft.len(), state.release * 100.0);
     }

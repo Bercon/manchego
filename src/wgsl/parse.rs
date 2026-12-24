@@ -356,7 +356,7 @@ impl<'a> Parser<'a> {
                 self.expect("=")?;
                 let ty = self.ty()?;
                 self.expect(";")?;
-                let d = self.m.add(Node::VarDecl { kind: "alias", name, ty, init: None, section: None });
+                let d = self.m.add(Node::VarDecl { kind: "alias", name, ty, init: None, section: None, gone: false });
                 self.m.decls.push(d);
             } else if self.at("var") || self.at("const") || self.at("override") {
                 let d = self.var_decl(&attrs, true)?;
@@ -517,7 +517,7 @@ impl<'a> Parser<'a> {
         if init.is_none() && self.m.type_name(ty).is_empty() {
             return self.error("a declaration needs a type or an initializer");
         }
-        Ok(self.m.add(Node::VarDecl { kind: intern_dyn(&kind), name, ty, init, section: None }))
+        Ok(self.m.add(Node::VarDecl { kind: intern_dyn(&kind), name, ty, init, section: None, gone: false }))
     }
 
     // -- statements

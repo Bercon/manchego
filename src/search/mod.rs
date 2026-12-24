@@ -4,6 +4,7 @@ pub mod checkpoint;
 pub mod clones;
 pub mod coded;
 pub mod given;
+pub mod inlines;
 pub mod links;
 pub mod names;
 pub mod optimizer;

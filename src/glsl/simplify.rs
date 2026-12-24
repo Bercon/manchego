@@ -903,7 +903,7 @@ pub fn compound_assign(m: &mut Module) -> bool {
 
 /// (function, block, index, declaration, uses) of each local that may be substituted into all of
 /// its two or more uses.
-fn multi_use_candidates(m: &Module) -> Vec<(Id, Id, usize, Id, Vec<Id>)> {
+pub fn multi_use_candidates(m: &Module) -> Vec<(Id, Id, usize, Id, Vec<Id>)> {
     let ctx = Ctx::new(m);
     let r = Resolver::new(m, &m.decls).expect("simplify: resolve");
     let sym_of = local_sym_of_decl(&r);

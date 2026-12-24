@@ -30,6 +30,10 @@ pub enum Move {
     SortRuns(u8),
     /// two one-letter names trade letters (SearchState::letter_swaps)
     Letter(usize, usize),
+    /// a local gives way to its value at all its uses, or comes back (SearchState::toggle_link)
+    Link(usize),
+    /// one use of a local prints its value, or its name (SearchState::toggle_use)
+    Use(usize, usize),
 }
 
 impl Move {
@@ -44,6 +48,7 @@ impl Move {
             Move::Page(..) => MoveKind::Page,
             Move::Pair(k, ..) => k.move_kind(),
             Move::Letter(..) => MoveKind::Letters,
+            Move::Link(_) | Move::Use(..) => MoveKind::Inlines,
         }
     }
 }
@@ -62,11 +67,19 @@ pub fn moves(state: &SearchState) -> Vec<Move> {
 
 fn all_moves(state: &SearchState) -> Vec<Move> {
     let a = &state.a;
-    let mut out: Vec<Move> = (0..a.operands.len()).map(Move::Op).collect();
+    let mut out: Vec<Move> = (0..a.operands.len()).filter(|&i| !state.asleep(a.operands[i])).map(Move::Op).collect();
     if a.has_conds {
         out.push(Move::Parens);
     }
-    for (i, &c) in a.choices.iter().enumerate() {
+    for (k, l) in a.links.iter().enumerate() {
+        let uses = out.len() + 1;
+        out.push(Move::Link(k));
+        out.extend((0..l.uses.len()).filter(|&i| !state.asleep(l.uses[i].choice)).map(|i| Move::Use(k, i)));
+        if out.len() == uses {
+            out.pop();
+        }
+    }
+    for (i, &c) in a.choices.iter().enumerate().filter(|c| !state.asleep(*c.1)) {
         let n = match state.module.node(c) {
             Node::Choice { options, .. } => options.len(),
             _ => unreachable!(),
@@ -97,7 +110,7 @@ pub fn try_apply(state: &mut SearchState, mv: Move) -> Option<Move> {
     match mv {
         Move::Pair(k, i, j) => state.swap_pair(k, i, j).then_some(mv),
         // not its own inverse: undone by restoring the state
-        Move::SortRuns(_) => Some(apply(state, mv)),
+        Move::SortRuns(_) | Move::Link(_) | Move::Use(..) => Some(apply(state, mv)),
         _ => Some(apply(state, mv)),
     }
 }
@@ -128,6 +141,8 @@ pub fn apply(state: &mut SearchState, mv: Move) -> Move {
         }
         Move::Page(g, i, j) => state.swap_page(g, i, j),
         Move::Letter(p, q) => state.swap_letters(p, q),
+        Move::Link(k) => state.toggle_link(k),
+        Move::Use(k, i) => state.toggle_use(k, i),
         Move::Parens => state.module.cond_parens = !state.module.cond_parens,
         Move::Alias(k) => {
             let undo = Move::Alias(state.alias);

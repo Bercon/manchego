@@ -54,6 +54,8 @@ pub enum SavedNode {
     Block { stmts: Vec<Id>, comma: bool },
     Choice { options: Vec<Id>, hidden: bool },
     Binary { op: String, left: Id, right: Id },
+    /// a declaration, printed or not
+    Decl { gone: bool },
 }
 
 /// A state as its difference from the search's start.
@@ -103,6 +105,7 @@ pub fn save_state(start: &SearchState, s: &SearchState) -> Result<SavedState> {
             Node::Block { stmts, comma } => SavedNode::Block { stmts: stmts.clone(), comma: *comma },
             Node::Choice { options, hidden } => SavedNode::Choice { options: options.clone(), hidden: *hidden },
             Node::Binary { op, left, right } => SavedNode::Binary { op: op.to_string(), left: *left, right: *right },
+            Node::VarDecl { gone, .. } => SavedNode::Decl { gone: *gone },
             other => return Err(format!("checkpoint: node {n} changed to a kind it can't save: {other:?}")),
         };
         changed.push((n, saved));
@@ -139,6 +142,10 @@ pub fn load_state(start: &SearchState, saved: &SavedState) -> Result<SearchState
     for (n, node) in &saved.changed {
         if !movable.contains(n) {
             return Err(shape("tree"));
+        }
+        if let SavedNode::Decl { gone } = node {
+            s.module.set_gone(*n, *gone);
+            continue;
         }
         let new = match (s.module.node(*n), node) {
             (Node::Block { .. }, SavedNode::Block { stmts, comma }) => Node::Block { stmts: stmts.clone(), comma: *comma },

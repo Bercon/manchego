@@ -236,7 +236,7 @@ impl<'a> Printer<'a> {
         let Node::Block { stmts, .. } = m.node(b) else { unreachable!() };
         self.emit("{");
         self.indent += 1;
-        for &s in stmts {
+        for &s in stmts.iter().filter(|&&s| !m.gone(s)) {
             self.nl();
             self.stmt(m, s);
         }
@@ -276,7 +276,7 @@ impl<'a> Printer<'a> {
             // a statement ALTERNATIVE: its active option inline (pretty: the others as comments)
             Node::Choice { options, hidden } if is_stmt_choice(m, s) => {
                 let Node::Block { stmts, .. } = m.node(options[0]) else { unreachable!() };
-                for (k, &x) in stmts.iter().enumerate() {
+                for (k, &x) in stmts.iter().filter(|&&x| !m.gone(x)).enumerate() {
                     if k > 0 {
                         self.nl();
                     }

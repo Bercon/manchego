@@ -25,6 +25,7 @@ use crate::js::ScriptNames;
 use crate::rng::Rng;
 use crate::search::given::conflicts;
 use crate::search::names::{Fixed, Holes, AS_WRITTEN};
+use crate::search::inlines::{add_links, find_links, in_links, printed_uses, Link};
 use crate::search::printed::{Layout, Printed};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -79,6 +80,8 @@ pub enum MoveKind {
     Copies,
     /// the names one copies from the other get another name together (links::a_cluster)
     Clusters,
+    /// a local gives way to its value (search::inlines)
+    Inlines,
 }
 
 /// The letter swaps (SearchState::letter_swaps) a polish tries.
@@ -158,7 +161,7 @@ impl MoveKind {
         }
     }
 
-    pub const COUNT: usize = 17;
+    pub const COUNT: usize = 18;
     pub const ALL: [MoveKind; MoveKind::COUNT] = [
         MoveKind::Decls,
         MoveKind::ModuleNames,
@@ -177,13 +180,14 @@ impl MoveKind {
         MoveKind::Letters,
         MoveKind::Copies,
         MoveKind::Clusters,
+        MoveKind::Inlines,
     ];
 
     /// The name in the move statistics.
     pub fn name(self) -> &'static str {
         [
             "decls", "module names", "local names", "fields", "statements", "choices", "operands", "commas", "field set", "js names", "alias key",
-            "page groups", "object keys", "short names", "letters", "copies", "clusters",
+            "page groups", "object keys", "short names", "letters", "copies", "clusters", "inlines",
         ][self as usize]
     }
 
@@ -191,7 +195,7 @@ impl MoveKind {
     pub fn key(self) -> &'static str {
         [
             "decls", "module_names", "local_names", "fields", "statements", "choices", "operands", "commas", "swizzles", "js_names", "aliases", "page", "keys",
-            "short_names", "letters", "copies", "clusters",
+            "short_names", "letters", "copies", "clusters", "inlines",
         ][self as usize]
     }
 
@@ -223,7 +227,7 @@ impl MoveKind {
         use MoveKind::*;
         match lang {
             SiteLang::Shader => match self {
-                Decls | ModuleNames | LocalNames | Fields | Statements | Choices | Operands | FieldSet | Release | Letters | Copies | Clusters => true,
+                Decls | ModuleNames | LocalNames | Fields | Statements | Choices | Operands | FieldSet | Release | Letters | Copies | Clusters | Inlines => true,
                 Commas => !wgsl,
                 JsNames | Alias | Page | Keys => false,
             },
@@ -236,7 +240,7 @@ impl MoveKind {
         // operands: 0 (the random search did worse with them); the polish flips them
         // release: none here; its share of the moves is SearchState::release (pick_kind)
         // letters: SearchState::letter_moves (pick_kind)
-        [0.15, 0.35, 0.25, 0.05, 0.2, 0.1, 0.0, 0.03, 0.01, 0.25, 0.02, 0.15, 0.1, 0.0, 0.0, 0.0, 0.0][self as usize]
+        [0.15, 0.35, 0.25, 0.05, 0.2, 0.1, 0.0, 0.03, 0.01, 0.25, 0.02, 0.15, 0.1, 0.0, 0.0, 0.0, 0.0, 0.1][self as usize]
     }
 }
 
@@ -254,6 +258,10 @@ pub struct Analysis {
     pub kept_fields: HashSet<String>,
     pub deps: HashMap<Id, Vec<Id>>,
     pub choices: Vec<Id>,
+    /// the locals that may give way to their value, their symbols, and the nodes in the values
+    pub links: Vec<Link>,
+    pub link_locals: Vec<usize>,
+    pub in_links: Vec<Vec<(u32, u32)>>,
     pub stmt_runs: Vec<(Id, usize, usize)>,
     /// the shaders' annotated `REORDER` groups: (block, its members' statements); the members stay
     /// contiguous and trade places whole
@@ -436,6 +444,7 @@ impl SearchState {
     pub fn new(mut module: Module, search: bool, print_choices: bool) -> Result<SearchState> {
         let wgsl = module.lang == Lang::Wgsl;
         let forced = take_marks(&mut module);
+        let linked = if search && print_choices { add_links(&mut module) } else { vec![] };
         let (comma_blocks, swizzles) = if print_choices { add_print_choices(&mut module) } else { (vec![], vec![]) };
         let swizzle_text: Vec<String> = swizzles.iter().map(|(mbr, _)| any_name(&module, *mbr).to_string()).collect();
         for (mbr, idx) in &swizzles {
@@ -447,6 +456,10 @@ impl SearchState {
         let decls = module.decls.clone();
         let r = Resolver::new(&module, &decls)?;
         let m = &module;
+        let links = find_links(m, &linked, &r.locals);
+        let in_links = in_links(m, &links);
+        // (a name's uses for its rank: those in values that don't print yet aren't)
+        let uses = |nodes: &[Id]| printed_uses(&in_links, nodes);
         // the names the script uses: its `$name`s (named first, in apply_names, so they get one
         // letter each), then GLSL's uniforms (`` `name` `` in the script)
         let mut script_syms: Vec<usize> = Vec::new();
@@ -466,7 +479,7 @@ impl SearchState {
         let mut module_rank: Vec<usize> = (0..r.module_syms.len())
             .filter(|&k| !is_entry(&r.module_syms[k].name) && !script_syms.contains(&k))
             .collect();
-        module_rank.sort_by_key(|&k| std::cmp::Reverse(r.module_syms[k].nodes.len()));
+        module_rank.sort_by_key(|&k| std::cmp::Reverse(uses(&r.module_syms[k].nodes)));
         let mut entries: HashSet<String> =
             r.module_syms.iter().filter(|s| is_entry(&s.name)).map(|s| s.name.clone()).collect();
         entries.insert("main".to_string());
@@ -498,7 +511,7 @@ impl SearchState {
                 used.extend(script_syms.iter().copied());
             }
             let mut rank = locals.clone();
-            rank.sort_by_key(|&k| std::cmp::Reverse(r.locals[k].nodes.len()));
+            rank.sort_by_key(|&k| std::cmp::Reverse(uses(&r.locals[k].nodes)));
             local_ranks.push(rank);
             let mut refs: Vec<usize> = used.iter().copied().filter(|&k| !is_entry(&r.module_syms[k].name)).collect();
             refs.sort_unstable();
@@ -522,7 +535,7 @@ impl SearchState {
                 local_groups[g].push((f, k));
             }
         }
-        let group_uses = |g: &Vec<(usize, usize)>| g.iter().map(|&(_, k)| r.locals[k].nodes.len()).sum::<usize>();
+        let group_uses = |g: &Vec<(usize, usize)>| g.iter().map(|&(_, k)| uses(&r.locals[k].nodes)).sum::<usize>();
         local_groups.sort_by_key(|g| std::cmp::Reverse(group_uses(g)));
 
         // struct fields by name, ranked by use; swizzle-like names stay
@@ -548,7 +561,7 @@ impl SearchState {
         }
         let mut field_groups: Vec<Vec<Id>> =
             field_names.iter().filter(|f| !kept_fields.contains(*f)).map(|f| field_nodes[f].clone()).collect();
-        field_groups.sort_by_key(|g| std::cmp::Reverse(g.len()));
+        field_groups.sort_by_key(|g| std::cmp::Reverse(uses(g)));
 
         let name_of = |id: Id| any_name(m, id).to_string();
         let mut original: Vec<(Id, String)> = Vec::new();
@@ -593,7 +606,8 @@ impl SearchState {
         }
         keep_precisions(m, &mut deps);
 
-        let choices = m.decls.iter().flat_map(|&d| walk(m, d)).filter(|&n| matches!(m.node(n), Node::Choice { .. })).collect();
+        let link_uses: HashSet<Id> = links.iter().flat_map(|l| &l.uses).map(|u| u.choice).collect();
+        let choices = m.decls.iter().flat_map(|&d| walk(m, d)).filter(|n| matches!(m.node(*n), Node::Choice { .. }) && !link_uses.contains(n)).collect();
         let mut stmt_runs = if search { independent_runs(m, &r) } else { vec![] };
         // a forced group's members move: a run inside its span would lose its place
         stmt_runs.retain(|&(b, lo, hi)| {
@@ -630,6 +644,9 @@ impl SearchState {
             kept_fields,
             deps,
             choices,
+            link_locals: (0..r.locals.len()).filter(|&k| links.iter().any(|l| l.decl == r.locals[k].decl())).collect(),
+            in_links,
+            links,
             stmt_runs,
             forced,
             has_conds: wgsl
@@ -795,6 +812,7 @@ impl SearchState {
         let a = &self.a;
         let mut v: Vec<Id> = a.stmt_runs.iter().map(|r| r.0).chain(a.forced.iter().map(|f| f.0)).collect();
         v.extend(a.comma_blocks.iter().chain(&a.choices).chain(&a.operands));
+        v.extend(a.links.iter().flat_map(|l| l.uses.iter().map(|u| u.choice).chain([l.decl])));
         v.sort();
         v.dedup();
         v
@@ -969,6 +987,7 @@ impl SearchState {
             MoveKind::Operands => a.operands.len(),
             MoveKind::Commas => a.comma_blocks.len(),
             MoveKind::FieldSet => usize::from(!a.swizzles.is_empty()),
+            MoveKind::Inlines => a.links.len(),
             _ => 0,
         }
     }
@@ -1089,6 +1108,9 @@ impl SearchState {
         }
         if !self.order_ok(0, self.module.decls.len()) {
             return Err("GLSL declaration order of the search state uses a name before its declaration".into());
+        }
+        if !self.links_hold(self.a.locals.iter().map(|l| &l.nodes[..])) {
+            return Err("the search state uses a local that isn't declared (search::inlines)".into());
         }
         Ok(())
     }
@@ -1218,7 +1240,14 @@ impl SearchState {
             }
             MoveKind::Choices if a.has_conds && rand.below(a.choices.len() + 1) == 0 => self.module.cond_parens = !self.module.cond_parens,
             MoveKind::Choices => {
-                let c = a.choices[rand.below(a.choices.len())];
+                // (one in a value that isn't printed changes nothing)
+                let mut c = a.choices[rand.below(a.choices.len())];
+                for _ in 0..8 {
+                    if !self.asleep(c) {
+                        break;
+                    }
+                    c = a.choices[rand.below(a.choices.len())];
+                }
                 let n = match self.module.node(c) {
                     Node::Choice { options, .. } => options.len(),
                     _ => unreachable!(),
@@ -1236,6 +1265,15 @@ impl SearchState {
             MoveKind::JsNames => self.swap_js_names(rand),
             MoveKind::Alias => self.alias = (self.alias + rand.range(1, self.alias_choices)) % self.alias_choices,
             MoveKind::Page | MoveKind::Keys | MoveKind::Copies | MoveKind::Clusters => {}
+            MoveKind::Inlines => {
+                // (two draws in three are for all the uses at once)
+                let k = rand.below(a.links.len());
+                if rand.below(3) > 0 {
+                    self.toggle_link(k);
+                } else {
+                    self.toggle_use(k, rand.below(a.links[k].uses.len()));
+                }
+            }
             MoveKind::Release => self.toggle_release(rand),
             MoveKind::Letters => {
                 let moves = self.letter_swaps();

@@ -338,12 +338,25 @@ impl SearchState {
                 kept.push(keeps);
             }
         }
+        // a local that isn't printed (search::links) leaves its name to the others
+        let gone: Vec<usize> = if a.links.is_empty() { Vec::new() } else { a.link_locals.iter().copied().filter(|&s| self.module.gone(a.locals[s].decl())).collect() };
         for (k, group) in self.local_groups.iter().enumerate() {
             if fixed.keep[h.locals + group[0].1] {
                 continue;
             }
-            let n = kept.get(k).copied().flatten().unwrap_or_else(|| first_free(|w| group.iter().fold(0, |t, &(f, _)| t | taken.word(f, w))));
-            for &(f, sym) in group {
+            let there = || group.iter().filter(|m| !gone.contains(&m.1));
+            if there().next().is_none() {
+                continue;
+            }
+            let n = kept.get(k).copied().flatten().unwrap_or_else(|| first_free(|w| there().fold(0, |t, &(f, _)| t | taken.word(f, w))));
+            for &(f, sym) in there() {
+                taken.add(f, n);
+                names[h.locals + sym] = n as u32;
+            }
+        }
+        if !gone.is_empty() {
+            for &(f, sym) in self.local_groups.iter().flatten().filter(|m| gone.contains(&m.1) && !fixed.keep[h.locals + m.1]) {
+                let n = first_free(|w| taken.word(f, w));
                 taken.add(f, n);
                 names[h.locals + sym] = n as u32;
             }

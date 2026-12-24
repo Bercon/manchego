@@ -1035,7 +1035,7 @@ impl<'a> Parser<'a> {
                 }
                 ty = self.array_of(ty, &d)?;
             }
-            out.push(self.m.add(Node::VarDecl { kind, name, ty, init, section: None }));
+            out.push(self.m.add(Node::VarDecl { kind, name, ty, init, section: None, gone: false }));
             if !self.accept(",") {
                 return Ok(out);
             }
