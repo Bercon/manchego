@@ -100,12 +100,20 @@ fn context(mode: u8, p1: u8, p2: u8) -> u8 {
     Context(p1, p2, mode)
 }
 
+/// Per mode what the last byte says of a context, and what the one before that does.
+static CONTEXT_PARTS: LazyLock<[([u8; 256], [u8; 256]); 4]> =
+    LazyLock::new(|| [0, 1, 2, 3].map(|mode| (std::array::from_fn(|b| context(mode, b as u8, 0)), std::array::from_fn(|b| context(mode, 0, b as u8)))));
+
+/// The context of the place `p` of the page.
+fn context_at(mode: u8, data: &[u8], p: usize) -> u8 {
+    let (last, before) = &CONTEXT_PARTS[mode as usize];
+    let byte = |back: usize| p.checked_sub(back).map_or(0, |q| data[q]) as usize;
+    last[byte(1)] | before[byte(2)]
+}
+
 /// The context of each place of the page.
 fn contexts(mode: u8, data: &[u8]) -> Vec<u8> {
-    // what the last byte says of it, and what the one before that does, looked up apart
-    type Parts = ([u8; 256], [u8; 256]);
-    static PARTS: LazyLock<[Parts; 4]> = LazyLock::new(|| [0, 1, 2, 3].map(|mode| (std::array::from_fn(|b| context(mode, b as u8, 0)), std::array::from_fn(|b| context(mode, 0, b as u8)))));
-    let (last, before) = &PARTS[mode as usize];
+    let (last, before) = &CONTEXT_PARTS[mode as usize];
     let mut out = Vec::with_capacity(data.len());
     out.extend(data.iter().take(1).map(|_| last[0]));
     out.extend(data.iter().take(data.len().min(2).saturating_sub(1)).map(|&b| last[b as usize]));
@@ -885,6 +893,7 @@ mod tests {
             let at = |i: usize| if i == 0 { 0 } else { data[i - 1] };
             let whole: Vec<u8> = (0..data.len()).map(|i| context(mode, at(i), at(i.max(1) - 1))).collect();
             assert!(contexts(mode, &data) == whole, "mode {mode}");
+            assert!((0..data.len()).all(|p| context_at(mode, &data, p) == whole[p]), "mode {mode}");
             for n in 0..4 {
                 assert!(contexts(mode, &data[600..600 + n]) == (0..n).map(|i| context(mode, if i > 0 { data[599 + i] } else { 0 }, if i > 1 { data[598 + i] } else { 0 })).collect::<Vec<_>>());
             }

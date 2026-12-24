@@ -5,7 +5,7 @@ use super::held::{Codes, Held};
 use super::codes::{Tables, MAX};
 use super::search::Matches;
 use super::{
-    command_symbol, copy_code, insert_code, distance_alphabet, distance_extra, distance_symbol, long_distance_symbol, map_form, map_key, number_bits, sent_map, split_bits, Care, Coding, Copy, Histogram, Page, Seen, Split, Word, COPY, COPY_CODES, HEADER, INSERT, MARKS,
+    command_symbol, context_at, copy_code, insert_code, distance_alphabet, distance_extra, distance_symbol, long_distance_symbol, map_form, map_key, number_bits, sent_map, split_bits, Care, Coding, Copy, Histogram, Page, Seen, Split, Word, COPY, COPY_CODES, HEADER, INSERT, MARKS,
 };
 
 /// The copies `from..to` of a parse made way for `new`.
@@ -64,6 +64,43 @@ impl Places {
         }
         Places { literal_block, literal_entry, literal_tree, command_block: block_at(&c.command_blocks), distance_block: block_at(&c.distance_blocks) }
     }
+
+    /// What `Window::parse` asks of `from..=to`, in the places of an earlier page: the rest of them
+    /// is that page's, or nothing.
+    pub fn set(&mut self, data: &[u8], c: &Coding, from: usize, to: usize) {
+        let n = data.len();
+        if self.literal_tree.len() < n {
+            self.literal_tree.resize(n, 0);
+            self.command_block.resize(n, 0);
+            self.distance_block.resize(n, 0);
+        }
+        let to = (to + 1).min(n);
+        for (blocks, out) in [(&c.command_blocks, &mut self.command_block), (&c.distance_blocks, &mut self.distance_block)] {
+            for (k, part) in block_parts(blocks, from, to) {
+                out[part].fill(k as u16);
+            }
+        }
+        for (k, part) in block_parts(&c.literal_blocks, from, to) {
+            let t = c.literal_blocks[k].1 as usize;
+            let map = &c.literal_map[t * 64..(t + 1) * 64];
+            for p in part {
+                self.literal_tree[p] = map[context_at(c.modes[t], data, p) as usize & 63];
+            }
+        }
+    }
+}
+
+/// The symbols of a page's coding, counted.
+#[derive(Clone, Debug, Default)]
+pub struct Counts {
+    /// literals by cluster, commands by type, distances by cluster
+    pub trees: Trees,
+    /// symbols in each block
+    in_block: [Vec<u32>; 3],
+    /// symbols through each entry of the literal and the distance map
+    in_entry: [Vec<u32>; 2],
+    /// the extra bits
+    extra: u32,
 }
 
 #[derive(Clone)]
@@ -73,25 +110,21 @@ pub struct State {
     places: Places,
     /// the last distances before each copy, and after the last
     rings: Vec<[u32; 4]>,
-    /// literals by cluster, commands by type, distances by cluster
-    trees: Trees,
+    n: Counts,
     tree_bits: [Vec<u32>; 3],
     /// codes chosen with care for the trees a while ago (`hold`), measured by if they still do better
     /// than the quick ones
     held: Codes,
     /// the code lengths now, for a first guess of a change's worth: set by `know_lengths`
     lengths: Lengths,
-    /// symbols in each block
-    in_block: [Vec<u32>; 3],
-    /// symbols through each entry of the literal and the distance map
-    in_entry: [Vec<u32>; 2],
     /// each symbol's uses through each entry, an alphabet an entry (`know_entries`)
     by_entry: [Vec<u16>; 2],
+    /// where the page ends
+    end: u32,
     split_bits: [u32; 3],
     /// the maps' bits, and which clusters are in use
     map_bits: [u32; 2],
     used: [Vec<u8>; 2],
-    extra: u32,
 }
 
 /// The nodes a copy at one place is tried after. 8 give the same bits, at 1.3 times the time.
@@ -585,7 +618,7 @@ impl Window {
 }
 
 /// The last distances after a copy from `d` back (0: a word).
-fn turned(ring: &[u32; 4], d: u32) -> [u32; 4] {
+pub fn turned(ring: &[u32; 4], d: u32) -> [u32; 4] {
     if d == 0 || d == ring[0] { *ring } else { [d, ring[0], ring[1], ring[2]] }
 }
 
@@ -662,13 +695,50 @@ impl Work {
     }
 }
 
+/// The blocks of the commands and the distances by where they start in the page.
+trait Blocked {
+    fn command_block(&self, p: u32) -> u16;
+    fn distance_block(&self, p: u32) -> u16;
+}
+
+impl Blocked for Places {
+    fn command_block(&self, p: u32) -> u16 {
+        self.command_block[p as usize]
+    }
+    fn distance_block(&self, p: u32) -> u16 {
+        self.distance_block[p as usize]
+    }
+}
+
+/// Looked up in the lists: for a few of them.
+impl Blocked for Coding {
+    fn command_block(&self, p: u32) -> u16 {
+        block_at(&self.command_blocks, p)
+    }
+    fn distance_block(&self, p: u32) -> u16 {
+        block_at(&self.distance_blocks, p)
+    }
+}
+
+/// The parts of `from..to` in one block each, with its place in the list.
+fn block_parts(blocks: &[(u32, u8)], from: usize, to: usize) -> impl Iterator<Item = (usize, std::ops::Range<usize>)> {
+    (block_at(blocks, from as u32) as usize..blocks.len()).map_while(move |k| {
+        let start = from.max(blocks[k].0 as usize);
+        (start < to).then(|| (k, start..blocks.get(k + 1).map_or(to, |b| to.min(b.0 as usize))))
+    })
+}
+
+fn block_at(blocks: &[(u32, u8)], p: u32) -> u16 {
+    if blocks.len() == 1 { 0 } else { blocks.partition_point(|b| b.0 <= p) as u16 - 1 }
+}
+
 /// The insert-only command after the last copy: its type, its insert code.
 type Tail = Option<(u8, usize)>;
 
 /// The symbols of one command and its copy, from `pos` on with `ring`; returns the ring after.
 #[expect(clippy::too_many_arguments)]
 #[inline(always)]
-fn command_uses(places: &Places, c: &Coding, x: &Copy, pos: u32, ring: &[u32; 4], more: bool, mut each: impl FnMut(Use), extra: &mut i32) -> [u32; 4] {
+fn command_uses(places: &impl Blocked, c: &Coding, x: &Copy, pos: u32, ring: &[u32; 4], more: bool, mut each: impl FnMut(Use), extra: &mut i32) -> [u32; 4] {
     let sign = if more { 1 } else { -1 };
     let insert = insert_code(x.at - pos);
     let said = if x.distance == 0 { u32::from(x.word.len) } else { x.len };
@@ -676,11 +746,11 @@ fn command_uses(places: &Places, c: &Coding, x: &Copy, pos: u32, ring: &[u32; 4]
     let (d, _, bits) = if x.distance == 0 { long_distance_symbol(x.at + 1 + x.word.id, c.postfix, c.direct) } else { distance_symbol(x.distance, ring, c.postfix, c.direct) };
     let s = command_symbol(insert, copy, d == 0);
     *extra += sign * (INSERT[insert].1 + COPY[copy].1) as i32;
-    let block = places.command_block[pos as usize];
+    let block = places.command_block(pos);
     each(Use { kind: 1, tree: c.command_blocks[block as usize].1, block, symbol: s as u16, entry: 0, more });
     if s >= 128 {
         *extra += sign * bits as i32;
-        let block = places.distance_block[x.at as usize];
+        let block = places.distance_block(x.at);
         let entry = c.distance_blocks[block as usize].1 as usize * 4 + (said as usize - 2).min(3);
         each(Use { kind: 2, tree: c.distance_map[entry], block, symbol: d as u16, entry: entry as u16, more });
     }
@@ -690,6 +760,112 @@ fn command_uses(places: &Places, c: &Coding, x: &Copy, pos: u32, ring: &[u32; 4]
 fn literal_uses(places: &Places, data: &[u8], from: u32, to: u32, more: bool, uses: &mut Vec<Use>) {
     for p in from as usize..to as usize {
         uses.push(Use { kind: 0, tree: places.literal_tree[p], block: places.literal_block[p], symbol: u16::from(data[p]), entry: places.literal_entry[p], more });
+    }
+}
+
+/// The insert-only command at the end of the page of `c`, `end` bytes long.
+fn tail(c: &Coding, end: u32) -> Tail {
+    let pos = c.copies.last().map_or(0, Copy::end);
+    (pos < end).then(|| (c.command_blocks[block_at(&c.command_blocks, pos) as usize].1, insert_code(end - pos)))
+}
+
+/// The distances the first copies may name without them having been used.
+pub const FIRST_RING: [u32; 4] = [4, 11, 15, 16];
+
+/// The last distances after `copies`, a page's first.
+pub fn ring_after(copies: &[Copy]) -> [u32; 4] {
+    let (mut ring, mut m) = ([0; 4], 0);
+    for d in copies.iter().rev().map(|x| x.distance).filter(|&d| d != 0).chain(FIRST_RING) {
+        if m == 0 || ring[m - 1] != d {
+            ring[m] = d;
+            m += 1;
+            if m == 4 {
+                break;
+            }
+        }
+    }
+    ring
+}
+
+impl Counts {
+    fn count(&mut self, u: &Use) {
+        self.trees[u.kind as usize][u.tree as usize].count(u.kind as usize, u.symbol as usize, u.more);
+        let by = if u.more { 1 } else { u32::MAX };
+        let b = &mut self.in_block[u.kind as usize][u.block as usize];
+        *b = b.wrapping_add(by);
+        if u.kind != 1 {
+            let e = &mut self.in_entry[usize::from(u.kind == 2)][u.entry as usize];
+            *e = e.wrapping_add(by);
+        }
+    }
+
+    /// The literals `from..to` of the page of `c` more or less.
+    fn literals(&mut self, c: &Coding, data: &[u8], from: u32, to: u32, more: bool) {
+        if from >= to {
+            return;
+        }
+        let mut block = block_at(&c.literal_blocks, from);
+        for p in from..to {
+            while c.literal_blocks.get(block as usize + 1).is_some_and(|b| b.0 <= p) {
+                block += 1;
+            }
+            let t = c.literal_blocks[block as usize].1 as usize;
+            let entry = t * 64 + context_at(c.modes[t], data, p as usize) as usize;
+            self.count(&Use { kind: 0, tree: c.literal_map[entry], block, symbol: u16::from(data[p as usize]), entry: entry as u16, more });
+        }
+    }
+
+    /// The command of copy `k` of `c` alone, more or less, with `ring` before it; returns the ring
+    /// after.
+    fn command(&mut self, c: &Coding, k: usize, ring: &[u32; 4], more: bool) -> [u32; 4] {
+        let pos = if k == 0 { 0 } else { c.copies[k - 1].end() };
+        let mut extra = 0;
+        let ring = command_uses(c, c, &c.copies[k], pos, ring, more, |u| self.count(&u), &mut extra);
+        self.extra = self.extra.wrapping_add_signed(extra);
+        ring
+    }
+
+    /// The commands of the copies `of` of the page of `c` with their literals, more or less, and
+    /// the literals after them if they are its `last`; `ring` as before.
+    pub fn stretch(&mut self, c: &Coding, data: &[u8], of: std::ops::Range<usize>, last: bool, ring: &[u32; 4], more: bool) -> [u32; 4] {
+        let mut ring = *ring;
+        let mut pos = if of.start == 0 { 0 } else { c.copies[of.start - 1].end() };
+        for k in of {
+            self.literals(c, data, pos, c.copies[k].at, more);
+            ring = self.command(c, k, &ring, more);
+            pos = c.copies[k].end();
+        }
+        if last {
+            self.literals(c, data, pos, data.len() as u32, more);
+        }
+        ring
+    }
+
+    /// The insert-only command at the end more or less; its symbol is left to `measure_tree`.
+    pub fn tail(&mut self, c: &Coding, end: u32, more: bool) {
+        if let Some((_, insert)) = tail(c, end) {
+            let (one, extra) = if more { (1, INSERT[insert].1) } else { (u32::MAX, INSERT[insert].1.wrapping_neg()) };
+            self.extra = self.extra.wrapping_add(extra);
+            let b = &mut self.in_block[1][block_at(&c.command_blocks, c.copies.last().map_or(0, Copy::end)) as usize];
+            *b = b.wrapping_add(one);
+        }
+    }
+
+    /// From the counts of `old` to those of `new`, where copies `i..` of the one and `j..` of the
+    /// other, `n` of them, are the same but for how far back they reach; `rings` as before the
+    /// first in each, left as after the last.
+    pub fn reached(&mut self, old: &Coding, new: &Coding, i: usize, j: usize, n: usize, rings: &mut [[u32; 4]; 2]) {
+        for k in 0..n {
+            let (a, b) = (&old.copies[i + k], &new.copies[j + k]);
+            // a word is said by how far it is from the start of the page
+            if a.distance == b.distance && (rings[0] == rings[1] || a.distance == 0) && (a.distance != 0 || a.at == b.at) {
+                rings[0] = turned(&rings[0], a.distance);
+                rings[1] = turned(&rings[1], b.distance);
+            } else {
+                rings[0] = self.command(old, i + k, &rings[0], false);
+                rings[1] = self.command(new, j + k, &rings[1], true);
+            }
+        }
     }
 }
 
@@ -705,8 +881,8 @@ impl State {
         let mut s = State::placed(page, c, places, held, w);
         let tail = s.last();
         for kind in 0..3 {
-            s.lengths[kind].resize(s.trees[kind].len(), Vec::new());
-            for t in 0..s.trees[kind].len() {
+            s.lengths[kind].resize(s.n.trees[kind].len(), Vec::new());
+            for t in 0..s.n.trees[kind].len() {
                 s.keep_lengths(kind, t, tail, w);
             }
         }
@@ -721,7 +897,7 @@ impl State {
     pub fn hold(&mut self, reach: Reach, w: &mut Work) {
         let tail = self.last();
         for kind in 0..3 {
-            for t in 0..self.trees[kind].len() {
+            for t in 0..self.n.trees[kind].len() {
                 if self.held[kind][t].stale {
                     self.held[kind][t] = self.with_tail(kind, t, tail, |h, held| held.choose(&h.counts, reach, &mut w.tables));
                     self.tree_bits[kind][t] = self.measure_tree(kind, t, tail, w);
@@ -735,10 +911,10 @@ impl State {
 
     /// Counts the symbols by the entries of the maps, for `try_map`.
     pub fn know_entries(&mut self, page: &Page) {
-        let alphabet = self.trees[2][0].counts.len();
+        let alphabet = self.n.trees[2][0].counts.len();
         self.by_entry = [vec![0; self.c.literal_map.len() * 256], vec![0; self.c.distance_map.len() * alphabet]];
         let [literals, distances] = &mut self.by_entry;
-        let (mut pos, mut ring, mut extra) = (0, [4, 11, 15, 16], 0);
+        let (mut pos, mut ring, mut extra) = (0, FIRST_RING, 0);
         for x in self.c.copies.iter().map(Some).chain([None]) {
             let to = x.map_or(page.data.len(), |x| x.at as usize);
             for p in pos as usize..to {
@@ -757,13 +933,13 @@ impl State {
 
     /// The entries in use of the literal (0) or the distance (1) map.
     pub fn entries(&self, k: usize) -> impl Iterator<Item = usize> {
-        self.in_entry[k].iter().enumerate().filter(|&(_, &n)| n > 0).map(|(e, _)| e)
+        self.n.in_entry[k].iter().enumerate().filter(|&(_, &n)| n > 0).map(|(e, _)| e)
     }
 
     /// What the symbols of an entry cost in each tree at the code lengths now.
     pub fn entry_costs(&self, k: usize, entry: usize, out: &mut Vec<u32>) {
         let trees = &self.lengths[2 * k];
-        let alphabet = self.trees[2 * k][0].counts.len();
+        let alphabet = self.n.trees[2 * k][0].counts.len();
         out.clear();
         out.resize(trees.len(), 0);
         for (s, &n) in self.by_entry[k][entry * alphabet..][..alphabet].iter().enumerate() {
@@ -778,14 +954,14 @@ impl State {
     /// The uses of the entry's symbols moved from one tree to another.
     fn move_entry(&mut self, k: usize, entry: usize, from: u8, to: u8) {
         let kind = 2 * k;
-        let alphabet = self.trees[kind][0].counts.len();
+        let alphabet = self.n.trees[kind][0].counts.len();
         for (s, &n) in self.by_entry[k][entry * alphabet..][..alphabet].iter().enumerate() {
             if n > 0 {
                 let m = MARKS[kind][s].wrapping_mul(u64::from(n));
-                let h = &mut self.trees[kind][from as usize];
+                let h = &mut self.n.trees[kind][from as usize];
                 h.counts[s] -= u32::from(n);
                 h.key = h.key.wrapping_sub(m);
-                let h = &mut self.trees[kind][to as usize];
+                let h = &mut self.n.trees[kind][to as usize];
                 h.counts[s] += u32::from(n);
                 h.key = h.key.wrapping_add(m);
             }
@@ -796,11 +972,11 @@ impl State {
     /// past the last tree a new one. Like `try_edit`, after `know_entries`.
     pub fn try_map(&mut self, k: usize, new: &[(usize, u8)], w: &mut Work, accept: impl FnOnce(u32) -> bool) -> bool {
         let kind = 2 * k;
-        let many = self.trees[kind].len();
+        let many = self.n.trees[kind].len();
         let most = new.iter().map(|x| x.1 as usize + 1).max().unwrap_or(0);
-        while self.trees[kind].len() < most {
-            let alphabet = self.trees[kind][0].counts.len();
-            self.trees[kind].push(Histogram::new(alphabet));
+        while self.n.trees[kind].len() < most {
+            let alphabet = self.n.trees[kind][0].counts.len();
+            self.n.trees[kind].push(Histogram::new(alphabet));
             self.tree_bits[kind].push(0);
             self.lengths[kind].push(vec![0; alphabet]);
             self.held[kind].push(Held::default());
@@ -849,7 +1025,7 @@ impl State {
                 }
             }
             (self.bits, self.map_bits, self.used) = before;
-            self.trees[kind].truncate(many);
+            self.n.trees[kind].truncate(many);
             self.tree_bits[kind].truncate(many);
             self.lengths[kind].truncate(many);
             self.held[kind].truncate(many);
@@ -858,35 +1034,33 @@ impl State {
         kept
     }
 
+    /// `placed`, with the counts known.
+    pub fn known(page: &Page, c: Coding, n: Counts, held: Codes, w: &mut Work) -> State {
+        let places = Places::new(page, &c);
+        let mut rings = Vec::with_capacity(c.copies.len() + 1);
+        rings.push(FIRST_RING);
+        for (k, x) in c.copies.iter().enumerate() {
+            rings.push(turned(&rings[k], x.distance));
+        }
+        State::measured(c, n, held, places, rings, page.data.len() as u32, w)
+    }
+
     /// `c` counted, without its code lengths: enough for its bits.
-    pub fn placed(page: &Page, c: Coding, places: Places, mut held: Codes, w: &mut Work) -> State {
+    pub fn placed(page: &Page, c: Coding, places: Places, held: Codes, w: &mut Work) -> State {
         let n = page.data.len();
         let alphabet = distance_alphabet(c.postfix, c.direct);
         let clusters = |m: &[u8]| m.iter().max().map_or(1, |&x| x as usize + 1);
         let sizes = [(clusters(&c.literal_map), 256), (c.command_blocks.iter().map(|b| b.1 as usize + 1).max().unwrap(), MAX), (clusters(&c.distance_map), alphabet)];
-        for (held, (k, _)) in held.iter_mut().zip(sizes) {
-            held.resize_with(k, Held::default);
-        }
-        let mut s = State {
-            bits: 0,
-            held,
+        let mut counts = Counts {
             trees: sizes.map(|(k, a)| vec![Histogram::new(a); k]),
-            tree_bits: sizes.map(|(k, _)| vec![0; k]),
-            lengths: Default::default(),
             in_block: [vec![0; c.literal_blocks.len()], vec![0; c.command_blocks.len()], vec![0; c.distance_blocks.len()]],
             in_entry: [vec![0; c.literal_map.len()], vec![0; c.distance_map.len()]],
-            by_entry: Default::default(),
-            split_bits: [0; 3],
-            map_bits: [0; 2],
-            used: Default::default(),
             extra: 0,
-            places,
-            rings: Vec::with_capacity(c.copies.len() + 1),
-            c,
         };
-        let (mut pos, mut ring, mut extra) = (0, [4, 11, 15, 16], 0);
+        let mut rings = Vec::with_capacity(c.copies.len() + 1);
+        let (mut pos, mut ring, mut extra) = (0, FIRST_RING, 0);
         // counted without the trees' keys, which are quicker made at the end
-        let State { c, places, rings, trees, in_block, in_entry, .. } = &mut s;
+        let Counts { trees, in_block, in_entry, .. } = &mut counts;
         let [literals, commands, distances] = trees;
         let one_block = in_block[0].len() == 1;
         for x in c.copies.iter().map(Some).chain([None]) {
@@ -913,7 +1087,7 @@ impl State {
                         in_entry[1][u.entry as usize] += 1;
                     }
                 };
-                ring = command_uses(places, c, x, pos, &ring, true, count, &mut extra);
+                ring = command_uses(&places, &c, x, pos, &ring, true, count, &mut extra);
                 pos = x.end();
             }
         }
@@ -922,14 +1096,35 @@ impl State {
                 h.set_key(kind);
             }
         }
-        s.extra = extra as u32;
-        let tail = s.tail(pos, n as u32);
-        if let Some((_, insert)) = tail {
-            s.extra += INSERT[insert].1;
-            s.in_block[1][s.places.command_block[pos as usize] as usize] += 1;
+        counts.extra = extra as u32;
+        counts.tail(&c, n as u32, true);
+        State::measured(c, counts, held, places, rings, n as u32, w)
+    }
+
+    /// `c` with its symbols counted: what is left is the codes' sizes. `places` and `rings` are
+    /// for changes, and may be empty without them; the page ends at `end`.
+    pub fn measured(c: Coding, n: Counts, mut held: Codes, places: Places, rings: Vec<[u32; 4]>, end: u32, w: &mut Work) -> State {
+        let tail = tail(&c, end);
+        for (held, trees) in held.iter_mut().zip(&n.trees) {
+            held.resize_with(trees.len(), Held::default);
         }
+        let mut s = State {
+            bits: 0,
+            held,
+            by_entry: Default::default(),
+            end,
+            tree_bits: n.trees.each_ref().map(|t| vec![0; t.len()]),
+            lengths: Default::default(),
+            split_bits: [0; 3],
+            map_bits: [0; 2],
+            used: Default::default(),
+            places,
+            rings,
+            n,
+            c,
+        };
         for kind in 0..3 {
-            for t in 0..s.trees[kind].len() {
+            for t in 0..s.n.trees[kind].len() {
                 s.tree_bits[kind][t] = s.measure_tree(kind, t, tail, w);
             }
         }
@@ -949,15 +1144,15 @@ impl State {
     }
 
     /// The coding, its bits, its symbols' counts and the codes held for them.
-    pub fn parts(self) -> (Coding, u32, Trees, Codes) {
-        (self.c, self.bits, self.trees, self.held)
+    pub fn parts(self) -> (Coding, u32, Counts, Codes) {
+        (self.c, self.bits, self.n, self.held)
     }
 
     /// The held codes made to suit the trees as they are, those too far off by now dropped.
     pub fn adopt(&mut self, w: &mut Work) {
         let tail = self.last();
         for kind in 0..3 {
-            for t in 0..self.trees[kind].len() {
+            for t in 0..self.n.trees[kind].len() {
                 let quick = self.with_tail(kind, t, tail, |h, _| w.quick(h, kind).0);
                 if quick < self.tree_bits[kind][t] {
                     self.tree_bits[kind][t] = quick;
@@ -975,30 +1170,24 @@ impl State {
 
     fn apply(&mut self, uses: &[Use], back: bool) {
         for u in uses {
-            let h = &mut self.trees[u.kind as usize][u.tree as usize];
-            h.count(u.kind as usize, u.symbol as usize, u.more != back);
-            let by = if u.more != back { 1 } else { u32::MAX };
-            let b = &mut self.in_block[u.kind as usize][u.block as usize];
-            *b = b.wrapping_add(by);
+            self.n.count(&Use { more: u.more != back, ..*u });
             if u.kind != 1 {
-                let k = usize::from(u.kind == 2);
-                let e = &mut self.in_entry[k][u.entry as usize];
-                *e = e.wrapping_add(by);
-                if let Some(n) = self.by_entry[k].get_mut(u.entry as usize * self.trees[u.kind as usize][0].counts.len() + u.symbol as usize) {
-                    *n = n.wrapping_add(by as u16);
+                let alphabet = self.n.trees[u.kind as usize][0].counts.len();
+                if let Some(n) = self.by_entry[usize::from(u.kind == 2)].get_mut(u.entry as usize * alphabet + u.symbol as usize) {
+                    *n = n.wrapping_add(if u.more != back { 1 } else { u16::MAX });
                 }
             }
         }
     }
 
     fn last(&self) -> Tail {
-        self.tail(self.c.copies.last().map_or(0, Copy::end), self.places.command_block.len() as u32)
+        tail(&self.c, self.end)
     }
 
     /// `with` a tree and its held code, the insert-only command counted as the cheapest of its
     /// symbols for as long as this takes.
     fn with_tail<T>(&mut self, kind: usize, t: usize, tail: Tail, with: impl FnOnce(&Histogram, &Held) -> T) -> T {
-        let h = &mut self.trees[kind][t];
+        let h = &mut self.n.trees[kind][t];
         let tail = tail.filter(|x| kind == 1 && x.0 as usize == t).map(|x| h.tail_symbol(x.1));
         if let Some(s) = tail {
             h.count(1, s, true);
@@ -1035,7 +1224,7 @@ impl State {
         if self.fit(kind, t, tail, w) {
             self.lengths[kind][t].clone_from(&self.held[kind][t].lengths);
         } else {
-            let h = &self.trees[kind][t];
+            let h = &self.n.trees[kind][t];
             self.lengths[kind][t] = Tables::lengths_of(&h.counts, w.quick(h, kind).1);
         }
     }
@@ -1043,7 +1232,7 @@ impl State {
     fn split(&self, kind: usize) -> Split {
         let blocks = [&self.c.literal_blocks, &self.c.command_blocks, &self.c.distance_blocks][kind];
         let mut s = Split::default();
-        for (b, &n) in blocks.iter().zip(&self.in_block[kind]) {
+        for (b, &n) in blocks.iter().zip(&self.n.in_block[kind]) {
             s.add_many(b.1, n);
         }
         if s.types.is_empty() {
@@ -1053,14 +1242,14 @@ impl State {
     }
 
     fn measure_split(&self, kind: usize, w: &mut Work) -> u32 {
-        if self.in_block[kind].len() == 1 { number_bits(1) } else { split_bits(&mut w.tables, &self.split(kind), Care::Quick) }
+        if self.n.in_block[kind].len() == 1 { number_bits(1) } else { split_bits(&mut w.tables, &self.split(kind), Care::Quick) }
     }
 
     /// The bits of the literal (0) or the distance (1) map, and its clusters in use.
     fn measure_map(&mut self, k: usize, w: &mut Work) {
         let (map, per, kind) = if k == 0 { (&self.c.literal_map, 64, 0) } else { (&self.c.distance_map, 4, 2) };
         let split = self.split(kind);
-        let used: Vec<bool> = split.types.iter().flat_map(|&t| self.in_entry[k][t as usize * per..(t as usize + 1) * per].iter().map(|&n| n > 0)).collect();
+        let used: Vec<bool> = split.types.iter().flat_map(|&t| self.n.in_entry[k][t as usize * per..(t as usize + 1) * per].iter().map(|&n| n > 0)).collect();
         let mut out = Vec::new();
         sent_map(map, &split.types, per, &used, &mut self.used[k], &mut out);
         let trees = self.used[k].len();
@@ -1070,9 +1259,9 @@ impl State {
     fn total(&self) -> u32 {
         let trees = |kind: usize, used: &[u8]| -> u32 { used.iter().map(|&t| self.tree_bits[kind][t as usize]).sum() };
         // the command types in use: their trees go by the split
-        let commands: u32 = if self.in_block[1].len() == 1 { self.tree_bits[1][self.c.command_blocks[0].1 as usize] } else { self.split(1).types.iter().map(|&t| self.tree_bits[1][t as usize]).sum() };
-        let types = if self.in_block[0].len() == 1 { 1 } else { self.split(0).types.len() as u32 };
-        HEADER + self.extra + self.split_bits.iter().sum::<u32>() + 2 + 4 + 2 * types + self.map_bits.iter().sum::<u32>() + trees(0, &self.used[0]) + commands + trees(2, &self.used[1])
+        let commands: u32 = if self.n.in_block[1].len() == 1 { self.tree_bits[1][self.c.command_blocks[0].1 as usize] } else { self.split(1).types.iter().map(|&t| self.tree_bits[1][t as usize]).sum() };
+        let types = if self.n.in_block[0].len() == 1 { 1 } else { self.split(0).types.len() as u32 };
+        HEADER + self.n.extra + self.split_bits.iter().sum::<u32>() + 2 + 4 + 2 * types + self.map_bits.iter().sum::<u32>() + trees(0, &self.used[0]) + commands + trees(2, &self.used[1])
     }
 
     /// The window of the page from the end of copy `from - 1` to the start of copy `to` parsed
@@ -1094,7 +1283,7 @@ impl State {
                 pos = copies[i].end();
             }
             literal_uses(&self.places, &page.data, pos, end as u32, true, &mut own.uses);
-            own.set(&self.trees, &self.lengths);
+            own.set(&self.n.trees, &self.lengths);
         }
         costs.set(&self.c, &self.lengths, noise, w.own.as_ref());
         let view = View { page, c: &self.c, places: &self.places, costs: &costs };
@@ -1161,7 +1350,7 @@ impl State {
             if old_last != new_last {
                 for (at, more) in [(old_last, back), (new_last, !back)] {
                     if at < end {
-                        let b = &mut s.in_block[1][s.places.command_block[at as usize] as usize];
+                        let b = &mut s.n.in_block[1][s.places.command_block[at as usize] as usize];
                         *b = if more { *b + 1 } else { *b - 1 };
                     }
                 }
@@ -1180,8 +1369,8 @@ impl State {
             }
         }
         // the parts measured again; what they were, to go back to
-        let before = (self.bits, self.extra, self.split_bits, self.map_bits, self.used.clone());
-        self.extra = (self.extra as i32 + extra) as u32;
+        let before = (self.bits, self.n.extra, self.split_bits, self.map_bits, self.used.clone());
+        self.n.extra = (self.n.extra as i32 + extra) as u32;
         let touched = std::mem::take(&mut w.touched);
         let mut old_bits = [0u32; 16];
         for (i, &(kind, t)) in touched.iter().enumerate() {
@@ -1192,13 +1381,13 @@ impl State {
             self.tree_bits[kind as usize][t as usize] = self.measure_tree(kind as usize, t as usize, tail, w);
         }
         for kind in 0..3 {
-            if self.in_block[kind].len() > 1 {
+            if self.n.in_block[kind].len() > 1 {
                 self.split_bits[kind] = self.measure_split(kind, w);
             }
         }
         // a map is sent otherwise only if an entry came into use or went out of it
         for (k, kind) in [(0, 0), (1, 2)] {
-            let turned = self.in_block[kind].len() > 1 || w.uses.iter().any(|u| u.kind == kind as u8 && self.in_entry[k][u.entry as usize] <= 1);
+            let turned = self.n.in_block[kind].len() > 1 || w.uses.iter().any(|u| u.kind == kind as u8 && self.n.in_entry[k][u.entry as usize] <= 1);
             if turned {
                 self.measure_map(k, w);
             }
@@ -1220,7 +1409,7 @@ impl State {
             }
             move_tail(self, true);
             self.apply(&w.uses, true);
-            (self.bits, self.extra, self.split_bits, self.map_bits, self.used) = before;
+            (self.bits, self.n.extra, self.split_bits, self.map_bits, self.used) = before;
         }
         w.touched = touched;
         kept

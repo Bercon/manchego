@@ -5,7 +5,7 @@
 use super::finest::Reach;
 use super::held::Codes;
 use super::read::word_bytes;
-use super::state::{alike, lengths, Costs, Edit, Lengths, Offers, Places, State, Trees, View, Window, Work};
+use super::state::{alike, lengths, ring_after, turned, Costs, Counts, Edit, Lengths, Offers, Places, State, View, Window, Work, FIRST_RING};
 use super::{Coding, Copy, Meter, Page, Word};
 use crate::rng::Rng;
 use std::sync::{LazyLock, OnceLock};
@@ -17,7 +17,7 @@ pub struct Coded {
     pub coding: Coding,
     /// the bits of its stream, with those codes (or quick ones, where they are smaller)
     pub bits: u32,
-    trees: Trees,
+    counts: Counts,
     /// codes chosen with care for a page some steps before this one, made to suit this one
     held: Codes,
     /// those steps
@@ -39,6 +39,7 @@ pub struct Follower {
     work: Work,
     window: Window,
     finder: Finder,
+    places: Places,
 }
 
 /// A stretch both pages have: (its start in the old one, in the new one, bytes).
@@ -139,54 +140,151 @@ impl Grams {
     }
 }
 
-/// Matches found as they are asked for.
-struct Finder {
+/// Where a page has each two and each three bytes.
+struct Index {
     data: Vec<u8>,
     /// per place the one before it with the same three bytes, and with the same two
     three: Vec<u16>,
     two: Vec<u16>,
     /// the last place with each three bytes, and each two
     heads: [Box<[u16; 1 << 16]>; 2],
-    copies: Vec<(u32, u32)>,
-    words: Vec<(u32, Word)>,
-    met: Met,
 }
 
 const NONE: u16 = u16::MAX;
 
-impl Default for Finder {
-    fn default() -> Finder {
+/// What stands for three bytes, and for the first two of them: the page is almost all ASCII, so
+/// other bytes seldom share the first.
+fn keys(w: [u8; 3]) -> (u16, u16) {
+    let two = u16::from_le_bytes([w[0], w[1]]);
+    (two ^ u16::from(w[2]).wrapping_mul(0x9e5), two)
+}
+
+impl Default for Index {
+    fn default() -> Index {
         let heads = || vec![NONE; 1 << 16].into_boxed_slice().try_into().unwrap();
-        Finder { data: Vec::new(), three: Vec::new(), two: Vec::new(), heads: [heads(), heads()], copies: Vec::new(), words: Vec::new(), met: Met::default() }
+        Index { data: Vec::new(), three: Vec::new(), two: Vec::new(), heads: [heads(), heads()] }
     }
 }
 
-impl Finder {
+impl Index {
     fn set(&mut self, data: &[u8]) {
-        // often the page of the call before, taken on by the walk
         if self.data == data {
             return;
         }
         self.data.clear();
         self.data.extend_from_slice(data);
-        let n = data.len();
         let [threes, twos] = &mut self.heads;
         threes.fill(NONE);
         twos.fill(NONE);
         self.three.clear();
-        self.three.resize(n, NONE);
+        self.three.resize(data.len(), NONE);
         self.two.clear();
-        self.two.resize(n, NONE);
-        for (p, ((w, three), two)) in data.windows(3).zip(&mut self.three).zip(&mut self.two).enumerate() {
-            let key = u16::from_le_bytes([w[0], w[1]]);
-            *two = std::mem::replace(&mut twos[key as usize], p as u16);
-            // three bytes into sixteen bits: the page is almost all ASCII
-            let key = key ^ u16::from(w[2]).wrapping_mul(0x9e5);
-            *three = std::mem::replace(&mut threes[key as usize], p as u16);
+        self.two.resize(data.len(), NONE);
+        for (p, ((w, three), two)) in data.array_windows().zip(&mut self.three).zip(&mut self.two).enumerate() {
+            let key = keys(*w);
+            *three = std::mem::replace(&mut threes[key.0 as usize], p as u16);
+            *two = std::mem::replace(&mut twos[key.1 as usize], p as u16);
         }
-        if n >= 2 {
-            self.two[n - 2] = twos[u16::from_le_bytes([data[n - 2], data[n - 1]]) as usize];
+    }
+}
+
+/// Matches found as they are asked for, in a page made from another: the places of what the two
+/// share are known from the other's index, which many pages are made from.
+#[derive(Default)]
+struct Finder {
+    base: Index,
+    data: Vec<u8>,
+    /// a place of the base in the page, and back, if the three bytes there are in one stretch
+    to: Vec<u16>,
+    from: Vec<u16>,
+    /// the other places of the page in order: with their keys, and for each key the last of them
+    /// before with the same low bits
+    new: Vec<New>,
+    heads: [Vec<u16>; 2],
+    copies: Vec<(u32, u32)>,
+    words: Vec<(u32, Word)>,
+    met: Met,
+}
+
+struct New {
+    at: u16,
+    keys: [u16; 2],
+    before: [u16; 2],
+}
+
+/// The low bits of a key `New`s are looked up by.
+const NEW_BITS: u32 = 8;
+
+fn low(key: u16) -> usize {
+    (key.wrapping_mul(0x9e37) >> (16 - NEW_BITS)) as usize
+}
+
+impl Finder {
+    /// For `data`, which has the stretches `same` in common with `base`.
+    fn set(&mut self, base: &[u8], data: &[u8], same: &[Same]) {
+        self.base.set(base);
+        self.data.clear();
+        self.data.extend_from_slice(data);
+        self.to.clear();
+        self.from.clear();
+        self.new.clear();
+        for heads in &mut self.heads {
+            heads.clear();
+            heads.resize(1 << NEW_BITS, NONE);
         }
+        for &(a, b, n) in same {
+            // the last two places have bytes past its end
+            let n = n.saturating_sub(2) as u16;
+            self.to.resize(a as usize, NONE);
+            self.to.extend(b as u16..b as u16 + n);
+            self.renew(b as usize);
+            self.from.extend(a as u16..a as u16 + n);
+        }
+        self.to.resize(base.len(), NONE);
+        self.renew(data.len());
+    }
+
+    /// The places from the last known one to `to` are new.
+    fn renew(&mut self, to: usize) {
+        for p in self.from.len()..to {
+            // the last two have no three bytes
+            if let Some(&w) = self.data[p..].first_chunk() {
+                let key = keys(w);
+                let keys = [key.0, key.1];
+                let mut k = 0;
+                let before = keys.map(|key| {
+                    k += 1;
+                    std::mem::replace(&mut self.heads[k - 1][low(key)], self.new.len() as u16)
+                });
+                self.new.push(New { at: p as u16, keys, before });
+            }
+            self.from.push(NONE);
+        }
+    }
+
+    /// The last place before `p` the base has too with the same key (0: of three bytes, 1: two), as
+    /// a place of the base.
+    fn shared_before(&self, k: usize, p: usize, key: u16) -> u16 {
+        let next = [&self.base.three, &self.base.two][k];
+        let at = self.from[p];
+        let mut q = if at == NONE { self.base.heads[k][key as usize] } else { next[at as usize] };
+        // (one that is gone is after any place)
+        while q != NONE && self.to[q as usize] as usize >= p {
+            q = next[q as usize];
+        }
+        q
+    }
+
+    /// The last new place at or before the `m`th that is before `p` and has the key.
+    fn new_before(&self, k: usize, mut m: u16, p: usize, key: u16) -> u16 {
+        while m != NONE {
+            let new = &self.new[m as usize];
+            if new.keys[k] == key && (new.at as usize) < p {
+                break;
+            }
+            m = new.before[k];
+        }
+        m
     }
 }
 
@@ -199,25 +297,46 @@ impl Offers for Finder {
         self.words.clear();
         let data = &self.data[..];
         let n = data.len();
+        let place = |q: u16| if q == NONE { NONE } else { self.to[q as usize] };
+        let new_place = |m: u16| if m == NONE { NONE } else { self.new[m as usize].at };
+        // the later of two places, if there are any: NONE + 1 is 0
+        let later = |a: u16, b: u16| a.wrapping_add(1).max(b.wrapping_add(1)).wrapping_sub(1);
         // the nearest place of each length, and of two bytes; without that one there are none
-        let near = self.two[p];
+        let two = u16::from_le_bytes([data[p], data[p + 1]]);
+        let near = later(place(self.shared_before(1, p, two)), new_place(self.new_before(1, self.heads[1][low(two)], p, two)));
         if near != NONE {
             let q = near as usize;
             let mut longest = alike(&data[p..], &data[q..], n - p);
             self.copies.push(((p - q) as u32, longest as u32));
-            let mut q = self.three[p];
-            let mut tries = CHAIN;
-            while q != NONE && tries > 0 && p + longest < n {
-                let at = q as usize;
-                if data[at + longest] == data[p + longest] {
-                    let len = alike(&data[p..], &data[at..], n - p);
-                    if len > longest {
-                        self.copies.push(((p - at) as u32, len as u32));
-                        longest = len;
+            if let Some(&w) = data[p..].first_chunk() {
+                let key = keys(w).0;
+                let mut old = self.shared_before(0, p, key);
+                let mut new = self.new_before(0, self.heads[0][low(key)], p, key);
+                let mut tries = CHAIN;
+                while tries > 0 && p + longest < n {
+                    let (a, b) = (place(old), new_place(new));
+                    let at = later(a, b);
+                    if at == NONE {
+                        break;
                     }
+                    let at = at as usize;
+                    if data[at + longest] == data[p + longest] {
+                        let len = alike(&data[p..], &data[at..], n - p);
+                        if len > longest {
+                            self.copies.push(((p - at) as u32, len as u32));
+                            longest = len;
+                        }
+                    }
+                    if a as usize == at {
+                        old = self.base.three[old as usize];
+                        while old != NONE && self.to[old as usize] == NONE {
+                            old = self.base.three[old as usize];
+                        }
+                    } else {
+                        new = self.new_before(0, self.new[new as usize].before[0], p, key);
+                    }
+                    tries -= 1;
                 }
-                q = self.three[at];
-                tries -= 1;
             }
         }
         self.met.find(&data[p..], &mut self.words);
@@ -382,8 +501,8 @@ impl Coded {
     }
 
     fn of(data: Vec<u8>, s: State, age: u32) -> Coded {
-        let (coding, bits, trees, held) = s.parts();
-        Coded { data, coding, bits, trees, held, age, again: OnceLock::new(), lengths: OnceLock::new(), costs: OnceLock::new() }
+        let (coding, bits, counts, held) = s.parts();
+        Coded { data, coding, bits, counts, held, age, again: OnceLock::new(), lengths: OnceLock::new(), costs: OnceLock::new() }
     }
 
     /// The codes a page made from this one starts with, and their age there.
@@ -408,7 +527,7 @@ impl Coded {
     }
 
     fn lengths(&self, w: &mut Work) -> &Lengths {
-        self.lengths.get_or_init(|| lengths(&self.trees, &self.held, w))
+        self.lengths.get_or_init(|| lengths(&self.counts.trees, &self.held, w))
     }
 
     fn costs(&self, w: &mut Work) -> &Costs {
@@ -444,9 +563,9 @@ impl Coded {
         let mut rand = Rng::new(seed);
         let page = Page::with_modes(self.data.clone(), &self.coding.modes);
         let (held, age) = self.codes(&mut f.work);
-        let mut s = State::placed(&page, self.coding.clone(), Places::new(&page, &self.coding), held, &mut f.work);
+        let mut s = State::known(&page, self.coding.clone(), self.counts.clone(), held, &mut f.work);
         s.know_lengths(self.lengths(&mut f.work).clone());
-        f.finder.set(&self.data);
+        f.finder.set(&self.data, &self.data, &[(0, 0, self.data.len() as u32)]);
         let mut edit = Edit::default();
         for _ in 0..windows {
             let n = s.c.copies.len();
@@ -468,15 +587,8 @@ impl Coded {
     /// The coding of `data`, made from this page's.
     pub fn follow(&self, data: Vec<u8>, f: &mut Follower) -> Coded {
         let same = shared(&self.data, &data);
-        // a place of the old page in the new one
-        let mut stretch = vec![same.len() as u32; self.data.len()];
-        for (k, s) in same.iter().enumerate() {
-            stretch[s.0 as usize..(s.0 + s.2) as usize].fill(k as u32);
-        }
         let n = data.len() as u32;
-        let alike = |p: u32, d: u32, most: u32| alike(&data[p as usize..], &data[(p - d) as usize..], most as usize) as u32;
-        // the copies as they can stay, and what is to be parsed again
-        let mut copies: Vec<Copy> = Vec::with_capacity(self.coding.copies.len() + 16);
+        // what is to be parsed again
         let mut anew: Vec<(u32, u32)> = Vec::new();
         let mut last = 0;
         for s in &same {
@@ -488,8 +600,117 @@ impl Coded {
         if last < n {
             anew.push((last, n));
         }
+        let old = &self.coding;
+        // the copies as they can stay, and which of the old ones they are: up to the first change as
+        // they are
+        let front = same.first().map_or(0, |s| if s.0 == 0 && s.1 == 0 { s.2 } else { 0 });
+        let mut copies: Vec<Copy> = Vec::with_capacity(old.copies.len() + 16);
+        copies.extend_from_slice(&old.copies[..old.copies.partition_point(|c| c.end() <= front)]);
+        let mut origin: Vec<u32> = Vec::with_capacity(old.copies.len());
+        origin.extend(0..copies.len() as u32);
+        self.keep(&data, &same, &mut copies, &mut origin, &mut anew);
+        // the blocks where they were
+        let mut coding = Coding { copies: Vec::with_capacity(copies.len() + 16), ..old.clone_without_copies() };
+        for blocks in [&mut coding.literal_blocks, &mut coding.command_blocks, &mut coding.distance_blocks] {
+            if blocks.len() == 1 {
+                continue;
+            }
+            let mut at = 0;
+            let mut out = vec![blocks[0]];
+            for &(p, t) in &blocks[1..] {
+                let k = same.partition_point(|s| s.0 <= p);
+                let to = if k == 0 { p } else { (same[k - 1].1 + (p - same[k - 1].0)).min(same.get(k).map_or(n, |s| s.1)) };
+                if to > at && to < n {
+                    out.push((to, t));
+                    at = to;
+                }
+            }
+            *blocks = out;
+        }
+        anew.sort_unstable();
+        f.finder.set(&self.data, &data, &same);
+        // the windows around what doesn't stay, as the copies `from..to` they make way for
+        let mut windows: Vec<(usize, usize)> = Vec::new();
+        for &(lo, hi) in &anew {
+            let from = copies.partition_point(|c| c.end() <= lo).saturating_sub(AROUND);
+            let to = (copies.partition_point(|c| c.at < hi) + AROUND).min(copies.len());
+            match windows.last_mut() {
+                Some(w) if from <= w.1 => w.1 = w.1.max(to),
+                _ => windows.push((from, to)),
+            }
+        }
+        // the symbols are those of the old page, less those of what goes and with those of what
+        // comes; a block that is gone changes the numbers of the others, and they are counted anew
+        let blocks = |c: &Coding| [c.literal_blocks.len(), c.command_blocks.len(), c.distance_blocks.len()];
+        let mut counts = (blocks(old) == blocks(&coding)).then(|| self.counts.clone());
+        let costs = self.costs(&mut f.work);
+        // from start to end: what stays, and the windows; how far each is: in the kept copies, and
+        // in the old ones, and the last distances there in both
+        let page = Page::with_modes(data, &[]);
+        let (mut k, mut i) = (0, 0);
+        let mut rings = [FIRST_RING; 2];
+        if let Some(w) = windows.first() {
+            // the first ones reach the same places
+            (k, i) = (w.0, w.0);
+            coding.copies.extend_from_slice(&copies[..k]);
+            rings = [ring_after(&copies[..k]); 2];
+        }
+        for &(from, to) in &windows {
+            let j = coding.copies.len();
+            coding.copies.extend_from_slice(&copies[k..from]);
+            if let Some(counts) = &mut counts {
+                counts.reached(old, &coding, i, j, from - k, &mut rings);
+            } else {
+                rings[1] = coding.copies[j..].iter().fold(rings[1], |r, c| turned(&r, c.distance));
+            }
+            i += from - k;
+            let start = coding.copies.last().map_or(0, Copy::end);
+            let after = copies.get(to);
+            let end = after.map_or(n, |c| c.at);
+            f.places.set(&page.data, &coding, start as usize, end as usize);
+            let j = coding.copies.len();
+            let mut out = std::mem::take(&mut coding.copies);
+            let view = View { page: &page, c: &coding, places: &f.places, costs };
+            f.window.parse(&view, start as usize..end as usize, &rings[1], after, &mut f.finder, &mut out);
+            coding.copies = out;
+            // the copy after it goes with it: its literals are fewer or more
+            coding.copies.extend(after);
+            k = (to + 1).min(copies.len());
+            let old_to = after.map_or(old.copies.len(), |_| origin[to] as usize + 1);
+            let new = j..coding.copies.len();
+            if let Some(counts) = &mut counts {
+                rings[0] = counts.stretch(old, &self.data, i..old_to, after.is_none(), &rings[0], false);
+                rings[1] = counts.stretch(&coding, &page.data, new, after.is_none(), &rings[1], true);
+            } else {
+                rings[1] = coding.copies[new].iter().fold(rings[1], |r, c| turned(&r, c.distance));
+            }
+            i = old_to;
+        }
+        let j = coding.copies.len();
+        coding.copies.extend_from_slice(&copies[k..]);
+        // parsed again at its own code lengths it would be 0-1 bits smaller, at half the time more
+        let (held, age) = self.codes(&mut f.work);
+        let mut s = if let Some(mut counts) = counts {
+            counts.reached(old, &coding, i, j, copies.len() - k, &mut rings);
+            counts.tail(old, self.data.len() as u32, false);
+            counts.tail(&coding, n, true);
+            State::measured(coding, counts, held, Places::default(), Vec::new(), n, &mut f.work)
+        } else {
+            let page = Page::with_modes(page.data.clone(), &coding.modes);
+            let places = Places::new(&page, &coding);
+            State::placed(&page, coding, places, held, &mut f.work)
+        };
+        s.adopt(&mut f.work);
+        Coded::of(page.data, s, age)
+    }
+
+    /// The copies from the `copies.len()`th on as they can stay in `data`, which has the stretches
+    /// `same` in common with the page, with their numbers in `origin`; what they no longer make is
+    /// added to `anew`.
+    fn keep(&self, data: &[u8], same: &[Same], copies: &mut Vec<Copy>, origin: &mut Vec<u32>, anew: &mut Vec<(u32, u32)>) {
+        let alike = |p: u32, d: u32, most: u32| alike(&data[p as usize..], &data[(p - d) as usize..], most as usize) as u32;
         let mut k = 0;
-        for c in &self.coding.copies {
+        for (number, c) in self.coding.copies.iter().enumerate().skip(copies.len()) {
             // its longest part in one stretch
             while k + 1 < same.len() && same[k + 1].0 <= c.at {
                 k += 1;
@@ -508,13 +729,15 @@ impl Coded {
             if c.distance == 0 {
                 if len == c.len {
                     copies.push(Copy { at, ..*c });
+                    origin.push(number as u32);
                 } else {
                     anew.push((at, at + len));
                 }
                 continue;
             }
             let was = from - c.distance;
-            let source = same.get(stretch[was as usize] as usize);
+            // the stretch its source starts in
+            let source = same[..same.partition_point(|s| s.0 <= was)].last().filter(|s| was < s.0 + s.2);
             let (d, len2) = match source {
                 // all of what it copies is there, as it was
                 Some(s) if was + len <= s.0 + s.2 && was - s.0 + s.1 < at => (at - (was - s.0 + s.1), len),
@@ -525,73 +748,12 @@ impl Coded {
             };
             if len2 >= 2 {
                 copies.push(Copy { at, len: len2, distance: d, word: Word::default() });
+                origin.push(number as u32);
             }
             if len2 < len {
                 anew.push((at + len2, at + len));
             }
         }
-        // the blocks where they were
-        let mut coding = Coding { copies: Vec::with_capacity(copies.len() + 16), ..self.coding.clone_without_copies() };
-        for blocks in [&mut coding.literal_blocks, &mut coding.command_blocks, &mut coding.distance_blocks] {
-            let mut at = 0;
-            let mut out = vec![blocks[0]];
-            for &(p, t) in &blocks[1..] {
-                let k = same.partition_point(|s| s.0 <= p);
-                let to = if k == 0 { p } else { (same[k - 1].1 + (p - same[k - 1].0)).min(same.get(k).map_or(n, |s| s.1)) };
-                if to > at && to < n {
-                    out.push((to, t));
-                    at = to;
-                }
-            }
-            *blocks = out;
-        }
-        anew.sort_unstable();
-        f.finder.set(&data);
-        let page = Page::with_modes(data, &coding.modes);
-        let places = Places::new(&page, &coding);
-        // from start to end: what stays, and windows around what doesn't
-        let mut ring = [4u32, 11, 15, 16];
-        let turn = |ring: &mut [u32; 4], c: &Copy| {
-            if c.distance != 0 && c.distance != ring[0] {
-                *ring = [c.distance, ring[0], ring[1], ring[2]];
-            }
-        };
-        let mut windows: Vec<(u32, u32)> = Vec::new();
-        for &(lo, hi) in &anew {
-            let from = copies.partition_point(|c| c.end() <= lo).saturating_sub(AROUND);
-            let to = (copies.partition_point(|c| c.at < hi) + AROUND).min(copies.len());
-            let start = if from == 0 { 0 } else { copies[from - 1].end() };
-            let end = copies.get(to).map_or(n, |c| c.at);
-            match windows.last_mut() {
-                Some(w) if start <= w.1 => w.1 = w.1.max(end),
-                _ => windows.push((start, end)),
-            }
-        }
-        let mut k = 0;
-        for &(start, end) in &windows {
-            while k < copies.len() && copies[k].at < start {
-                turn(&mut ring, &copies[k]);
-                coding.copies.push(copies[k]);
-                k += 1;
-            }
-            while k < copies.len() && copies[k].at < end {
-                k += 1;
-            }
-            let before = coding.copies.len();
-            let mut out = std::mem::take(&mut coding.copies);
-            let view = View { page: &page, c: &coding, places: &places, costs: self.costs(&mut f.work) };
-            f.window.parse(&view, start as usize..end as usize, &ring, copies.get(k), &mut f.finder, &mut out);
-            coding.copies = out;
-            for c in &coding.copies[before..] {
-                turn(&mut ring, c);
-            }
-        }
-        coding.copies.extend_from_slice(&copies[k..]);
-        // parsed again at its own code lengths it would be 0-1 bits smaller, at half the time more
-        let (held, age) = self.codes(&mut f.work);
-        let mut s = State::placed(&page, coding, places, held, &mut f.work);
-        s.adopt(&mut f.work);
-        Coded::of(page.data, s, age)
     }
 }
 

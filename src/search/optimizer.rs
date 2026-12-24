@@ -9,6 +9,7 @@ use crate::project::MidPolishLetters;
 use crate::rng::Rng;
 use crate::search::profile::{time, Step};
 use crate::search::state::{MoveKind, PolishLetters, SearchState};
+use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::io::Write;
 use std::sync::mpsc;
@@ -207,80 +208,111 @@ type Task = (u64, Arc<SearchState>, Option<u64>, Option<usize>);
 type Done = (u64, Box<SearchState>, usize, Option<MoveKind>);
 
 /// Threads that mutate and cost candidates: a task is (ticket, parent, seed); no seed = cost the
-/// parent itself.
+/// parent itself. A pool of one has no thread: the walk's own does its tasks as it asks for them,
+/// which spares two switches of threads a candidate, and what one frees another allocated.
 pub struct Pool {
     /// the cost the threads use, and how many they are (for a polish on the same threads' share)
     cost: Arc<dyn CostFn>,
     threads: usize,
-    tasks: Option<mpsc::Sender<Task>>,
+    remutate: usize,
+    waiting: RefCell<VecDeque<Task>>,
+    shared: Option<Shared>,
+}
+
+/// The threads of a pool of several.
+struct Shared {
+    tasks: mpsc::Sender<Task>,
     done: mpsc::Receiver<Done>,
     handles: Vec<std::thread::JoinHandle<()>>,
 }
 
 impl Pool {
     pub fn new(threads: usize, cost: Arc<dyn CostFn>, remutate: usize) -> Pool {
-        let (task_tx, task_rx) = mpsc::channel::<Task>();
-        let (done_tx, done_rx) = mpsc::channel::<Done>();
-        let task_rx = Arc::new(Mutex::new(task_rx));
-        let handles = (0..threads.max(1))
-            .map(|_| {
-                let rx = task_rx.clone();
-                let tx = done_tx.clone();
-                let cost = cost.clone();
-                std::thread::spawn(move || loop {
-                    let task = rx.lock().unwrap().recv();
-                    let Ok((ticket, parent, seed, bound)) = task else { return };
-                    // the early stop: predicted from the parent, the candidate's cost is the
-                    // parent's plus the difference of their first-pass estimates
-                    let stop = bound.map_or(f64::INFINITY, |b| crate::search::stop_bound(&parent, b, cost.stop_margin()));
-                    let (child, kind, c) = crate::search::with_stop_bound(stop, || {
-                        let Some(seed) = seed else {
-                            let mut child = Box::new((*parent).clone());
-                            let c = cost.cost(&mut child);
-                            return (child, None, c);
-                        };
-                        let mut rand = Rng::new(seed);
-                        crate::search::coded::set_candidate_seed(seed);
-                        let draw = |rand: &mut Rng| -> (Box<SearchState>, MoveKind) {
-                            let mut child = time(Step::Clone, || Box::new((*parent).clone()));
-                            let k = time(Step::Mutate, || cost.propose(&mut child, rand).unwrap_or_else(|| child.mutate(rand)));
-                            (child, k)
-                        };
-                        let (mut child, mut kind) = draw(&mut rand);
-                        let mut c = cost.cost_if_changed(&mut child, parent.page_key);
-                        // moves that change nothing visible are drawn again
-                        for _ in 0..remutate {
-                            if c.is_some() {
-                                break;
-                            }
-                            (child, kind) = draw(&mut rand);
-                            c = cost.cost_if_changed(&mut child, parent.page_key);
+        let shared = (threads > 1).then(|| {
+            let (tasks, task_rx) = mpsc::channel::<Task>();
+            let (done_tx, done) = mpsc::channel::<Done>();
+            let task_rx = Arc::new(Mutex::new(task_rx));
+            let handles = (0..threads)
+                .map(|_| {
+                    let rx = task_rx.clone();
+                    let tx = done_tx.clone();
+                    let cost = cost.clone();
+                    std::thread::spawn(move || loop {
+                        let task = rx.lock().unwrap().recv();
+                        let Ok(task) = task else { return };
+                        if tx.send(candidate(cost.as_ref(), remutate, task)).is_err() {
+                            return;
                         }
-                        let c = c.unwrap_or_else(|| cost.cost(&mut child));
-                        (child, Some(kind), c)
-                    });
-                    drop(parent);
-                    if tx.send((ticket, child, c, kind)).is_err() {
-                        return;
-                    }
+                    })
                 })
-            })
-            .collect();
-        Pool { cost, threads: threads.max(1), tasks: Some(task_tx), done: done_rx, handles }
+                .collect();
+            Shared { tasks, done, handles }
+        });
+        Pool { cost, threads: threads.max(1), remutate, waiting: RefCell::default(), shared }
     }
 
     fn submit(&self, task: Task) {
-        self.tasks.as_ref().unwrap().send(task).unwrap();
+        match &self.shared {
+            Some(s) => s.tasks.send(task).unwrap(),
+            None => self.waiting.borrow_mut().push_back(task),
+        }
+    }
+
+    /// The next one done, whichever it is.
+    fn next(&self) -> Done {
+        match &self.shared {
+            Some(s) => s.done.recv().unwrap(),
+            None => {
+                let task = self.waiting.borrow_mut().pop_front().expect("a task to wait for");
+                candidate(self.cost.as_ref(), self.remutate, task)
+            }
+        }
     }
 }
 
 impl Drop for Pool {
     fn drop(&mut self) {
-        self.tasks.take();
-        for h in self.handles.drain(..) {
-            let _ = h.join();
+        if let Some(Shared { tasks, handles, .. }) = self.shared.take() {
+            drop(tasks);
+            for h in handles {
+                let _ = h.join();
+            }
         }
     }
+}
+
+/// One task done.
+fn candidate(cost: &dyn CostFn, remutate: usize, (ticket, parent, seed, bound): Task) -> Done {
+    // the early stop: predicted from the parent, the candidate's cost is the
+    // parent's plus the difference of their first-pass estimates
+    let stop = bound.map_or(f64::INFINITY, |b| crate::search::stop_bound(&parent, b, cost.stop_margin()));
+    let (child, kind, c) = crate::search::with_stop_bound(stop, || {
+        let Some(seed) = seed else {
+            let mut child = Box::new((*parent).clone());
+            let c = cost.cost(&mut child);
+            return (child, None, c);
+        };
+        let mut rand = Rng::new(seed);
+        crate::search::coded::set_candidate_seed(seed);
+        let draw = |rand: &mut Rng| -> (Box<SearchState>, MoveKind) {
+            let mut child = time(Step::Clone, || Box::new((*parent).clone()));
+            let k = time(Step::Mutate, || cost.propose(&mut child, rand).unwrap_or_else(|| child.mutate(rand)));
+            (child, k)
+        };
+        let (mut child, mut kind) = draw(&mut rand);
+        let mut c = cost.cost_if_changed(&mut child, parent.page_key);
+        // moves that change nothing visible are drawn again
+        for _ in 0..remutate {
+            if c.is_some() {
+                break;
+            }
+            (child, kind) = draw(&mut rand);
+            c = cost.cost_if_changed(&mut child, parent.page_key);
+        }
+        let c = c.unwrap_or_else(|| cost.cost(&mut child));
+        (child, Some(kind), c)
+    });
+    (ticket, child, c, kind)
 }
 
 /// The candidates in flight, taken in queue order.
@@ -306,7 +338,7 @@ impl Queue<'_> {
             if let Some((s, c, kind)) = self.ready.remove(&ticket) {
                 return (s, c, kind);
             }
-            let (t, s, c, kind) = self.pool.done.recv().unwrap();
+            let (t, s, c, kind) = self.pool.next();
             self.ready.insert(t, (s, c, kind));
         }
     }
@@ -720,6 +752,10 @@ pub fn run_restarts(state: SearchState, pool: &Pool, o: &Options) -> Run {
 
 /// f(item) for every item on `threads` threads, results in order.
 pub fn par_map<T: Sync, R: Send>(items: &[T], threads: usize, f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    // (a thread of its own would start with nothing of what this one keeps from call to call)
+    if threads <= 1 || items.len() < 2 {
+        return items.iter().map(f).collect();
+    }
     let next = AtomicUsize::new(0);
     let out: Vec<Mutex<Option<R>>> = items.iter().map(|_| Mutex::new(None)).collect();
     std::thread::scope(|s| {
