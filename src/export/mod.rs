@@ -140,7 +140,10 @@ pub fn export(page: &[u8], cfg: &ExportConfig, req: &Request, stop: &dyn Fn() ->
     let began = Instant::now();
     while !page.eval("__mx.preroll()")?.as_bool().unwrap_or(false) {
         report_errors(&mut page)?;
-        if began.elapsed() > Duration::from_secs(300) || stop() {
+        if stop() {
+            return Err("export: stopped before the intro started".into());
+        }
+        if began.elapsed() > Duration::from_secs(300) {
             return Err("export: the intro didn't start its audio in 300 s (no audio? set export.start: click)".into());
         }
     }
@@ -213,7 +216,7 @@ pub fn export(page: &[u8], cfg: &ExportConfig, req: &Request, stop: &dyn Fn() ->
         // --audio alone: no frame to run
         return if audio.is_some() { Ok(()) } else { Err("--audio: the intro made no audio to write".into()) };
     }
-    let seconds = cfg.duration.or(audio_seconds).ok_or("export: no duration (export.duration or --duration) and no audio to take it from")?;
+    let seconds = cfg.duration.or(audio_seconds).ok_or("export: no duration (export.duration or --export.duration) and no audio to take it from")?;
     let frames = (seconds * cfg.fps - 1e-9).ceil().max(1.0) as u64;
     println!("Export: {frames} frames, {seconds} s at {} fps, {}x{}", cfg.fps, cfg.width, cfg.height);
 

@@ -16,7 +16,7 @@ at every horizon as well as at the end: the best walk's cost and the final page.
 Rows go to OUT/results.csv as they finish; a rerun skips the rows already there. The binary is the
 one in BENCH (the one that wrote the checkpoints), so the costs match. Runs never overlap and each
 uses every thread: don't build or benchmark anything else meanwhile. Only the search at Brotli's
-cost (search.cost: brotli) has walks to prune. Standard library only.
+cost has walks to prune: every build gets --search.cost brotli. Standard library only.
 """
 
 import argparse
@@ -117,7 +117,7 @@ def main():
                 for old in ck.glob("step_*.json"):
                     old.unlink()
                 size, wall, _ = build(exe, ex, out / "runs" / arm / ex,
-                                      ["--resume", str(start), "--seed", str(seed), "--steps", a.steps,
+                                      ["--search.cost", "brotli", "--resume", str(start), "--seed", str(seed), "--steps", a.steps,
                                        "--checkpoints", str(ck), "--checkpoint-every", a.every])
                 h = horizons(ck)
                 row = {"seed": seed, "example": ex, "arm": arm, "size": size, "wall": f"{wall:.1f}",

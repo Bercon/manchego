@@ -112,6 +112,14 @@ impl SearchState {
         }
     }
 
+    /// Whether moves of this kind are made in the name's language.
+    fn renames(&self, kind: MoveKind, who: Named) -> bool {
+        match who {
+            Named::Hole(_) => self.shader_on(kind),
+            Named::Var(_) => self.js_on(kind),
+        }
+    }
+
     /// Gives a name by its text.
     fn give_text(&mut self, who: Named, name: &str) -> bool {
         match who {
@@ -215,10 +223,11 @@ pub fn a_cluster(state: &mut SearchState, spots: &Spots, rand: &mut Rng) -> bool
     for _ in 0..8 {
         let who = any(rand).2;
         let name = if rand.below(3) == 0 { js_short_names()[rand.below(52)].clone() } else { state.text_of(any(rand).2).to_string() };
-        if state.text_of(who) == name {
+        if state.text_of(who) == name || !state.renames(MoveKind::Clusters, who) {
             continue;
         }
-        let c = cluster(&coded, spots, who, least_copy(rand));
+        let mut c = cluster(&coded, spots, who, least_copy(rand));
+        c.retain(|&x| state.renames(MoveKind::Clusters, x));
         if c.len() > 1 && state.give_all(&c, &name) {
             return true;
         }
@@ -233,6 +242,7 @@ pub fn past_a_copy(state: &mut SearchState, spots: &Spots, rand: &mut Rng) -> bo
     for _ in 0..32.min(copies.len()) {
         let c = copies[rand.below(copies.len())];
         if let Some((who, name)) = broken(data, spots, &c, rand.below(2) == 0, rand)
+            && state.renames(MoveKind::Copies, who)
             && state.give_text(who, &name)
         {
             return true;
@@ -481,7 +491,7 @@ impl SearchState {
     /// A random rename, for `screened`: its kind.
     fn a_rename(&mut self, spots: &Spots, rand: &mut Rng) -> MoveKind {
         match rand.below(8) {
-            0..=2 => {
+            0..=2 if self.enabled(MoveKind::Copies) => {
                 past_a_copy(self, spots, rand);
                 MoveKind::Copies
             }
@@ -607,6 +617,42 @@ mod tests {
             let sum = |t: &[(i32, isize)]| t.iter().map(|t| t.1).sum::<isize>();
             let (low, high) = (sum(&tried[..quarter]), sum(&tried[tried.len() - quarter..]));
             assert!(quarter > 20 && 2 * low < high, "{example}: {low} bits and {high} of {quarter} renames each");
+        }
+    }
+
+    /// opt.skip_moves: copies and clusters off in a language leave its names as they are, off in both they
+    /// aren't drawn.
+    #[test]
+    fn skipped_renames_are_not_made() {
+        let (page, state) = start("highway_4k");
+        let spots = spots(&page, &state).unwrap();
+        let skipping = |keys: &[&str]| {
+            let mut s = state.clone();
+            s.configure(&keys.iter().map(|k| k.to_string()).collect::<Vec<_>>(), true).unwrap();
+            s
+        };
+        for (lang, shaders, script) in [("glsl", false, true), ("js", true, false)] {
+            let s = skipping(&[&format!("{lang}.copies"), &format!("{lang}.clusters")]);
+            let mut rand = Rng::new(5);
+            for renamed in [past_a_copy, a_cluster] {
+                let (mut holes, mut vars) = (false, false);
+                for _ in 0..200 {
+                    let mut child = s.clone();
+                    renamed(&mut child, &spots, &mut rand);
+                    holes |= child.names != s.names;
+                    vars |= child.js_names != s.js_names;
+                }
+                assert_eq!((holes, vars), (shaders, script), "{lang} off");
+            }
+        }
+        let cost = CodedCost { page };
+        let kinds = |s: &SearchState| -> Vec<MoveKind> {
+            let mut rand = Rng::new(5);
+            (0..200).filter_map(|_| cost.propose(&mut s.clone(), &mut rand)).collect()
+        };
+        let (all, some) = (kinds(&state), kinds(&skipping(&["copies", "clusters"])));
+        for k in [MoveKind::Copies, MoveKind::Clusters] {
+            assert!(all.contains(&k) && !some.contains(&k), "{k:?}");
         }
     }
 

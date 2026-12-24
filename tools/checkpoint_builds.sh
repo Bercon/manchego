@@ -1,7 +1,7 @@
 #!/bin/sh
 # Fresh builds with fine checkpoints (each walk's best and current state), for offline analyses of
-# the search (docs/EXPERIMENTS.md: the noise, the allocation of walks, the landscape). Every EVERY
-# steps only with search.cost: brotli in the project files: the default search writes its best state
+# the search (docs/EXPERIMENTS.md: the noise, the allocation of walks, the landscape). At Brotli's cost
+# (--search.cost brotli): the default search has no checkpoints every EVERY steps, only its best state
 # after each of its four rounds. Restartable: a build whose `done` file exists is skipped; one cut
 # off is run again from the start.
 #
@@ -23,7 +23,7 @@ for seed in $SEEDS; do
     rm -rf "$cp" "$od"; mkdir -p "$cp" "$od"
     abs_cp=$(cd "$cp" && pwd -W 2>/dev/null || pwd); abs_od=$(cd "$od" && pwd -W 2>/dev/null || pwd)
     t0=$(date +%s)
-    "$EXE" "examples/$ex" --quiet --debug walks --seed "$seed" --steps "$STEPS" \
+    "$EXE" "examples/$ex" --quiet --debug walks --search.cost brotli --seed "$seed" --steps "$STEPS" \
       --checkpoints "$abs_cp" --checkpoint-every "$EVERY" --output.dir "$abs_od" > "$od/log.txt" 2>&1 || exit 1
     wall=$(( $(date +%s) - t0 ))
     size=$(sed -n 's/.*final size \([0-9]*\) bytes.*/\1/p' "$od/log.txt" | tail -n 1)

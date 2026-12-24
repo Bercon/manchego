@@ -27,9 +27,10 @@ const USAGE: &str = "usage: manchego [PROJECT] [options]
                      20k; search.steps). Small for a quick look, big for the final squeeze
   --no-search        no size search (search.steps 0): names ranked by use, source order;
                      deterministic, seconds
-  --seed N           the base seed: walk i searches on N + i (default 0; search.seed)
-  --walks N          searches run at once; the smallest wins (default: threads / queue;
-                     search.walks). More find a smaller page
+  --seed N           the base seed (default 0; search.seed): another one gives another search
+  --walks N          searches run at once, in rounds: each round goes on from the best few of the
+                     one before; with search.cost brotli each runs alone and the smallest wins
+                     (default: threads / queue; search.walks). More find a smaller page
   --queue N          a walk's candidates in flight, or auto (default: 1; with search.cost brotli
                      8 for builds of 50k steps or fewer, whose walks then make more steps,
                      else 4; search.queue)
@@ -45,14 +46,16 @@ const USAGE: &str = "usage: manchego [PROJECT] [options]
   --clean            delete everything in the output folder before the build
   --quiet            no progress line, only warnings and the last line
   --verbose          also print the build log (data/build.log): the passes, the walks, the files
-  --checkpoints DIR  write every walk's best state there (step_<N>.json): at the end, and with
+  --checkpoints DIR  write the best state there (step_<N>.json) after each round of walks and at
+                     the end; with search.cost brotli every walk's best, at the end and with
                      --checkpoint-every N every N steps (25k)
-  --resume FILE      the walks start from a checkpoint's walks (the same project and settings);
-                     with --steps 0 only the polish runs on them
+  --resume FILE      start from a checkpoint's best state, with search.cost brotli each walk from
+                     its own (the same project and settings); with --steps 0 only the polish runs
   --debug LIST       comma-separated: moves (the moves' statistics), profile (time each step of
                      the candidates), history (data/history.csv: best and current cost over the
                      steps), no-cost-cache (compress every candidate, also those costed before),
-                     walks (every walk's final cost in bits and steps, one line each, for tools)
+                     walks (the search's final cost in bits and its steps, with search.cost brotli every
+                     walk's; one line each, for tools)
 
 export (after the build; export.* settings as above, e.g. --export.fps 30):
   --export DIR       record the built page: PNG frames and audio.wav (intro), or <name>.png
@@ -241,11 +244,14 @@ fn build_options(args: &Args, project: &Project, debug: &[String]) -> build::Opt
 }
 
 /// Warns of the settings that change nothing in this build.
-fn warn_unread(project: &Project, cost: SearchCost, no_search: bool) {
+fn warn_unread(project: &Project, cost: SearchCost, no_search: bool, checkpoint_every: bool) {
     let zip = project.server == compress::Bootstrap::Zip;
     let mut unread = SearchConfig { cost, ..project.search }.unread();
     if cost == SearchCost::Coded && project.experimental != ExperimentalConfig::default() {
         unread.push("experimental");
+    }
+    if cost == SearchCost::Coded && checkpoint_every {
+        unread.push("--checkpoint-every");
     }
     if no_search {
         unread.clear();
@@ -274,7 +280,7 @@ fn run(args: Args) {
     let debug = debug_items(&args);
     let mut o = build_options(&args, &project, &debug);
     let cost = build::search_cost(&project);
-    warn_unread(&project, cost, o.no_search);
+    warn_unread(&project, cost, o.no_search, o.search.checkpoint_every > 0);
     let every = o.search.checkpoint_every;
     o.search = build::search_options(&project, o.resume.is_some());
     o.search.checkpoint_every = every;

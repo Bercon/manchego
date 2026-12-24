@@ -13,8 +13,8 @@ checkpoint (--resume):
          walks make in the wide polish's extra time (its wall time minus quick's, at the walks'
          own rate up to that checkpoint). So wide and extra take about the same time.
 A resumed walk starts its acceptance history afresh, and its moves come from its seed again.
-It measures the search at Brotli's cost: the examples' project files must set search.cost: brotli, as
-the default search always polishes wide and keeps its best state alone.
+It measures the search at Brotli's cost (every build gets --search.cost brotli): the default search
+always polishes wide and keeps its best state alone.
 
 Rows go to OUT/results.csv as they finish; a rerun skips the rows already there, so the benchmark
 can be stopped and continued. The checkpoints stay in OUT/checkpoints. At the end (or with
@@ -119,7 +119,7 @@ def main():
             if (seed, ex, steps, "full") in done and (ck / f"step_{steps}.json").exists():
                 continue
             size, wall, _ = build(exe, ex, out / "runs" / "full" / ex,
-                                  ["--steps", str(steps), "--seed", str(seed), "--checkpoints", str(ck), "--checkpoint-every", str(every)])
+                                  ["--search.cost", "brotli", "--steps", str(steps), "--seed", str(seed), "--checkpoints", str(ck), "--checkpoint-every", str(every)])
             record({"seed": seed, "example": ex, "step": steps, "mode": "full", "extra_steps": 0, "size": size, "wall": f"{wall:.1f}"})
             print(f"{stamp()} seed {seed} {ex}: {steps} steps -> {size} bytes in {wall:.0f} s", flush=True)
         # phase 2: the polishes and the extra steps at each checkpoint
@@ -129,7 +129,7 @@ def main():
                 if not ck.exists():
                     print(f"  no checkpoint {ck}", flush=True)
                     continue
-                base = ["--resume", str(ck), "--seed", str(seed)]
+                base = ["--search.cost", "brotli", "--resume", str(ck), "--seed", str(seed)]
                 res = {}
                 for mode, extra in (("quick", ["--steps", "0"]), ("wide", ["--steps", "0", "--polish"])):
                     if (seed, ex, s, mode) not in done:

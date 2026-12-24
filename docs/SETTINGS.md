@@ -87,7 +87,7 @@ The details go to `data/build.log`: each rewrite of the measured shader passes, 
 ### `--checkpoints DIR`, `--checkpoint-every N`, `--resume FILE`
 
 For developing the search and the polish, not for normal builds. `--checkpoints DIR` writes the search's states to `DIR/step_<N>.json`, and `--resume FILE` starts from a checkpoint instead of the search's start. What a checkpoint holds depends on [`search.cost`](#searchcost):
-- **`coded`** (the default): the best state after each round of walks and at the end. `--checkpoint-every` changes nothing. A resume starts from the best of the checkpoint's walks.
+- **`coded`** (the default): the best state after each round of walks and at the end. `--checkpoint-every` changes nothing, and the build warns. A resume starts from the best of the checkpoint's walks.
 - **`brotli`**: every walk's best state at the end of the walks, and with `--checkpoint-every N` (`25k`) also every N steps. Each walk's current state (DLAS's, which drifts on ties between improvements) is saved beside its best, with its cost (`current`); a resume uses the best, and checkpoints without `current` (older ones) load as before. Walk i goes on from the checkpoint's walk i.
 
 With `--steps 0` a resume has no walks, only the polish.
@@ -333,6 +333,8 @@ The kinds are the same in every language: `statements` moves a shader's statemen
 | `keys` | 0.10 | the script's object literal key order (`{size:n,usage:136}` / `{usage:136,size:n}`) |
 | `letters` | `letter_moves` | two of the shaders' one-letter names trade letters everywhere ([opt.letter_moves](#optletter_moves)); off with `letter_moves` 0 |
 | `inlines` | 0.10 | a shader local used twice or more prints as its name or as its value, one use or all of them; undeclared where no name is left. Only where the value is the local's to the bit |
+| `copies` | | a name becomes the one it is compared with where a copy of the page's coding ends, so the copy goes on; 3 in 8 of the [renames the page asks for](INTERNALS.md#the-walks-moves). Only in the default search |
+| `clusters` | | names copied from one another get another name together; 15% of the walks' steps. Only in the default search |
 | `short_names` | `short_name_release` | releases a name `keep_short_names` keeps, or gives it back; drawn only with `short_name_release` above 0, as that share of all the moves |
 
 A move kind in the list is off for good: with `swizzles` off the swizzles print as written, and with `commas` off there are no comma bodies. Turn a move off when it costs bytes on average at the step counts you use: each move kind makes the space larger, and a larger space needs more steps. On INCENDIUM at 50 000 steps:

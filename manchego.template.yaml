@@ -112,9 +112,9 @@ opt:
     skip_passes: []
 
     # Moves the search doesn't make: decls, module_names, local_names, fields, statements,
-    # choices, operands, commas, swizzles, js_names, aliases, page, keys, letters, short_names and
-    # inlines (a shader local's value in place of its name); in every language, or in one with
-    # glsl.kind, wgsl.kind or js.kind (js.statements: the shaders' statements still move).
+    # choices, operands, commas, swizzles, js_names, aliases, page, keys, letters, short_names,
+    # inlines (a shader local's value in place of its name), copies and clusters (renames that take
+    # the page's copies further); in every language, or in one with glsl.kind, wgsl.kind or js.kind (js.statements: the shaders' statements still move).
     skip_moves: []
 
     # Shader and script names that are one letter long as written keep their letter.

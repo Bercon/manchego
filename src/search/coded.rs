@@ -77,7 +77,7 @@ fn follow_cost(state: &mut SearchState, data: Vec<u8>, key: PageKey) -> usize {
 
 impl CostFn for CodedCost {
     fn propose(&self, state: &mut SearchState, rand: &mut Rng) -> Option<MoveKind> {
-        if state.given && rand.f64() < CLUSTERS {
+        if state.given && state.enabled(MoveKind::Clusters) && rand.f64() < CLUSTERS {
             let spots = links::spots(&self.page, state)?;
             return links::a_cluster(state, &spots, rand).then_some(MoveKind::Clusters);
         }
