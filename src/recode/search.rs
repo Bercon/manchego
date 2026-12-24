@@ -511,6 +511,8 @@ pub fn improve(page: &Page, starts: &[Coding], e: Effort) -> Coding {
     best.unwrap().1
 }
 
+/// The bits the codes chosen closely may be over the written ones.
+const CLOSE: u32 = 16;
 /// The changes `another` tries.
 const TRIES: usize = 20_000;
 
@@ -521,12 +523,16 @@ pub fn another(page: &Page, from: &Coding, limit: u32, wanted: impl Fn(&[u8]) ->
     let matches = Matches::new(&page.data);
     let mut moves = Moves { page, matches: &matches, rand: Rng::new(0xa707), others: &[] };
     let (mut m, mut w, mut edit, mut window) = (Meter::best(), Work::default(), Edit::default(), Window::default());
+    // the codes as written take a tenth of a second, those chosen closely a few milliseconds for a
+    // few bits more: enough to tell the codings that can't fit
+    let mut close = Meter { care: Care::Close, ..Meter::default() };
+    let most = limit + CLOSE;
     let mut now = State::new(page, from.clone(), &mut w);
     // (the state's bits are those of the quick codes, a little more than the stream's)
     let limit = limit.max(now.bits);
     for _ in 0..TRIES {
         let (changed, margin) = if moves.rand.below(WINDOWS) == 0 { (moves.window(&now, &mut window, &mut edit), MARGIN.1) } else { (moves.parse(&now.c.copies, &mut edit), MARGIN.0) };
-        if changed && now.try_edit(page, &edit, margin, &mut w, |bits| bits <= limit) {
+        if changed && now.try_edit(page, &edit, margin, &mut w, |bits| bits <= limit) && close.bits(page, &now.c) <= most {
             let stream = m.stream(page, &now.c);
             if wanted(&stream) {
                 return Some(stream);

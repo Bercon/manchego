@@ -1113,15 +1113,16 @@ mod tests {
     /// The written files of the example pages are ones cmd stops in.
     #[test]
     fn written_pages_stop_cmd() {
-        for p in pages() {
-            let html = String::from_utf8(p).unwrap().replace("<html>\n", "<html>");
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+        crate::search::optimizer::par_map(&pages(), threads, |p| {
+            let html = String::from_utf8(p.clone()).unwrap().replace("<html>\n", "<html>");
             for b in [Bootstrap::Tcp, Bootstrap::TcpFirefox] {
                 let (cmd, n) = b.write(&compress_page(&html, Some(b), None, recode::Effort { chains: 2, steps: 1_000 }).unwrap()).unwrap();
                 cmd_stops(&cmd, n);
                 assert_eq!(n, b.tcp().unwrap().0.len());
                 assert!(decode_open(&cmd[n..]).unwrap() == page_bytes(&html));
             }
-        }
+        });
     }
 
     /// Random base-64 digits, about 6 bits each, with `every` such digits before each `then`.
