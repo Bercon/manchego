@@ -4,6 +4,7 @@
 //!
 //!   codes    prefix codes: lengths, the exact size of a description, the description
 //!   finest   the smallest code for a histogram, its description counted
+//!   maps     context maps: their size, and what is free in them chosen
 //!   read     a stream's choices, as a `Coding`
 //!   mod      a `Coding`'s exact size and its stream
 //!   state    a `Coding` with its symbols counted: what a change of the parse costs
@@ -16,6 +17,7 @@
 pub mod codes;
 mod finest;
 mod follow;
+mod maps;
 mod read;
 mod search;
 mod state;
@@ -27,6 +29,7 @@ pub use search::{another, improve, Effort};
 use brotli::enc::histogram::{Context, ContextType};
 pub use codes::Care;
 use codes::{Bits, Code, Tables};
+use maps::{map_form, map_symbols, move_to_front, tidy};
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -384,79 +387,6 @@ fn put_number(out: &mut Bits, n: usize) {
     }
 }
 
-/// A context map's symbols: runs of zeros up to 2^most long as one symbol with extra bits.
-fn map_symbols(map: &[u8], most: u32) -> Vec<(usize, u32, u32)> {
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < map.len() {
-        if map[i] != 0 {
-            out.push((map[i] as usize + most as usize, 0, 0));
-            i += 1;
-            continue;
-        }
-        let mut n = 1u32;
-        while i + (n as usize) < map.len() && map[i + n as usize] == 0 {
-            n += 1;
-        }
-        i += n as usize;
-        while n > 0 {
-            if most == 0 {
-                out.push((0, 0, 0));
-                n -= 1;
-            } else {
-                let k = n.ilog2().min(most);
-                let run = n.min((2 << k) - 1);
-                out.push((k as usize, run - (1 << k), k));
-                n -= run;
-            }
-        }
-    }
-    out
-}
-
-fn move_to_front(map: &[u8]) -> Vec<u8> {
-    let mut order: Vec<u8> = (0..=255).collect();
-    map.iter()
-        .map(|&v| {
-            let k = order.iter().position(|&x| x == v).unwrap();
-            order.remove(k);
-            order.insert(0, v);
-            k as u8
-        })
-        .collect()
-}
-
-/// A context map's bits over its quickly chosen code's least for its form to be measured with care.
-const FORMS: u32 = 20;
-
-/// How a context map of `trees` clusters is sent: the bits, whether move-to-front, the zero runs.
-fn map_form(tables: &mut Tables, map: &[u8], trees: usize, care: Care) -> (u32, bool, u32) {
-    let mtf = move_to_front(map);
-    let mut forms = Vec::new();
-    for (front, m) in [(true, mtf.as_slice()), (false, map)] {
-        let longest = m.split(|&v| v != 0).map(<[u8]>::len).max().unwrap_or(0) as u32;
-        for most in 0..=if longest == 0 { 0 } else { longest.ilog2() } {
-            let symbols = map_symbols(m, most);
-            let alphabet = trees + most as usize;
-            let mut counts = vec![0u32; alphabet];
-            for s in &symbols {
-                counts[s.0] += 1;
-            }
-            let rest = 1 + if most > 0 { 4 } else { 0 } + symbols.iter().map(|s| s.2).sum::<u32>() + 1;
-            forms.push((rest + tables.bits(&counts, alphabet, Care::Quick), front, most, rest, counts));
-        }
-    }
-    let least = forms.iter().map(|f| f.0).min().unwrap();
-    if care != Care::Quick {
-        for f in &mut forms {
-            f.0 = if f.0 <= least + FORMS { f.3 + tables.bits(&f.4, f.4.len(), care) } else { u32::MAX };
-        }
-    }
-    // (the first of the least)
-    let f = forms.iter().min_by_key(|f| f.0).unwrap();
-    (f.0, f.1, f.2)
-}
-
 /// The symbols of a coding, counted.
 #[derive(Default)]
 struct Counted {
@@ -675,6 +605,10 @@ impl Meter {
         }
         sent_map(&c.literal_map, &n.literal_split.types, 64, &n.used_literal, &mut n.literal_trees, &mut n.literal_map);
         sent_map(&c.distance_map, &n.distance_split.types, 4, &n.used_distance, &mut n.distance_trees, &mut n.distance_map);
+        if self.care == Care::Best {
+            tidy(&mut self.tables, &mut n.literal_map, &mut n.literal_trees, &n.used_literal);
+            tidy(&mut self.tables, &mut n.distance_map, &mut n.distance_trees, &n.used_distance);
+        }
     }
 
     /// The exact bits of the stream `c` gives.
