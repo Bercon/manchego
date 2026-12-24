@@ -65,7 +65,7 @@ brotli = { path = "vendor/brotli" }
 [profile.release]
 opt-level = 3
 # thin LTO, 16 codegen units: a rebuild in ~14 s instead of ~62 s with fat LTO and one unit,
-# at the same search speed (docs/EXPERIMENTS.md, Build speed)
+# at the same search speed
 lto = "thin"
 debug = 1
 

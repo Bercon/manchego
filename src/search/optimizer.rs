@@ -3,7 +3,7 @@
 //! mutation of the walk's state when it was queued; candidates are taken in queue order (not
 //! completion order), and every seed comes from one generator, so a seed gives the same search
 //! however the threads are scheduled. run_walks runs independent walks at once and keeps the
-//! smallest. What was tried and removed is in docs/EXPERIMENTS.md.
+//! smallest.
 
 use crate::project::MidPolishLetters;
 use crate::rng::Rng;
@@ -578,8 +578,8 @@ const WALK_PARTS: usize = 4;
 /// One walk: `run_restarts` for a quarter of the steps (WALK_PARTS), then the quick polish of its
 /// best, then the next quarter from the polished state (on a seed of its own), and so on, as one
 /// Run. The polish takes the walk to the bottom of its funnel for the single changes, where the
-/// walk's moves rarely get on their own; from there it goes on further than it would have without
-/// (docs/EXPERIMENTS.md). Not with restarts, annealing or without a step count. The polish is the
+/// walk's moves rarely get on their own; from there it goes on further than it would have without.
+/// Not with restarts, annealing or without a step count. The polish is the
 /// same on any number of threads, so a walk gives the same alone as among others; it runs on all
 /// the search's threads, the walk's own idle meanwhile.
 fn run_walk(state: SearchState, pool: &Pool, o: &Options) -> Run {

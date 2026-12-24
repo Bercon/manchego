@@ -376,7 +376,7 @@ PK00&tar x<%0&PK␃␄0000b&.htm[CRC32][packed size][size]␄␀␀␀.htm<the p
 - **Any other page gets 61 bytes**: `PK00&tar x<%0&.htm&exit/b`, a line break, and then the ZIP's part. That is one over 8191 bytes, or one with so little to change that no page near it has the CRC. All ten examples get the 48 bytes, searched or not.
 - The page needs no tag to be taken for HTML, as the file is called `.htm`, so a leading `<html>` is left out.
 
-[The benchmark](EXPERIMENTS.md#a-zip-packed-with-ppmd-december-2026): 5 to 8% smaller than `tcp` for the examples of 1 KB or less. At 4 KB it depends on the intro: after equally long searches, three of the seven are smaller, one is the same size and three are bigger, by −184 to +63 bytes. For a final entry, try both.
+The file is 5 to 8% smaller than `tcp`'s for the examples of 1 KB or less. At 4 KB it depends on the intro: after equally long searches, three of the seven are smaller, one is the same size and three are bigger, by −184 to +63 bytes. For a final entry, try both.
 
 What speaks against it:
 

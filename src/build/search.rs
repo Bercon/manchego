@@ -124,11 +124,11 @@ pub fn setup_search(mut state: SearchState, src: &page::PageSources, rename: boo
 }
 
 /// The search and the polish cost in bits, the stream's last byte without its padding: finer than
-/// bytes, so fewer moves are neutral (docs/EXPERIMENTS.md). This many are a byte.
+/// bytes, so fewer moves are neutral. This many are a byte.
 const UNIT: usize = 8;
 
 /// How many of the best walks the wide polish polishes: the smallest after its polish wins.
-/// Walks end in different funnels, and the polish gains differ between them (docs/EXPERIMENTS.md).
+/// Walks end in different funnels, and the polish gains differ between them.
 const POLISH_WALKS: usize = 3;
 
 /// One search from `state` (the setup's start, or a state an earlier search of the same setup

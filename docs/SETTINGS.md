@@ -294,7 +294,7 @@ Default: no pass skipped. The shader passes not run, as a list: `skip_passes: [r
 
 Without `rename` the shader names stay as written, and the name moves (`module_names`, `local_names`, `fields`) are off.
 
-All passes are on by default because they usually help. Skip one when it makes the file bigger: a shorter page can compress worse ([EXPERIMENTS.md](EXPERIMENTS.md#shader-and-script-passes)).
+All passes are on by default because they usually help. Skip one when it makes the file bigger: a shorter page can compress worse.
 
 Skip `rename` to reproduce another packer's naming, or to read the minified output with its source names. Compare with `--no-search` first, then with several seeds.
 
@@ -336,7 +336,7 @@ The kinds are the same in every language: `statements` moves a shader's statemen
 
 With `module_names`, `local_names`, `fields` or `js_names` off, `copies` and `clusters` leave those names alone too. A module-scope or local name can still change to make room for another, and `letters` still trades the letters of all shader names.
 
-A move kind in the list is off for good: with `swizzles` off the swizzles print as written, and with `commas` off there are no comma bodies. Turn a move off when it costs bytes on average at the step counts you use: each move kind makes the space larger, and a larger space needs more steps. Measure it on several seeds ([EXPERIMENTS.md](EXPERIMENTS.md#names)).
+A move kind in the list is off for good: with `swizzles` off the swizzles print as written, and with `commas` off there are no comma bodies. Turn a move off when it costs bytes on average at the step counts you use: each move kind makes the space larger, and a larger space needs more steps. Measure it on several seeds.
 
 ### `opt.keep_short_names`
 
@@ -346,19 +346,19 @@ Default `false`. Names that are one letter long as written keep their letter:
 
 `short_name_release` makes this a soft rule.
 
-Use it when the source already uses one-letter names chosen with care, typically a hand-minified or previously packed shader. It shrinks the name space, so a short search finds good names sooner. Longer searches don't make up for good names lost: the author's are a start the search doesn't find by itself ([EXPERIMENTS.md](EXPERIMENTS.md#freer-names-on-incendium-december-2026)).
+Use it when the source already uses one-letter names chosen with care, typically a hand-minified or previously packed shader. It shrinks the name space, so a short search finds good names sooner. Longer searches don't make up for good names lost: the author's are a start the search doesn't find by itself.
 
 ### `opt.short_name_release`
 
 Default `0`. With `keep_short_names`: the share of the search's moves (0 up to, not including, 1) that release one of the kept one-letter names to the search, or give a released one its letter back. A released shader name is ranked like any other. A released script variable can be swapped like any other, and gets its letter back only where the letter is free in its scopes. At `0.01` one move in a hundred is such a move: the search starts from the author's names and drops one only when the acceptance rule takes the change.
 
-Use it when the hand-picked names are good but probably not all of them are best. Values from `0.01` to `0.1` are worth trying ([EXPERIMENTS.md](EXPERIMENTS.md#freer-names-on-incendium-december-2026)). It's an error without `keep_short_names`.
+Use it when the hand-picked names are good but probably not all of them are best. Values from `0.01` to `0.1` are worth trying. It's an error without `keep_short_names`.
 
 ### `opt.group_local_names`
 
 Default `false`. Names locals by role: the k-th local of a given source name shares one name in every function, and the search's `local_names` move splits and merges these groups. When it is on, the build costs the grouped and the ungrouped starting names and starts from whichever is smaller (hand-written names tend to be roles; machine-made ones may not be).
 
-Use it when several functions use the same local names for the same purpose (`p`, `d`, `col`): equal names in equal places repeat, and repeats compress. It helps some intros and costs others bytes, so measure it per intro ([EXPERIMENTS.md](EXPERIMENTS.md#names)).
+Use it when several functions use the same local names for the same purpose (`p`, `d`, `col`): equal names in equal places repeat, and repeats compress. It can save or cost tens of bytes, so measure it per intro.
 
 ### `opt.local_group_moves`
 
@@ -366,11 +366,11 @@ Default unset: 0.5 with `group_local_names`, 0 without. The share of the search'
 
 It is the soft form of the groupings the build starts from: by source name with `group_local_names`, by clones with `clone_names`. At 0.1 the groups hold most of the time and are broken up only now and then; at 0 they never change. Without `group_local_names` the clone groups stay fixed unless this is above 0.
 
-How the shares measured: [EXPERIMENTS.md](EXPERIMENTS.md#names).
+With `group_local_names`, 0.5 is a good share. With `clone_names` alone, a share above 0 makes some intros about 10 bytes smaller and others as much bigger, so measure it per intro.
 
 ### `opt.clone_names`
 
-Default `true`. Groups locals by where the code repeats, without the compressor ([EXPERIMENTS.md](EXPERIMENTS.md#names)):
+Default `true`. Groups locals by where the code repeats, without the compressor:
 - the shaders are printed with the searched locals masked;
 - equal runs of tokens link the locals at the same places;
 - linked locals share a name.
@@ -393,7 +393,7 @@ Default `0.1`; `0` turns it off. The weight of the `letters` move kind (as in th
 
 Checkpoints save the permutation; one saved without it loads as no permutation.
 
-How it measured: [EXPERIMENTS.md](EXPERIMENTS.md#names).
+Expect a few bytes a page. With `search.cost: brotli` the polishes' trades take about a third of a 20k build's time and under a tenth of a 200k one's.
 
 ### `opt.webgl_aliases`
 
@@ -411,7 +411,7 @@ WebGL method aliases, TeapotTracer's `for(j in g)g[j[0]+j[6]]=g[j]`, written whe
   Inside `with (context)` the calls are written `/*@WEBGL*/.method(...)` and come out bare ([WRITING_INTROS.md](WRITING_INTROS.md#webgl-aliases)). Then no alias may be a keyword, and the script's names are kept off the context's properties and the loop's keys. The name search keeps its own names off them, and the build skips any letter choice whose keys include a name the search doesn't rename.
 - **`letters`**, default `2`. Letters in an alias: `2`, `3`, or `auto`, which tries both and keeps the smaller page. Three letters let more methods have a key of their own, but every call is a letter longer.
 - **`loop_var`**, default `j`. The loop's variable, a global the loop leaves the last name in. Change it if the script uses `j`.
-- **`candidates`**, default `6`. How many letter choices the build keeps per group (two or three letters, starting at the first letter or not), best by the estimate, before compressing each. The search switches between all of them. More candidates can make the unsearched page smaller, but hardly the searched one ([EXPERIMENTS.md](EXPERIMENTS.md#names)).
+- **`candidates`**, default `6`. How many letter choices the build keeps per group (two or three letters, starting at the first letter or not), best by the estimate, before compressing each. The search switches between all of them. More candidates can make the unsearched page smaller, but hardly the searched one.
 
 `--opt.webgl_aliases.mode off` shows what the aliases are worth without editing the project.
 
@@ -423,7 +423,7 @@ The effort of Brotli's quality 11. One setting serves every Brotli call of a bui
 - **`zopfli_candidates`**, default `5`, at least 1. The match candidates per position the optimal parse weighs.
 - **`refine_iterations`**, default `1000` (stock 100). The block splitter's minimum iterations refining its starting histograms.
 
-**Encoder experiments**, off by default: measured with `brotli_probe sizes` on fixed pages first ([EXPERIMENTS.md](EXPERIMENTS.md#brotli-encoder)), and usable in a build to see whether a gain holds in the search. Each is slower per step, some much slower:
+**Encoder experiments**, off by default. Don't expect smaller pages from them: on searched pages only `context_map_search` saves anything, less than a byte a page on average, and the written file tries it anyway. `brotli_probe sizes` tries them on fixed pages, and a build shows whether a gain holds in the search. Each is slower per step, some much slower:
 
 - **`splitter_rounds`**, default `3` (Google's C encoder: 10), at least 1. The block splitter's rounds.
 - **`splitter_seed`**, default `7`. The seed of the block splitter's random samples.
@@ -432,7 +432,7 @@ The effort of Brotli's quality 11. One setting serves every Brotli call of a bui
 - **`context_literal_costs`**, default `false`. The passes after the first cost each literal by the clustered histogram of its block type and context in the previous pass's metablock, as the stream codes it, instead of one order-0 histogram. A metablock built per pass.
 - **`context_map_search`**, default `0`. Rounds of an exact local search of the literal context map: single (block type, context) entries move to another cluster or a new one while the metablock as written gets smaller. Many metablock writes per stream, so about three times a build's time with `search.cost: brotli`. The written file tries 4 rounds when this is 0.
 
-Higher values are slower and may compress better. With `search.cost: brotli` the defaults take about 20–25% more time per step than stock, and make smaller pages at equal time ([EXPERIMENTS.md](EXPERIMENTS.md#brotli-encoder)). `--brotli.zopfli_passes 2 --brotli.refine_iterations 100` gives stock rust-brotli. The build prints the setting when it is not the default.
+Higher values are slower and may compress better. With `search.cost: brotli` the defaults take about 20–25% more time per step than stock, and make smaller pages at equal time. `--brotli.zopfli_passes 2 --brotli.refine_iterations 100` gives stock rust-brotli. The build prints the setting when it is not the default.
 
 ## search
 
@@ -447,7 +447,7 @@ Default `coded`. What a candidate page costs (with [`output.server: zip`](#outpu
 - `coded`: the bits of its final coding. The written file isn't the stream Brotli's own encoder makes but a smaller one, looked for at the end ([BROTLI.md](BROTLI.md#the-written-files-own-coding)). Each state of the search keeps the coding of its page, and a candidate's is its parent's, carried over. That is several times faster than a Brotli call and closer to the written file.
 - `brotli`: a Brotli call at quality 11 per candidate, in independent DLAS walks (diversified late acceptance search, history 5), as in [pakettic](https://github.com/vsariola/pakettic), then the polish of the smallest. The written file still gets its final coding.
 
-[EXPERIMENTS.md](EXPERIMENTS.md#searching-at-the-final-coding-december-2026) compares the two, and [Search algorithms](EXPERIMENTS.md#search-algorithms) covers what was tried and removed. The settings below marked *brotli only* change nothing with `coded`; the build warns when one is set.
+At the default steps `coded` makes a page 15 to 108 bytes smaller than `brotli`, in about a fifth of the time. The settings below marked *brotli only* change nothing with `coded`; the build warns when one is set.
 
 ### `search.steps`
 
@@ -471,7 +471,7 @@ Default `auto`. A walk's candidates in flight. Each candidate is a mutation of t
 
 With `cost: coded`, `auto` is `1`: a walk a thread. Fewer and longer walks at queue 8 end level at the same time.
 
-With `cost: brotli`, `auto` is `8` for a build of 50k steps or fewer, and its walks make 1.85 times the steps asked plus 15k (52k for 20k; at most 10 times): with the default walks (threads / queue) that is half as many walks as at queue 4, each deeper, in about the same time (over the examples together; one page can take from about 0.8 to 1.6 times as long). The build prints when it chose this. Longer builds get queue 4, where the deeper walks no longer pay ([EXPERIMENTS.md](EXPERIMENTS.md#re-measured-on-todays-search-december-2026)). The other settings that follow the steps (the wide polish, the mildest ascent's moves) go by the steps asked, not the walks' own. A resumed build (`--resume`) uses queue 4.
+With `cost: brotli`, `auto` is `8` for a build of 50k steps or fewer, and its walks make 1.85 times the steps asked plus 15k (52k for 20k; at most 10 times): with the default walks (threads / queue) that is half as many walks as at queue 4, each deeper, in about the same time (over the examples together; one page can take from about 0.8 to 1.6 times as long). The build prints when it chose this. Longer builds get queue 4, where the deeper walks no longer pay. The other settings that follow the steps (the wide polish, the mildest ascent's moves) go by the steps asked, not the walks' own. A resumed build (`--resume`) uses queue 4.
 
 ### `search.threads`
 
@@ -483,23 +483,23 @@ Default unset: all hardware threads. The worker threads, shared out among the wa
 - `quick`: the smallest walk's end, with every single change (operand order, alternatives, comma bodies, swizzle letters, alias choice) until none helps.
 - `wide`: after that, also every pair swap of the names and orders and every relocation ([opt.skip_moves](#optskip_moves)). It does this on the three smallest walks and keeps the smallest. A 20 000-step walk tries only a few of these moves from where it ends.
 
-The time of `wide` depends on the size of the page and not on the steps, up to about another 20 000-step search, so `auto` leaves it out of shorter builds. On longer ones it is cheaper, and pays more than the same time in steps ([EXPERIMENTS.md](EXPERIMENTS.md#the-final-polish)). Command line: `--polish` (`wide`), `--no-polish` (`quick`).
+The time of `wide` depends on the size of the page and not on the steps, up to about another 20 000-step search, so `auto` leaves it out of shorter builds. On longer ones it is cheaper, and pays more than the same time in steps. Command line: `--polish` (`wide`), `--no-polish` (`quick`).
 
 ### `search.mildest_ascent`
 
 *brotli only*. Default unset: 10 after the quick polish, 20 after the wide one; `0` turns it off. After the polish, a step uphill and down again. The polish ends where no single change helps. Of the single changes its last round tried, the 10 (or 20) that worsen the page least are each made alone, and each is followed by the quick polish: first with the changed part held, then everything. The smallest result is kept when it beats the polish; otherwise the polish's page stays. It is deterministic, so the rebuild command gives the same page.
 
-It makes about a page in three a few bytes smaller, for about 6% more build time after the quick polish and under 1% of a 200k build after the wide one ([EXPERIMENTS.md](EXPERIMENTS.md#the-final-polish)). The build log lists the moves and their costs.
+It makes about a page in three a few bytes smaller, for about 6% more build time after the quick polish and under 1% of a 200k build after the wide one. The build log lists the moves and their costs.
 
 ### `search.early_stop`
 
 *brotli only*, and with [`output.server: zip`](#outputserver), whose PPMd coding of a candidate stops once it has passed the last change and is this many bits above the limit. Default `8`; `0` turns it off. A candidate's Brotli call stops after the first of its three parse passes when the cost it predicts is this many bits above what the walk would accept (in the polish, above the best so far). The prediction is the parent's cost plus the difference of the two pages' pass-1 estimates. A stopped candidate is rejected, as it almost always would be anyway, and the walk goes on to the next.
 
-It changes the result, slightly: a few accepted moves are lost, about 1 in 100 early in a build and under 1 in 1000 later. At `8` a build at Brotli's cost takes about 28% less time, and its pages are as small as without it. The polish and the mildest ascent stop candidates too ([EXPERIMENTS.md](EXPERIMENTS.md#build-speed)). Command line: `--search.early_stop N`.
+It changes the result, slightly: a few accepted moves are lost, about 1 in 100 early in a build and under 1 in 1000 later. At `8` a build at Brotli's cost takes about 28% less time, and its pages are as small as without it. The polish and the mildest ascent stop candidates too. Command line: `--search.early_stop N`.
 
 ## experimental
 
-Search features that are off by default: promising, but not proven to pay. They work within each walk, and only with [`search.cost: brotli`](#searchcost). [EXPERIMENTS.md](EXPERIMENTS.md#search-algorithms) describes how they did, beside the features that lost.
+Search features that are off by default: promising, but not proven to pay. They work within each walk, and only with [`search.cost: brotli`](#searchcost).
 
 ### `experimental.restart`, `experimental.strains`, `experimental.strain_share`
 

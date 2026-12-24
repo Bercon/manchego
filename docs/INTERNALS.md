@@ -49,7 +49,7 @@ All of them are valid by construction:
 
 #### Names from clones
 
-With [`clone_names`](SETTINGS.md#optclone_names) the locals are also grouped by where the code repeats, found without the compressor (`search::clones`, [EXPERIMENTS.md](EXPERIMENTS.md#names)). The program is printed with the searched locals masked, equal runs of 6 tokens link the locals at the same places, and linked locals are clustered into groups that share a name.
+With [`clone_names`](SETTINGS.md#optclone_names) the locals are also grouped by where the code repeats, found without the compressor (`search::clones`). The program is printed with the searched locals masked, equal runs of 6 tokens link the locals at the same places, and linked locals are clustered into groups that share a name.
 
 The search starts from the smallest of the groupings (by source name, per function, by clones). Its restarts (`experimental.restart`) try other clusterings, each with a seed of its own.
 
@@ -101,8 +101,6 @@ With `search.cost: brotli` each candidate is compressed with Brotli quality 11, 
 - **Costs** are the `.cmd`'s bits without the zero bits that pad the stream's last byte, cached by a 128-bit hash of the page (`--debug no-cost-cache` goes without; the build prints the hit rate). A call stops after its first parse pass when its predicted cost is clearly above what the walk would accept ([search.early_stop](SETTINGS.md#searchearly_stop)).
 - **Walks** are DLAS (diversified late acceptance search), independent, walk i on seed `search.seed` + i, each with its own queue and threads. Worker threads cost a queue of candidates, and results come back in queue order, so a seed always gives the same search. A move that changes nothing visible is drawn again from the same seeded generator, up to 3 times. After each quarter of its steps a walk quick-polishes its best and goes on from it.
 - **The polish** is quick (single changes, on the smallest walk) or wide (all of the above, on the three smallest; from 100k steps, [search.polish](SETTINGS.md#searchpolish)). Then the changes that worsen the page least are each made and polished again ([search.mildest_ascent](SETTINGS.md#searchmildest_ascent)).
-
-What each of these gained is in [EXPERIMENTS.md](EXPERIMENTS.md#search-algorithms).
 
 ### 5. Page
 
@@ -233,7 +231,7 @@ The data is written compactly: tokens as lengths (they cover the text in order),
 | `tools/encoder_probe.py` | the encoder settings on the examples' unsearched pages and the final pages of checkpoints, through `brotli_probe sizes` |
 | `tools/search_bench.py` | the search benchmark: K seeds per configuration at equal steps, one walk each (`--steps`, for all or per configuration), one CSV row per run; prints mean, sd, min, the hit rate and expected time to a target size, and paired differences between configurations |
 | `tools/shader_check.py` | runs built pages in headless Chrome and prints the errors of their WebGL and WebGPU shaders; a folder checks every build under it |
-| `tools/arms_bench.py` | paired builds of experiment arms, fresh or resumed from checkpoints: the totals, the paired differences and the sign split against a baseline ([EXPERIMENTS.md](EXPERIMENTS.md#comparing-builds)) |
+| `tools/arms_bench.py` | paired builds of experiment arms, fresh or resumed from checkpoints: the totals, the paired differences and the sign split against a baseline |
 | `tools/polish_bench.py`, `tools/prune_bench.py` | the wide polish against the same time in steps; the walks pruned to their best half (both for `search.cost: brotli`) |
 | `tools/bench.py` | what the benchmarks share: the examples, step counts, a timed build, the results file a rerun goes on from |
 | `tools/checkpoint_builds.sh`, `tools/queue_run.sh` | fresh builds with checkpoints for `--resume`; a restartable queue of benchmark commands |

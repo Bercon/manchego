@@ -161,7 +161,7 @@ pub fn search_options(project: &Project, resumed: bool) -> SearchOptions {
         o.threads = t;
     }
     let (queue, steps, auto_queue) = match (search_cost(project), s.queue) {
-        // a walk a thread: many short walks and few long ones end level (docs/EXPERIMENTS.md)
+        // a walk a thread: many short walks and few long ones end level
         (SearchCost::Coded, Queue::Auto) => (1, s.steps, None),
         _ => s.queue.resolve(s.steps, !resumed),
     };

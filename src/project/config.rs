@@ -299,7 +299,7 @@ pub enum SearchCost {
 /// `search.queue`: a walk's candidates in flight, or auto: AUTO_QUEUE_SHORT for a fresh build of
 /// AUTO_QUEUE_STEPS or fewer, its walks making more steps (auto_walk_steps, about the same
 /// time), else AUTO_QUEUE_LONG. Fewer, deeper walks win short builds; at 200k steps the eight
-/// walks' breadth wins (docs/EXPERIMENTS.md).
+/// walks' breadth wins.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Queue {
     Auto,
@@ -313,8 +313,8 @@ pub const AUTO_QUEUE_SHORT: usize = 8;
 pub const AUTO_QUEUE_LONG: usize = 4;
 
 /// search.queue auto: the steps a short build's walks make for `steps` asked, to take about the
-/// time of AUTO_QUEUE_LONG's twice as many walks of `steps`. Fitted to builds of the nine examples
-/// (docs/EXPERIMENTS.md): a line, as a build also has a part that grows with the walks and not
+/// time of AUTO_QUEUE_LONG's twice as many walks of `steps`. Fitted to builds of the nine examples:
+/// a line, as a build also has a part that grows with the walks and not
 /// with the steps (their polishes), which half as many walks spend on steps instead. At most 10 times the steps (under about 2k
 /// asked), so that a build of next to no steps stays one.
 pub fn auto_walk_steps(steps: usize) -> usize {
@@ -369,7 +369,7 @@ pub enum Polish {
 }
 
 /// search.polish auto: wide from this many steps a walk (and with steps inf); at equal time it
-/// beat more steps at every maturity tried (docs/EXPERIMENTS.md), but a quick build stays quick.
+/// beat more steps at every maturity tried, but a quick build stays quick.
 pub const AUTO_WIDE_STEPS: usize = 100_000;
 
 impl Polish {
@@ -386,8 +386,7 @@ impl Polish {
     }
 }
 
-/// `experimental:`: search features off by default, promising but unproven (docs/EXPERIMENTS.md,
-/// "Kept, as experimental options").
+/// `experimental:`: search features off by default, promising but unproven.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct ExperimentalConfig {

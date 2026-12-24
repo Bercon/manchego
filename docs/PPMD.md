@@ -25,8 +25,10 @@ All other gains have to come from the page. That is what the search is for.
 ## The search
 
 The walks of [`search.cost: coded`](SETTINGS.md#searchcost), with PPMd's exact size of a page as its
-cost. A candidate is only counted from its first change on, and the counting stops early when the
-candidate is clearly worse ([how](EXPERIMENTS.md#a-zip-packed-with-ppmd-december-2026)). The search ends by looking
+cost. A candidate is only counted from its first change on: each thread keeps 16 copies of the model along
+the page the candidates are made from, and starts from the last one before the change. Past the last change
+the rest is estimated from the parent's size, and the counting stops when that is clearly worse
+([search.early_stop](SETTINGS.md#searchearly_stop)). The search ends by looking
 for a page near the best one whose checksum gives the 48-byte header, and a `--no-search` build does the
 same around its page. `search.cost`, `search.polish`, `search.mildest_ascent` and `brotli` change nothing
 here, and the build warns when one is set. With `output.bootstrap: cmd_safe`, `brotli` is still read
@@ -61,4 +63,4 @@ guessed right and takes 439 bytes. The 3359 bytes that were new after their cont
   character, more than in Brotli if its dictionary has the text (`position`, `font-family:`, `text-align:center`).
 
 Whether PPMd or Brotli wins depends on the page. At 1 KB the ZIP is 5 to 8% smaller, at 4 KB it is
-close: build both and compare ([the benchmark](EXPERIMENTS.md#a-zip-packed-with-ppmd-december-2026)).
+close: build both and compare.

@@ -18,9 +18,9 @@ values, so the default streams are byte-identical to the crate's):
 | `context_literal_costs` | false | the Zopfli passes after the first cost literals by the previous pass's metablock: the clustered histogram of each byte's block type and context (`manchego_experiments.rs`, through a hook from `encode.rs`) |
 | `context_map_search` | 0 | rounds of an exact local search of the literal context map before the metablock is written (`manchego_experiments.rs`, from `WriteMetaBlockInternal`) |
 
-The last five are manchego's encoder experiments, off by default (manchego's docs/EXPERIMENTS.md).
+The last five are manchego's encoder experiments, off by default.
 
-Why, and what they gain: [docs/BROTLI.md](../../docs/BROTLI.md) and [docs/EXPERIMENTS.md](../../docs/EXPERIMENTS.md#brotli-encoder).
+Why, and what to expect of them: [docs/BROTLI.md](../../docs/BROTLI.md) and [docs/SETTINGS.md](../../docs/SETTINGS.md#brotli).
 
 ## Faster, same streams
 

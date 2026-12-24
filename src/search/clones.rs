@@ -1,4 +1,4 @@
-//! Clone naming (docs/EXPERIMENTS.md, Names): the locals grouped by where the code repeats, without the
+//! Clone naming: the locals grouped by where the code repeats, without the
 //! cost function.
 //!
 //! The state's program is printed with every local that the search names as a placeholder of
@@ -24,7 +24,7 @@ use crate::rng::Rng;
 use std::collections::{BTreeMap, HashMap};
 
 /// The length of the equal runs that link locals, in tokens. 4 merges too much, 8 too little
-/// (INCENDIUM, docs/EXPERIMENTS.md).
+/// (on INCENDIUM).
 const K: usize = 6;
 
 /// Equal runs with more copies than this link each copy to the next MAX_COPIES only.

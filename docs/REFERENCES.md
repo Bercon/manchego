@@ -96,7 +96,7 @@ in [EXPERIMENTS.md](EXPERIMENTS.md), what is left in [FUTURE.md](FUTURE.md).
 
 A review read the literature and the other packers against what our experiments had found. Its
 reports, each with its sources (which were read in full and which only from the abstract or the
-code) and the experiments it proposed, whose results are in [EXPERIMENTS.md](EXPERIMENTS.md):
+code) and the experiments it proposed:
 
 | Report | What it covers |
 |---|---|

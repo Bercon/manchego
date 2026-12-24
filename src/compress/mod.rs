@@ -45,7 +45,7 @@ pub fn into_page_bytes(mut html: String) -> Vec<u8> {
 
 /// The rounds of the literal context map's local search the written file also tries: 9 bytes off
 /// the 27 final pages of 200k builds, none bigger, but three times a build's time as the search's
-/// cost (docs/EXPERIMENTS.md), so the written file's alone.
+/// cost, so the written file's alone.
 const WRITTEN_CONTEXT_MAP_SEARCH: usize = 4;
 
 /// The smallest stream the encoder makes of `data` over both modes and the block sizes (its own

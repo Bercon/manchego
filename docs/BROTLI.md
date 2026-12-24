@@ -58,7 +58,8 @@ settings rank candidates badly against the real cost.
 The written file also tries its streams with 4 rounds of a local search of the literal context map
 (`context_map_search`), at about a second a build.
 
-Why these values, and which other settings change nothing: [EXPERIMENTS.md](EXPERIMENTS.md#brotli-encoder).
+Values above these take longer and make no smaller pages. The encoder's other parameters (block size,
+`NPOSTFIX` and `NDIRECT`, the size hint, the window) give no smaller stream for pages of this size.
 
 ## What is cheap
 
@@ -79,5 +80,3 @@ damped cost updates between passes (`zopfli_damping`), literal costs from the co
 (`context_map_search`) ([SETTINGS.md](SETTINGS.md#brotli)). `brotli_probe sizes` compresses fixed pages
 with any of them, and `tools/encoder_probe.py` runs the experiments on the examples' unsearched pages and
 the final pages of checkpoints.
-
-The GPU prototype is in [EXPERIMENTS.md](EXPERIMENTS.md#brotli-encoder).

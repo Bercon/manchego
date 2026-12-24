@@ -1,5 +1,5 @@
-# Builds for the CPU that builds them: 2% less build time, the same pages (docs/EXPERIMENTS.md,
-# Build speed). Manchego is shipped as source and built where it runs. A binary for other machines
+# Builds for the CPU that builds them: 2% less build time, the same pages.
+# Manchego is shipped as source and built where it runs. A binary for other machines
 # needs a generic target instead: RUSTFLAGS="-C target-cpu=x86-64-v2" (RUSTFLAGS replaces these
 # flags), as the CI does.
 [build]

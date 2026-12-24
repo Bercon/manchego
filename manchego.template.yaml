@@ -136,7 +136,7 @@ opt:
 
     # Locals grouped by where the code repeats: the shaders are printed with the searched locals
     # masked, equal runs of tokens link the locals at the same places, and linked locals share a
-    # name (docs/EXPERIMENTS.md). The search starts from whichever grouping is smallest, and its
+    # name. The search starts from whichever grouping is smallest, and its
     # restarts try other random clusterings.
     clone_names: true
 
@@ -185,7 +185,7 @@ brotli:
     # The block splitter's minimum iterations refining its starting histograms.
     refine_iterations: 1000
 
-    # Encoder experiments, off by default (docs/EXPERIMENTS.md, vendor/brotli/MANCHEGO.md). Each
+    # Encoder experiments, off by default (docs/SETTINGS.md, vendor/brotli/MANCHEGO.md). Each
     # changes the stream and the time per step.
     # The block splitter's rounds (Google's C encoder does 10).
     splitter_rounds: 3
@@ -255,7 +255,7 @@ search:
     # brotli, or with output.server zip, whose PPMd coding stops so.
     early_stop: 8
 
-# Search features off by default, promising but unproven (docs/EXPERIMENTS.md). Only with
+# Search features off by default, promising but unproven. Only with
 # search.cost brotli.
 experimental:
     # Restarts within a walk: an episode ends when its best hasn't improved for this many steps,
