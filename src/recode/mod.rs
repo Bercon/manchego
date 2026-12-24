@@ -26,7 +26,7 @@ mod state;
 
 pub use follow::{Coded, Follower};
 pub use read::read;
-pub use search::{another, improve, Effort};
+pub use search::{another, improve, improve_any, Effort};
 
 use brotli::enc::histogram::{Context, ContextType};
 pub use codes::Care;
