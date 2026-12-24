@@ -35,17 +35,18 @@ impl Effort {
 const ROUNDS: usize = 4;
 /// The temperature in bits, from the first step of a round to its last.
 const HEAT: (f64, f64) = (2.0, 0.2);
-/// One step in this many parses a window again; of the others one in MAPS changes the block types
-/// or the context maps, and the rest make one small change of the parse.
+/// One step in this many parses a window again; of the others one in MAPS changes a context map,
+/// one in BLOCKS the block types, and the rest make one small change of the parse.
 const WINDOWS: usize = 3;
-const MAPS: usize = 100;
+const MAPS: usize = 20;
+const BLOCKS: usize = 200;
 /// The most copies of a window, and its most bytes.
 const WINDOW: (usize, usize) = (12, 400);
 /// The most bits a symbol's cost is off by in a window's parse.
 const NOISE: usize = 8;
 /// A small change whose symbols cost this many bits more at the code lengths it starts from isn't
-/// measured; a window's.
-const MARGIN: (i32, i32) = (2, 8);
+/// measured; a window's; a context map's.
+const MARGIN: (i32, i32, i32) = (2, 8, 12);
 
 /// What could be copied at each position.
 pub struct Matches {
@@ -292,11 +293,6 @@ impl Moves<'_> {
     }
 }
 
-/// The block types or the context maps changed at random; false if it came to nothing.
-fn change_types(c: &mut Coding, end: usize, rand: &mut Rng) -> bool {
-    if rand.below(2) == 0 { change_blocks(c, end, rand) } else { change_maps(c, rand) }
-}
-
 /// A block's edge moved, a block given another type, or a new one.
 fn change_blocks(c: &mut Coding, end: usize, rand: &mut Rng) -> bool {
     let which = rand.below(3);
@@ -365,36 +361,79 @@ fn change_blocks(c: &mut Coding, end: usize, rand: &mut Rng) -> bool {
     true
 }
 
-/// A context given another cluster, two clusters made one, or one split.
-fn change_maps(c: &mut Coding, rand: &mut Rng) -> bool {
-    let map = if rand.below(5) == 0 { &mut c.distance_map } else { &mut c.literal_map };
-    let clusters = *map.iter().max().unwrap() as usize + 1;
-    match rand.below(16) {
-        0 if clusters > 1 => {
-            let (a, b) = (rand.below(clusters) as u8, rand.below(clusters) as u8);
+/// What a change of the map costs at the code lengths now.
+fn map_guess(now: &State, k: usize, new: &[(usize, u8)], costs: &mut Vec<u32>) -> i32 {
+    let map = if k == 0 { &now.c.literal_map } else { &now.c.distance_map };
+    let mut sum = 0;
+    for &(e, t) in new {
+        now.entry_costs(k, e, costs);
+        // a new tree isn't known
+        sum += costs.get(t as usize).map_or(0, |&c| c as i32 - costs[map[e] as usize] as i32);
+    }
+    sum
+}
+
+/// A change of a context map, for `State::try_map`: which map, and in `new` its entries' new trees. None if
+/// it came to nothing.
+fn change_map(now: &State, rand: &mut Rng, costs: &mut Vec<u32>, new: &mut Vec<(usize, u8)>) -> Option<usize> {
+    let k = usize::from(rand.below(8) == 0);
+    let map = if k == 0 { &now.c.literal_map } else { &now.c.distance_map };
+    let entries: Vec<usize> = now.entries(k).collect();
+    if entries.len() < 2 {
+        return None;
+    }
+    let trees = *map.iter().max().unwrap() as usize + 1;
+    new.clear();
+    let e = entries[rand.below(entries.len())];
+    // an empty tree there is, or a new one
+    let empty = (0..trees).find(|&t| entries.iter().all(|&e| map[e] as usize != t)).unwrap_or(trees);
+    match rand.below(32) {
+        // two trees one
+        0 => {
+            let (a, b) = (map[e], map[entries[rand.below(entries.len())]]);
             if a == b {
-                return false;
+                return None;
             }
-            map.iter_mut().filter(|v| **v == a).for_each(|v| *v = b);
+            new.extend(entries.iter().filter(|&&e| map[e] == a).map(|&e| (e, b)));
         }
-        1 if clusters < 250 => {
-            let a = rand.below(clusters) as u8;
+        // a tree's entries parted at random
+        1 if empty < 250 => {
+            let a = map[e];
             let half = rand.next_u64();
-            for (k, v) in map.iter_mut().filter(|v| **v == a).enumerate() {
-                if half >> (k & 63) & 1 == 1 {
-                    *v = clusters as u8;
-                }
-            }
+            new.extend(entries.iter().filter(|&&e| map[e] == a).enumerate().filter(|(i, _)| half >> (i & 63) & 1 == 1).map(|(_, &e)| (e, empty as u8)));
         }
-        _ => {
-            let to = rand.below(clusters + usize::from(clusters < 250)) as u8;
-            for _ in 0..few(rand) {
-                let k = rand.below(map.len());
-                map[k] = to;
+        // to a tree of its own
+        2 | 3 if empty < 250 => new.push((e, empty as u8)),
+        // two trade places
+        4..=7 => {
+            let f = entries[rand.below(entries.len())];
+            if map[e] == map[f] {
+                return None;
+            }
+            new.extend([(e, map[f]), (f, map[e])]);
+        }
+        // to any other
+        8..=11 => {
+            let t = rand.below(trees) as u8;
+            if t == map[e] {
+                return None;
+            }
+            new.push((e, t));
+        }
+        // one or a few to where their symbols cost least, another than now
+        x => {
+            for _ in 0..if x < 16 { 1 + rand.below(3) } else { 1 } {
+                let e = entries[rand.below(entries.len())];
+                if new.iter().any(|n| n.0 == e) {
+                    continue;
+                }
+                now.entry_costs(k, e, costs);
+                let best = (0..costs.len()).filter(|&t| t != map[e] as usize && t != empty).min_by_key(|&t| costs[t] + rand.below(16) as u32);
+                new.extend(best.map(|t| (e, t as u8)));
             }
         }
     }
-    true
+    (!new.is_empty()).then_some(k)
 }
 
 /// The smallest coding found from `starts`. The same whatever the number of threads.
@@ -459,6 +498,8 @@ fn anneal(page: &Page, matches: &Matches, chain: &Chain, steps: usize) -> (u32, 
     let mut edit = Edit::default();
     let mut window = Window::default();
     let mut next = now.c.clone();
+    let (mut costs, mut new) = (Vec::new(), Vec::new());
+    now.know_entries(page);
     let hot = HEAT.0 * 0.5f64.powi(chain.round as i32);
     for s in 0..steps {
         let t = hot * (HEAT.1 / HEAT.0).powf(s as f64 / steps as f64);
@@ -468,16 +509,22 @@ fn anneal(page: &Page, matches: &Matches, chain: &Chain, steps: usize) -> (u32, 
             if !moves.window(&now, &mut window, &mut edit) || !now.try_edit(page, &edit, MARGIN.1, &mut w, accept) {
                 continue;
             }
-        } else if moves.rand.below(MAPS) != 0 {
+        } else if moves.rand.below(MAPS) == 0 {
+            let Some(k) = change_map(&now, &mut moves.rand, &mut costs, &mut new) else { continue };
+            if map_guess(&now, k, &new, &mut costs) > MARGIN.2 || !now.try_map(k, &new, &mut w, accept) {
+                continue;
+            }
+        } else if moves.rand.below(BLOCKS) != 0 {
             if !moves.parse(&now.c.copies, &mut edit) || !now.try_edit(page, &edit, MARGIN.0, &mut w, accept) {
                 continue;
             }
         } else {
             next.clone_from(&now.c);
-            if !change_types(&mut next, page.data.len(), &mut moves.rand) || !accept(m.bits(page, &next)) {
+            if !change_blocks(&mut next, page.data.len(), &mut moves.rand) || !accept(m.bits(page, &next)) {
                 continue;
             }
             now = State::new(page, next.clone(), &mut w);
+            now.know_entries(page);
         }
         #[cfg(test)]
         assert_eq!(now.bits, m.bits(page, &now.c), "step {s}");

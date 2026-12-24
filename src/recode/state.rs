@@ -80,6 +80,8 @@ pub struct State {
     in_block: [Vec<u32>; 3],
     /// symbols through each entry of the literal and the distance map
     in_entry: [Vec<u32>; 2],
+    /// each symbol's uses through each entry, an alphabet an entry (`know_entries`)
+    by_entry: [Vec<u16>; 2],
     split_bits: [u32; 3],
     /// the maps' bits, and which clusters are in use
     map_bits: [u32; 2],
@@ -646,6 +648,129 @@ impl State {
         s
     }
 
+    /// Counts the symbols by the entries of the maps, for `try_map`.
+    pub fn know_entries(&mut self, page: &Page) {
+        let alphabet = self.trees[2][0].counts.len();
+        self.by_entry = [vec![0; self.c.literal_map.len() * 256], vec![0; self.c.distance_map.len() * alphabet]];
+        let [literals, distances] = &mut self.by_entry;
+        let (mut pos, mut ring, mut extra) = (0, [4, 11, 15, 16], 0);
+        for x in self.c.copies.iter().map(Some).chain([None]) {
+            let to = x.map_or(page.data.len(), |x| x.at as usize);
+            for p in pos as usize..to {
+                literals[self.places.literal_entry[p] as usize * 256 + page.data[p] as usize] += 1;
+            }
+            let Some(x) = x else { break };
+            let count = |u: Use| {
+                if u.kind == 2 {
+                    distances[u.entry as usize * alphabet + u.symbol as usize] += 1;
+                }
+            };
+            ring = command_uses(&self.places, &self.c, x, pos, &ring, true, count, &mut extra);
+            pos = x.end();
+        }
+    }
+
+    /// The entries in use of the literal (0) or the distance (1) map.
+    pub fn entries(&self, k: usize) -> impl Iterator<Item = usize> {
+        self.in_entry[k].iter().enumerate().filter(|&(_, &n)| n > 0).map(|(e, _)| e)
+    }
+
+    /// What the symbols of an entry cost in each tree at the code lengths now.
+    pub fn entry_costs(&self, k: usize, entry: usize, out: &mut Vec<u32>) {
+        let trees = &self.lengths[2 * k];
+        let alphabet = self.trees[2 * k][0].counts.len();
+        out.clear();
+        out.resize(trees.len(), 0);
+        for (s, &n) in self.by_entry[k][entry * alphabet..][..alphabet].iter().enumerate() {
+            if n > 0 {
+                for (o, l) in out.iter_mut().zip(trees) {
+                    *o += u32::from(n) * if l[s] == 0 { 12 } else { u32::from(l[s]) };
+                }
+            }
+        }
+    }
+
+    /// The uses of the entry's symbols moved from one tree to another.
+    fn move_entry(&mut self, k: usize, entry: usize, from: u8, to: u8) {
+        let kind = 2 * k;
+        let alphabet = self.trees[kind][0].counts.len();
+        for (s, &n) in self.by_entry[k][entry * alphabet..][..alphabet].iter().enumerate() {
+            if n > 0 {
+                let m = MARKS[kind][s].wrapping_mul(u64::from(n));
+                let h = &mut self.trees[kind][from as usize];
+                h.counts[s] -= u32::from(n);
+                h.key = h.key.wrapping_sub(m);
+                let h = &mut self.trees[kind][to as usize];
+                h.counts[s] += u32::from(n);
+                h.key = h.key.wrapping_add(m);
+            }
+        }
+    }
+
+    /// Tries other trees for entries of the literal (0) or the distance (1) map: (entry, tree), one
+    /// past the last tree a new one. Like `try_edit`, after `know_entries`.
+    pub fn try_map(&mut self, k: usize, new: &[(usize, u8)], w: &mut Work, accept: impl FnOnce(u32) -> bool) -> bool {
+        let kind = 2 * k;
+        let many = self.trees[kind].len();
+        let most = new.iter().map(|x| x.1 as usize + 1).max().unwrap_or(0);
+        while self.trees[kind].len() < most {
+            let alphabet = self.trees[kind][0].counts.len();
+            self.trees[kind].push(Histogram::new(alphabet));
+            self.tree_bits[kind].push(0);
+            self.lengths[kind].push(vec![0; alphabet]);
+        }
+        let map = |c: &mut Coding, e: usize, t: u8| std::mem::replace(if k == 0 { &mut c.literal_map[e] } else { &mut c.distance_map[e] }, t);
+        let mut old: Vec<(usize, u8)> = Vec::with_capacity(new.len());
+        w.touched.clear();
+        for &(e, t) in new {
+            let was = map(&mut self.c, e, t);
+            old.push((e, was));
+            if was != t {
+                self.move_entry(k, e, was, t);
+                for t in [was, t] {
+                    if !w.touched.contains(&(kind as u8, t)) {
+                        w.touched.push((kind as u8, t));
+                    }
+                }
+            }
+        }
+        let touched = std::mem::take(&mut w.touched);
+        let before = (self.bits, self.map_bits, self.used.clone());
+        let old_bits: Vec<u32> = touched.iter().map(|&(_, t)| self.tree_bits[kind][t as usize]).collect();
+        for &(_, t) in &touched {
+            self.tree_bits[kind][t as usize] = self.measure_tree(kind, t as usize, None, w);
+        }
+        self.measure_map(k, w);
+        self.bits = self.total();
+        let kept = !touched.is_empty() && accept(self.bits);
+        if kept {
+            for &(_, t) in &touched {
+                self.keep_lengths(kind, t as usize, w);
+            }
+            if k == 0 {
+                for (t, &e) in self.places.literal_tree.iter_mut().zip(&self.places.literal_entry) {
+                    *t = self.c.literal_map[e as usize];
+                }
+            }
+        } else {
+            for (&(_, t), &b) in touched.iter().zip(&old_bits) {
+                self.tree_bits[kind][t as usize] = b;
+            }
+            for &(e, was) in old.iter().rev() {
+                let t = map(&mut self.c, e, was);
+                if t != was {
+                    self.move_entry(k, e, t, was);
+                }
+            }
+            (self.bits, self.map_bits, self.used) = before;
+            self.trees[kind].truncate(many);
+            self.tree_bits[kind].truncate(many);
+            self.lengths[kind].truncate(many);
+        }
+        w.touched = touched;
+        kept
+    }
+
     /// `counted`, with the places known.
     pub fn placed(page: &Page, c: Coding, places: Places, w: &mut Work) -> State {
         let n = page.data.len();
@@ -659,6 +784,7 @@ impl State {
             lengths: Default::default(),
             in_block: [vec![0; c.literal_blocks.len()], vec![0; c.command_blocks.len()], vec![0; c.distance_blocks.len()]],
             in_entry: [vec![0; c.literal_map.len()], vec![0; c.distance_map.len()]],
+            by_entry: Default::default(),
             split_bits: [0; 3],
             map_bits: [0; 2],
             used: Default::default(),
@@ -748,8 +874,12 @@ impl State {
             let b = &mut self.in_block[u.kind as usize][u.block as usize];
             *b = b.wrapping_add(by);
             if u.kind != 1 {
-                let e = &mut self.in_entry[usize::from(u.kind == 2)][u.entry as usize];
+                let k = usize::from(u.kind == 2);
+                let e = &mut self.in_entry[k][u.entry as usize];
                 *e = e.wrapping_add(by);
+                if let Some(n) = self.by_entry[k].get_mut(u.entry as usize * self.trees[u.kind as usize][0].counts.len() + u.symbol as usize) {
+                    *n = n.wrapping_add(by as u16);
+                }
             }
         }
     }
