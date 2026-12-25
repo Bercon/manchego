@@ -26,7 +26,12 @@
 //! - commas: `a(),b()` / `a();b()`, and as the body of a loop or of an `if` without `else`
 //!   `a(),b()` / `{a();b()}`.
 //! - choices: a number with an exponent written without one (`1e3` / `1000`, literal_spellings),
-//!   a string in the other quotes (`'a'` / `"a"` / `` `a` ``).
+//!   a string in the other quotes (`'a'` / `"a"` / `` `a` ``), an argument of a WebGL call that
+//!   may be another for the same result (webgl_arguments).
+
+mod webgl_arguments;
+
+pub use webgl_arguments::corners_free;
 
 use crate::annotations::{AutoSite, Group, GroupKind, SiteKind, marker};
 use crate::glsl::parse::Result;
@@ -50,6 +55,8 @@ pub struct SiteOptions {
     pub pure_calls: Vec<String>,
     /// numbers with an exponent may print without one (literal_spellings)
     pub literal_spellings: bool,
+    /// the shaders look the same with any triangle that covers the screen (corners_free)
+    pub free_corners: bool,
 }
 
 /// A site: its members' byte ranges in the script (in source order), separated there by what
@@ -124,7 +131,13 @@ pub fn find(js: &str, opts: &SiteOptions) -> Result<Vec<Site>> {
     cx.captured = captured;
     // inside `with` a global may be the object's property
     cx.globals_heap = with;
-    let mut f = Finder { cx: &cx, opts, sites: Vec::new(), keys: !lists_keys };
+    let mut f = Finder { cx: &cx, opts, sites: Vec::new(), keys: !lists_keys, taken: HashSet::new() };
+    if f.on(SiteKind::Choices) {
+        for (span, alts) in webgl_arguments::find(&program, &cx, opts.free_corners) {
+            f.taken.insert(span);
+            f.choice(span, alts);
+        }
+    }
     f.visit_program(&program);
     Ok(f.sites)
 }
@@ -428,6 +441,8 @@ struct Finder<'c, 's, 'o> {
     sites: Vec<Site>,
     /// object key order may change (nothing lists keys)
     keys: bool,
+    /// WebGL arguments that have their choices already
+    taken: HashSet<Span>,
 }
 
 /// One statement of a run: its byte range (without a trailing `;`), its effects, whether it is an
@@ -682,6 +697,11 @@ impl Finder<'_, '_, '_> {
             }
             _ => return,
         };
+        self.choice(span, alts);
+    }
+
+    /// A place that prints as one of these, the first as written.
+    fn choice(&mut self, span: Span, alts: Vec<String>) {
         if alts.len() >= 2 {
             let site = AutoSite { alts, ..AutoSite::new(SiteKind::Choices, "") };
             self.sites.push(Site { kind: GroupKind::Alternative, site, members: vec![span_of(span)] });
@@ -746,7 +766,7 @@ impl<'a> Visit<'a> for Finder<'_, '_, '_> {
     }
 
     fn visit_expression(&mut self, it: &Expression<'a>) {
-        if self.on(SiteKind::Choices) && !self.cx.marked(it.span()) {
+        if self.on(SiteKind::Choices) && !self.taken.contains(&it.span()) && !self.cx.marked(it.span()) {
             self.literal(it);
         }
         walk::walk_expression(self, it);
@@ -1007,6 +1027,7 @@ mod tests {
             kinds: vec![SiteKind::Statements, SiteKind::Decls, SiteKind::Operands, SiteKind::Commas, SiteKind::Choices, SiteKind::Keys],
             pure_calls: Vec::new(),
             literal_spellings: true,
+            free_corners: true,
         }
     }
 
