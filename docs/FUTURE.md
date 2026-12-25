@@ -27,14 +27,15 @@ it](EXPERIMENTS.md#twenty-experiments-on-the-coded-pages-december-2026) say abou
 
 ## Next steps
 
-The most promising first, by expected gain against the work and the risk.
+The most promising first, by expected gain against the risk.
 
-| # | Step | Expected gain | Work |
-|---:|---|---|---|
-| 1 | [A walk's cost nearer the final stage's](#1-a-walks-cost-nearer-the-final-stages) | unknown, perhaps the largest | days |
-| 2 | [Many starts for 1 KB intros](#2-many-starts-for-1-kb-intros) | up to 10 bytes on some | hours |
-| 3 | [Turns in long builds](#3-turns-in-long-builds) | a few bytes a page at 100k steps | hours, long builds |
-| 4 | [Moves in a script with `with`](#4-moves-in-a-script-with-with) | unknown | hours |
+| # | Step | Expected gain |
+|---:|---|---|
+| 1 | [A walk's cost nearer the final stage's](#1-a-walks-cost-nearer-the-final-stages) | unknown, perhaps the largest |
+| 2 | [Many starts for 1 KB intros](#2-many-starts-for-1-kb-intros) | up to 10 bytes on some |
+| 3 | [Turns in long builds](#3-turns-in-long-builds) | a few bytes a page at 100k steps |
+| 4 | [Moves in a script with `with`](#4-moves-in-a-script-with-with) | unknown |
+| 5 | [What the format still allows](#5-what-the-format-still-allows) | about half a byte a page, a byte on some |
 
 ### 1. A walk's cost nearer the final stage's
 
@@ -55,6 +56,32 @@ isn't measured. The same goes for crossover: names and declarations taken from a
 
 Every global of such a script counts as a property that may be the object's, which rules out most orders and operand flips. The script's own names, which the object
 doesn't have, could be freed.
+
+### 5. What the format still allows
+
+The final stage chooses the parse, the block types, the context maps and the codes, but where the format has several ways to say the same thing it
+mostly takes a fixed one. Bits saved on 26 finished pages, their codings otherwise unchanged:
+
+| Step | Freedom | Now | Measured |
+|---|---|---|---|
+| A | A switch back to the block type before the last is symbol 0, also where it is the next type; the next type after the last is type 0 (`Split::symbols`) | the next type is always symbol 1, so two types that take turns need two symbols, a bit a switch | 4–5 bits on the 10 pages with three blocks or more, 0 on the rest |
+| B | The last block may say it is longer than it is, with a length code another block has | its exact length | 4 bits on 5 pages |
+| C | The last distance said as distance symbol 0 instead of by the command; a distance that several symbols name (`distance_symbol`) | the first that fits | 3.4 bits a page, 0–13, changed one copy at a time |
+| D | A dictionary word of the same bytes made from another length, or with a larger number whose symbol is in use; words of 2 and 3 bytes | the smallest number, 4 bytes and up | not measured |
+| E | A context mode of its own for each literal block type | the encoder's, copied to new types | not measured (one mode for the whole page never paid) |
+
+A and B together, annealed again, kept just those 4–8 bits: cheaper switches led to no more blocks. Their streams decode with Google's decoder.
+
+The plan:
+
+1. **A and B,** in `Split::symbols`, which the walks, the final stage and the writer share; the writer also has to count the last block by the length it says. Tests:
+   random splits of 2–5 types written, read back and decoded, never bigger than before; a page with such a stream opened in Chrome and Firefox.
+2. **C as a last pass** over the finished coding: rare symbols first, each change measured with the best codes. As moves of the final stage only if the pass gives
+   2 bits a page or more, since every `Copy` would have to say its symbols. A distance equal to the last one has to stay symbol 0, or the last distances change.
+3. **D offline first:** all words of each place in `Matches` instead of the cheapest, on fixed codings. Kept if the final stage takes them on more than a few pages.
+4. **E as a trial** (`change_structure`): a type is given another mode and its contexts clustered anew, with the usual steps to make up for it.
+5. **Each measured** with `brotli_probe recode` on the same 27 finished pages, in bits, as a byte hides most of it, then together on fresh builds of the nine
+   examples on three seeds. Kept if no page of the fixed ones is bigger for A–C, or the mean gain is over twice its error for D and E, at 1.02× the time or less.
 
 ## Smaller or less certain
 
