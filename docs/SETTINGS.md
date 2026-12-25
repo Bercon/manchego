@@ -268,10 +268,10 @@ Turn it off to keep every global's name as written.
 ### `opt.js.drop_top_level_vars`
 
 Default `true`. The script's top-level `var`, `let` and `const` lose their keyword: `var a=1,b=2` becomes `a=1,b=2`. The variables become globals (properties of `window`) that `rename_globals` renames, and the keywords' bytes are saved. It runs after Oxc (with `minify`), on the script as it goes into the page.
-- Only top-level statements: a function's locals keep their declarations. A global is slower than a local in hot code (a per-sample audio loop): every access is a property lookup on `window`.
+- Only top-level statements: a function's locals keep their declarations. A global is slower than a local in hot code (a per-sample audio loop takes about 1.5 times as long), so keep such loops in functions. A top-level `var` is a global with its keyword too, and as slow.
 - A name without a value (`var a=1,b`) goes too where every read of it comes after an assignment, in the same function or before the function was made. Where one may not, it stays declared, since reading an undeclared global throws: `var b;a=1`.
 - `for(var i=0;...)` and `for(var k in o)` lose the `var`; a `let` in a loop header (a new binding per iteration) stays. Destructuring stays as written.
-- Top-level `let` and `const` are faster than globals in hot code; turn this off for a script that loops over top-level variables.
+- Top-level `let` and `const` are no properties of `window` until their keyword goes, and a few percent faster in hot code; turn this off to keep them so.
 
 ### `opt.html.minify`
 

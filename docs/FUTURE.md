@@ -60,8 +60,6 @@ doesn't have, could be freed.
 
 - **Shader locals as module variables:** `float a=e;` in several functions as `a=e;`, with `a` declared once. Before a search it takes 4–11 bytes off three
   examples. With one it isn't measured, nor is what it does to the shaders' speed.
-- **Shader numbers printed as nearby ones,** within a tolerance the author sets: 30–60 bytes on knits_n_sips, about a byte on the others. It changes the picture,
-  so it needs a comparison of the frames.
 - **Page groups swapped in the consistent start:** a byte a page at most.
 - **Script locals that are never live together under one name,** as `reuse` does for the shaders: 2–3 bytes on five examples.
 - **The guess for PPMd,** and the new moves in the ZIP's walks. They share the freer names: in short searches 23 bytes a

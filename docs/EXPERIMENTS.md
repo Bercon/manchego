@@ -333,6 +333,8 @@ at 0.91× the processor time. highway_4k came out 16 smaller, newton_protocol 10
   builds gave 2. Fresher odds, more draws by them, other weights and renames among them were level.
 - **`</script>` alone costs 28 bits,** as a word with a far transform. `}`, a line break, `</script>` and a line break is one near the
   dictionary's start. Words that go on with an unfinished `<script ` do too: the browser drops it.
+- **A top-level variable is as fast without its `var`.** A loop of 30 million rounds over three variables and an array in Chrome (medians of 5): 594 ms with top-level
+  `var`s, 593 without the keyword, 572 with `let`, 390 with a function's locals. So only a function's own declarations matter for speed, and those are never dropped.
 - **The script's clean-ups don't pay everywhere.** On those three seeds they took 13 bytes off highway_4k and 6 off newton_protocol, did nothing for
   virgo_1302 (+1) and made core_critical 6 bigger, on every seed: −2.8 on the four together.
 - **Which of Oxc's option sets is picked matters more than what it is picked for.** Without the `var`s core_critical went to the statements without
@@ -373,8 +375,18 @@ at 0.91× the processor time. highway_4k came out 16 smaller, newton_protocol 10
 - **Oxc's option set picked by short searches** (each set polished, the best two a round of walks): −1.8 ±1.5 at 1.27× the time (21 builds, against the code
   before the `var`s were dropped), all of it on highway_4k and newton_protocol. More steps give more for that time.
 
-**Not merged, a choice for the authors:** float literals of the shaders printed as nearby numbers (`opt.number_tolerance`, off by default). −4.9 ±2.8 bytes at 1%
-and −6.4 ±4.5 at 2%, at the same time (18 builds). Most of it is knits_n_sips (−32 and −55); the other eight average −1.5 and −0.4. The pictures were not compared.
+**Decided against: the search picking the shaders' numbers.** A float literal could print as another number within a share of its value, where that made the page
+smaller. 18 builds, at the same time:
+
+| Tolerance | Bytes a page | knits_n_sips | highway_4k | newton_protocol | The other six |
+|---:|---:|---:|---:|---:|---:|
+| 1% | −4.9 ±2.8 | −32 | −9 | −9 | +1 |
+| 2% | −6.4 ±4.5 | −55 | −6 | +1 | 0 |
+
+- It can break an intro: a rate multiplied by the time drifts out of sync, a hash turns into another. Nothing in the build can tell, and which numbers change
+  depends on the seed. The pictures were not compared.
+- How exact a number has to be is the author's to say, one number at a time where it matters, by writing it that short. That is the same in every build. knits_n_sips
+  shows what it can be worth.
 
 ## Search algorithms
 
