@@ -1110,6 +1110,15 @@ e=4;");
         ] {
             assert!(!gone(js), "{js}");
         }
+        // a function's own variables stay its own, with a value or without: as globals they would be slow
+        for js in [
+            "function g(){var x;x=1;f(x)}",
+            "g=()=>{var x,y=2;for(x=0;x<y;x++)f(x)}",
+            "g=function(){let x;x=1;f(x);{const y=x;f(y)}}",
+            "onclick=()=>{for(var x=0;x<4;x++){var y;y=x;f(y)}}",
+        ] {
+            assert_eq!(super::drop_top_level_declarations(js).unwrap(), js);
+        }
         // what the browser itself calls so stays as it was
         assert_eq!(super::drop_top_level_declarations("let status,b=1,c;status=c=2").unwrap(), "var status;b=1;status=c=2");
     }
