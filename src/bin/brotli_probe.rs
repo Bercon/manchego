@@ -30,9 +30,11 @@ const USAGE: &str = "usage: brotli_probe COMMAND ...
 
   follow PAGE...     random edits of each page: its coding carried over (recode::Coded::follow)
                      against the encoder's own stream, in bits and time
-  recode [--chains N] [--steps N] PAGE...
+  recode [--chains N] [--steps N] [--from DIR] [--keep DIR] PAGE...
                      the written file's last stage (src/recode/): each page's smallest stream read
-                     and written again with exact codes, then searched; every stream is decoded
+                     and written again with exact codes, then searched; every stream is decoded.
+                     --keep: the last streams go to DIR (0.br, 1.br, ...), --from: the first ones
+                     come from there. With --steps 0 the same codings, written by another version
 
 A PAGE is a <name>_uncompressed.html or a tests/snapshots page (its size line skipped).";
 
@@ -279,7 +281,13 @@ fn type_size(t: &str) -> usize {
 fn recode(args: &[String]) {
     use manchego::recode;
     let (mut effort, mut pages, mut it) = (recode::Effort::default(), Vec::new(), args.iter());
+    let (mut from, mut keep) = (None, None);
     while let Some(a) = it.next() {
+        if let "--from" | "--keep" = a.as_str() {
+            let dir = it.next().map(std::path::PathBuf::from).unwrap_or_else(|| fail(&format!("recode: {a} DIR")));
+            *if a == "--from" { &mut from } else { &mut keep } = Some(dir);
+            continue;
+        }
         let mut number = || it.next().and_then(|v| v.parse().ok()).unwrap_or_else(|| fail(&format!("recode: {a} N")));
         match a.as_str() {
             "--chains" => effort.chains = number(),
@@ -288,9 +296,12 @@ fn recode(args: &[String]) {
         }
     }
     let (mut sums, mut wins, began) = ([0i64; 4], [0; 2], std::time::Instant::now());
-    for p in &pages {
+    for (k, p) in pages.iter().enumerate() {
         let data = built_page(p);
-        let first = compress::smallest_stream(&data);
+        let first = from.as_ref().map_or_else(
+            || compress::smallest_stream(&data),
+            |dir| std::fs::read(dir.join(format!("{k}.br"))).unwrap_or_else(|e| fail(&format!("{k}.br: {e}"))),
+        );
         let bits = |s: &[u8]| compress::stream_bits(s) as i64;
         let Some(coding) = recode::read(&first, &data) else { fail(&format!("{p}: not read")) };
         let page = recode::Page::new(&data);
@@ -303,13 +314,17 @@ fn recode(args: &[String]) {
         let better = recode::improve(&page, std::slice::from_ref(&coding), effort);
         let secs = t.elapsed().as_secs_f64();
         let last = m.stream(&page, &better);
+        if let Some(dir) = &keep {
+            let to = dir.join(format!("{k}.br"));
+            std::fs::write(&to, &last).unwrap_or_else(|e| fail(&format!("{}: {e}", to.display())));
+        }
         for s in [&again, &last] {
             let mut out = Vec::new();
             brotli::BrotliDecompress(&mut &s[..], &mut out).unwrap_or_else(|e| fail(&format!("{p}: {e}")));
             assert!(out == data, "{p}: another page");
         }
         println!(
-            "{:<34} {} bits, {} copies, blocks {}/{}/{}, trees {}/{}; quick {:+}, exact {:+} ({} as written); searched {:+} bits, {:+} bytes, {secs:.1} s",
+            "{:<34} {} bits, {} copies, blocks {}/{}/{}, trees {}/{}; quick {:+}, exact {:+} ({} as written); searched {:+} bits, {:+} bytes, {} in all, {secs:.1} s",
             name(Path::new(p)),
             bits(&first),
             coding.copies.len(),
@@ -322,7 +337,8 @@ fn recode(args: &[String]) {
             exact - bits(&first),
             bits(&again) - exact,
             bits(&last) - bits(&first),
-            last.len() as i64 - first.len() as i64
+            last.len() as i64 - first.len() as i64,
+            m.bits(&page, &better)
         );
         for (k, v) in [first.len() as i64, again.len() as i64, last.len() as i64, bits(&last) - bits(&first)].into_iter().enumerate() {
             sums[k] += v;
