@@ -305,13 +305,9 @@ impl Offers for Finder {
                 let mut old = self.shared_before(0, p, key);
                 let mut new = self.new_before(0, self.heads[0][low(key)], p, key);
                 let mut tries = CHAIN;
-                while tries > 0 && p + longest < n {
+                while new != NONE && tries > 0 && p + longest < n {
                     let (a, b) = (place(old), new_place(new));
-                    let at = later(a, b);
-                    if at == NONE {
-                        break;
-                    }
-                    let at = at as usize;
+                    let at = later(a, b) as usize;
                     if data[at + longest] == data[p + longest] {
                         let len = alike(&data[p..], &data[at..], n - p);
                         if len > longest {
@@ -328,6 +324,24 @@ impl Offers for Finder {
                         new = self.new_before(0, self.new[new as usize].before[0], p, key);
                     }
                     tries -= 1;
+                }
+                // most often there are no new ones, or none any more. The bytes a longer match ends its first
+                // `longest` + 1 with, not the last alone, tell nearly all of the others
+                let ends = |q: usize, longest: usize| u32::from_le_bytes(*data[q + longest - 3..].first_chunk().unwrap());
+                while tries > 0 && p + longest < n && old != NONE {
+                    let at = self.to[old as usize] as usize;
+                    if at != NONE as usize {
+                        let may = if longest >= 3 { ends(at, longest) == ends(p, longest) } else { data[at + longest] == data[p + longest] };
+                        if may {
+                            let len = alike(&data[p..], &data[at..], n - p);
+                            if len > longest {
+                                self.copies.push(((p - at) as u32, len as u32));
+                                longest = len;
+                            }
+                        }
+                        tries -= 1;
+                    }
+                    old = self.base.three[old as usize];
                 }
             }
         }
