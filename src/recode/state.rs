@@ -1,7 +1,7 @@
 //! A coding with its symbols counted, so that a change of the parse costs only what it touches.
 
 use super::finest::Reach;
-use super::held::{Codes, Held};
+use super::held::{Codes, Fit, Held};
 use super::codes::{Tables, MAX};
 use super::maps::{clusters, map_form};
 use super::parse::{Offers, View, Window};
@@ -148,6 +148,8 @@ pub struct Work {
     uses: Vec<Use>,
     rings: Vec<[u32; 4]>,
     touched: Vec<(u8, u8)>,
+    /// per tree how its held code fitted when it was last measured, if it was measured by that code
+    fits: [Vec<Option<Fit>>; 3],
     pub tables: Tables,
     pub seen: Seen,
 }
@@ -351,11 +353,10 @@ impl State {
     pub fn with(page: &Page, c: Coding, held: Codes, w: &mut Work) -> State {
         let places = Places::new(page, &c);
         let mut s = State::placed(page, c, places, held, w);
-        let tail = s.last();
         for kind in 0..3 {
             s.lengths[kind].resize(s.n.trees[kind].len(), Vec::new());
             for t in 0..s.n.trees[kind].len() {
-                s.keep_lengths(kind, t, tail, w);
+                s.keep_lengths(kind, t, w);
             }
         }
         s
@@ -373,7 +374,7 @@ impl State {
                 if self.held[kind][t].stale {
                     self.held[kind][t] = self.with_tail(kind, t, tail, |h, held| held.choose(&h.counts, reach, &mut w.tables));
                     self.tree_bits[kind][t] = self.measure_tree(kind, t, tail, w);
-                    self.keep_lengths(kind, t, tail, w);
+                    self.keep_lengths(kind, t, w);
                     self.held[kind][t].stale = false;
                 }
             }
@@ -479,7 +480,7 @@ impl State {
         let kept = !touched.is_empty() && accept(self.bits);
         if kept {
             for &(_, t) in &touched {
-                self.keep_lengths(kind, t as usize, None, w);
+                self.keep_lengths(kind, t as usize, w);
             }
             if k == 0 {
                 for (t, &e) in self.places.literal_tree.iter_mut().zip(&self.places.literal_entry) {
@@ -655,16 +656,24 @@ impl State {
     }
 
     fn measure_tree(&mut self, kind: usize, t: usize, tail: Tail, w: &mut Work) -> u32 {
-        self.with_tail(kind, t, tail, |h, held| match held.fit(&h.counts, &mut w.tables) {
-            Some((bits, None)) => bits,
-            Some((bits, Some(_))) => bits.min(w.quick(h, kind).0),
-            None => w.quick(h, kind).0,
-        })
+        let (bits, fit) = self.with_tail(kind, t, tail, |h, held| match held.fit(&h.counts, &mut w.tables) {
+            Some((bits, None)) => (bits, Some((bits, None))),
+            fit => {
+                let quick = w.quick(h, kind).0;
+                fit.filter(|x| x.0 <= quick).map_or((quick, None), |x| (x.0, Some(x)))
+            }
+        });
+        let fits = &mut w.fits[kind];
+        if fits.len() <= t {
+            fits.resize_with(t + 1, || None);
+        }
+        fits[t] = fit;
+        bits
     }
 
-    /// The lengths of the code a tree was measured by, and that code held.
-    fn keep_lengths(&mut self, kind: usize, t: usize, tail: Tail, w: &mut Work) {
-        let fit = self.with_tail(kind, t, tail, |h, held| held.fit(&h.counts, &mut w.tables).filter(|x| x.1.is_none() || x.0 <= w.quick(h, kind).0));
+    /// The lengths of the code a tree was measured by just now, and that code held.
+    fn keep_lengths(&mut self, kind: usize, t: usize, w: &mut Work) {
+        let fit = w.fits[kind][t].take();
         let (h, held) = (&self.n.trees[kind][t], &mut self.held[kind][t]);
         held.stale = true;
         let Some((_, new)) = fit else {
@@ -849,7 +858,7 @@ impl State {
                 *self.rings.last_mut().unwrap() = ring;
             }
             for &(kind, t) in &touched {
-                self.keep_lengths(kind as usize, t as usize, tail, w);
+                self.keep_lengths(kind as usize, t as usize, w);
             }
         } else {
             for (i, &(kind, t)) in touched.iter().enumerate().take(16) {

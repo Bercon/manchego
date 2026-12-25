@@ -136,7 +136,7 @@ impl Own {
     pub fn set(&mut self, trees: &Trees, lengths: &Lengths) {
         for (fresh, lengths) in self.fresh.iter_mut().zip(lengths) {
             fresh.clear();
-            fresh.extend(lengths.iter().map(|l| u32::from(*l.iter().max().unwrap()).max(3) * 16 + SAID));
+            fresh.extend(lengths.iter().map(|l| u32::from(l.iter().copied().fold(3, u8::max)) * 16 + SAID));
         }
         self.more.clear();
         self.uses.sort_unstable_by_key(|u| (u.kind, u.tree, u.symbol));

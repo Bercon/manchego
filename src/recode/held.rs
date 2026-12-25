@@ -29,6 +29,9 @@ const NEW: u32 = 3;
 /// the same.
 const LENGTH: u32 = 3;
 
+/// The bits of a held code for some counts, and the code made to suit them if that is another.
+pub type Fit = (u32, Option<Held>);
+
 impl Held {
     /// The smallest code found for a tree used `counts` times, from this one on.
     pub fn choose(&self, counts: &[u32], reach: Reach, tables: &mut Tables) -> Held {
@@ -59,7 +62,7 @@ impl Held {
     /// The bits of the code for these counts, and the code made to suit them if that is another: a
     /// symbol new in use gets a code beside another's, and one no longer in use gives its place
     /// away. None if there is no code, or it is too far off.
-    pub fn fit(&self, counts: &[u32], tables: &mut Tables) -> Option<(u32, Option<Held>)> {
+    pub fn fit(&self, counts: &[u32], tables: &mut Tables) -> Option<Fit> {
         if self.lengths.len() != counts.len() {
             return None;
         }
@@ -72,8 +75,10 @@ impl Held {
             let l = lengths[s];
             if counts[s] == 0 && l > 1 && !self.spare.contains(&(s as u16)) {
                 // the most used of its length takes both places
-                let most = (0..counts.len()).filter(|&x| lengths[x] == l && counts[x] > 0).max_by_key(|&x| (counts[x], std::cmp::Reverse(x)));
-                if let Some(x) = most {
+                let most = counts.iter().zip(&lengths).fold(0, |most, (&n, &x)| most.max(if x == l { n } else { 0 }));
+                if most > 0
+                    && let Some(x) = counts.iter().zip(&lengths).position(|(&n, &x)| n == most && x == l)
+                {
                     (lengths[s], lengths[x]) = (0, l - 1);
                 }
             }
