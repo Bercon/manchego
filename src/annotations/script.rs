@@ -6,7 +6,7 @@ use crate::glsl::parse::Result;
 use std::collections::HashMap;
 
 /// The call an expression group is while the script is parsed (to_alt_calls).
-const ALT_CALL: &str = "__MGALT__";
+pub const ALT_CALL: &str = "__MGALT__";
 
 /// For Oxc: expression groups as calls (to_alt_calls), and each other marker becomes
 /// `;debugger;`; returns those markers in order. An error if the script has its own `debugger`.
@@ -78,6 +78,18 @@ pub fn to_alt_calls(js: &str) -> Result<String> {
     }
     out.push_str(&js[pos..]);
     Ok(out)
+}
+
+/// Each annotation group's code in the script, first marker to last: (start, end). Its members may trade
+/// places or be left out.
+pub fn group_spans(js: &str) -> Vec<(u32, u32)> {
+    let mut spans: HashMap<&str, (u32, u32)> = HashMap::new();
+    for (at, _) in js.match_indices("/*@") {
+        if let Some((group, _)) = js[at + 3..].split_once('.').filter(|(g, _)| g.parse::<usize>().is_ok()) {
+            spans.entry(group).or_insert((at as u32, at as u32)).1 = at as u32;
+        }
+    }
+    spans.into_values().collect()
 }
 
 /// Whether code right after `before` is inside an expression: after an operator, `=`, `(`, `[`,

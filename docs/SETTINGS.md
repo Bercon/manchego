@@ -250,7 +250,7 @@ Default `true`. With `minify`, the build minifies the script with four of Oxc's 
 - without `sequences` (`a();b()` stays two statements);
 - without either.
 
-It keeps the one whose script compresses smallest (Brotli, the script alone, before the search) and prints the sizes when they differ. Commas are smaller as text, but Brotli sometimes matches the statements better apart. On a tie Oxc's smallest wins. With `false`, the build always uses Oxc's smallest.
+It keeps the one whose script compresses smallest (Brotli, the script alone, before the search) and prints the sizes when they differ. Commas are smaller as text, but Brotli sometimes matches the statements better apart. A set without `sequences` has to be more than 3 bytes smaller, since the search can take commas apart but not put statements together. On a tie Oxc's smallest wins. With `false`, the build always uses Oxc's smallest.
 
 ### `opt.js.rename_globals`
 
@@ -269,7 +269,7 @@ Turn it off to keep every global's name as written.
 
 Default `true`. The script's top-level `var`, `let` and `const` lose their keyword: `var a=1,b=2` becomes `a=1,b=2`. The variables become globals (properties of `window`) that `rename_globals` renames, and the keywords' bytes are saved. It runs after Oxc (with `minify`), on the script as it goes into the page.
 - Only top-level statements: a function's locals keep their declarations. A global is slower than a local in hot code (a per-sample audio loop): every access is a property lookup on `window`.
-- A name without a value stays declared, since reading an undeclared global throws: `var a=1,b` becomes `var b;a=1`.
+- A name without a value (`var a=1,b`) goes too where every read of it comes after an assignment, in the same function or before the function was made. Where one may not, it stays declared, since reading an undeclared global throws: `var b;a=1`.
 - `for(var i=0;...)` and `for(var k in o)` lose the `var`; a `let` in a loop header (a new binding per iteration) stays. Destructuring stays as written.
 - Top-level `let` and `const` are faster than globals in hot code; turn this off for a script that loops over top-level variables.
 

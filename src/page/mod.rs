@@ -304,8 +304,11 @@ impl PageSources {
             Ok(crate::compress::cost(&page, modes))
         });
         let sizes = sizes.into_iter().collect::<Result<Vec<usize>>>()?;
-        // the first smallest: Oxc's own choice on a tie
-        self.js_variant = (0..sizes.len()).min_by_key(|&v| (sizes[v], v)).unwrap();
+        // the first smallest: Oxc's own choice on a tie. The search can take a sequence apart, not put
+        // statements together: those without sequences have to be more than that much smaller
+        const SEQUENCES_WORTH: usize = 3;
+        let size = |v: usize| sizes[v] + if crate::js::VARIANTS[v].2 { 0 } else { SEQUENCES_WORTH };
+        self.js_variant = (0..sizes.len()).min_by_key(|&v| (size(v), v)).unwrap();
         Ok(sizes)
     }
 

@@ -7,6 +7,7 @@
 //!   wgsl              WGSL (WebGPU) parser and printer into the same tree
 //!   page              the page: script templating, JavaScript stripping, WebGL method aliases
 //!   js                the script minifier (Oxc), its names, WebGL constants to numbers
+//!   js_assigned       the script's variables that always have a value before they are read
 //!   js_sites          the script's own sites for the search (statement runs, operands, keys, ...)
 //!   webgl_constants   the WebGL constants' values
 //!   webgpu_constants  the WebGPU flag constants' values
@@ -41,6 +42,7 @@ pub mod export;
 pub mod glsl;
 pub mod heat;
 pub mod js;
+pub mod js_assigned;
 pub mod js_sites;
 pub mod log;
 pub mod page;

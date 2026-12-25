@@ -32,7 +32,7 @@
 mod script;
 mod shader;
 
-pub use script::{from_alt_calls, from_debugger, to_alt_calls, to_debugger};
+pub use script::{from_alt_calls, from_debugger, group_spans, to_alt_calls, to_debugger, ALT_CALL};
 pub use shader::shader_marks;
 
 use crate::glsl::parse::Result;

@@ -750,12 +750,12 @@ pub fn identifiers(js: &str) -> Result<HashSet<String>> {
 /// and the keyword's bytes are saved.
 /// - Only top-level statements: a function's locals stay locals (globals are slower in hot code).
 /// - var, let and const with plain names; destructuring stays as written.
-/// - A name without a value stays declared (reading an undeclared global throws): `var a=1,b`
-///   becomes `var b;a=1`.
+/// - A name without a value goes where every read of it comes after an assignment (js_assigned.rs). Where
+///   one may not, it stays declared (reading an undeclared global throws): `var a=1,b` becomes `var b;a=1`.
 /// - Loops: `for(var i=0;...)` and `for(var k in o)` lose the var; `let` in a loop header (a new
 ///   binding per iteration) stays.
 pub fn drop_top_level_declarations(js: &str) -> Result<String> {
-    use oxc::ast::ast::{ForStatementInit, ForStatementLeft, Statement, VariableDeclaration, VariableDeclarationKind};
+    use oxc::ast::ast::{ForStatementInit, ForStatementLeft, Statement, VariableDeclaration, VariableDeclarationKind, VariableDeclarator};
     let allocator = Allocator::default();
     let program = parse(&allocator, js, "the script")?;
     let plain = |d: &VariableDeclaration| {
@@ -763,6 +763,20 @@ pub fn drop_top_level_declarations(js: &str) -> Result<String> {
             && d.declarations.iter().all(|x| matches!(x.id, BindingPattern::BindingIdentifier(_)))
     };
     let src = |a: u32, b: u32| &js[a as usize..b as usize];
+    let semantic = SemanticBuilder::new().build(&program).semantic;
+    let groups = crate::annotations::group_spans(js);
+    let asked = program
+        .body
+        .iter()
+        .filter_map(|s| if let Statement::VariableDeclaration(d) = s { Some(d) } else { None })
+        .filter(|d| plain(d) && !groups.iter().any(|g| g.0 <= d.span.start && d.span.start < g.1))
+        .flat_map(|d| d.declarations.iter().filter(|x| x.init.is_none()))
+        .filter_map(|x| if let BindingPattern::BindingIdentifier(id) = &x.id { Some(id) } else { None })
+        .filter(|id| !window_property(&id.name))
+        .filter_map(|id| id.symbol_id.get())
+        .collect();
+    let assigned = crate::js_assigned::always_assigned(&program, semantic.scoping(), asked, groups);
+    let needless = |x: &VariableDeclarator| matches!(&x.id, BindingPattern::BindingIdentifier(id) if id.symbol_id.get().is_some_and(|s| assigned.contains(&s)));
     // (start, end, replacement)
     let mut edits: Vec<(u32, u32, String)> = Vec::new();
     let keyword_off = |d: &VariableDeclaration, edits: &mut Vec<(u32, u32, String)>| edits.push((d.span.start, d.declarations[0].span.start, String::new()));
@@ -770,18 +784,21 @@ pub fn drop_top_level_declarations(js: &str) -> Result<String> {
         match stmt {
             Statement::VariableDeclaration(d) if plain(d) => {
                 let (set, unset): (Vec<_>, Vec<_>) = d.declarations.iter().partition(|x| x.init.is_some());
-                if set.is_empty() {
-                    continue;
-                }
+                let kept: Vec<_> = unset.iter().filter(|x| !needless(x)).collect();
                 if unset.is_empty() {
                     keyword_off(d, &mut edits);
                     continue;
                 }
+                if set.is_empty() && kept.len() == unset.len() {
+                    continue;
+                }
                 let text = src(d.span.start, d.span.end);
                 let semi = if text.trim_end().ends_with(';') { ";" } else { "" };
-                let names: Vec<&str> = unset.iter().map(|x| src(x.span.start, x.span.end)).collect();
+                let names: Vec<&str> = kept.iter().map(|x| src(x.span.start, x.span.end)).collect();
                 let values: Vec<&str> = set.iter().map(|x| src(x.span.start, x.span.end)).collect();
-                edits.push((d.span.start, d.span.end, format!("var {};{}{semi}", names.join(","), values.join(","))));
+                let declared = if names.is_empty() { String::new() } else { format!("var {};", names.join(",")) };
+                let assigned = if values.is_empty() { String::new() } else { values.join(",") + semi };
+                edits.push((d.span.start, d.span.end, declared + &assigned));
             }
             Statement::ForStatement(f) => {
                 if let Some(ForStatementInit::VariableDeclaration(d)) = &f.init
@@ -1016,11 +1033,85 @@ mod tests {
         assert_eq!(d("var a=1,b=2;let c=3
 const e=4;"), "a=1,b=2;c=3
 e=4;");
-        assert_eq!(d("var a=1,b;f()"), "var b;a=1;f()");
-        assert_eq!(d("var b;var {x}=o;"), "var b;var {x}=o;");
+        assert_eq!(d("var a=1,b;f(b)"), "var b;a=1;f(b)");
+        assert_eq!(d("var b;var {x}=o;f(b)"), "var b;var {x}=o;f(b)");
         assert_eq!(d("for(var i=0;i<2;i++);for(let j=0;j<2;j++);for(var k in o);"), "for(i=0;i<2;i++);for(let j=0;j<2;j++);for(k in o);");
         // a function's locals stay
         assert_eq!(d("function f(){var x=1;return x}var y=f()"), "function f(){var x=1;return x}y=f()");
+    }
+
+    /// A top-level variable without a value loses its declaration where nothing can read it before it has one.
+    #[test]
+    fn declarations_without_a_value() {
+        let gone = |js: &str| {
+            let out = super::drop_top_level_declarations(&format!("var x;{js}")).unwrap();
+            assert!(out == js || out == format!("var x;{js}"), "{out}");
+            out == js
+        };
+        for js in [
+            "",
+            "x=1;f(x)",
+            "x=1,x++,x+=x",
+            "f(x=1,x)",
+            "for(x=0;x<4;x++)f(x);f(x)",
+            "for(x in o)f(x)",
+            "for(x of o){f(x)}",
+            "q?x=1:x=2;f(x)",
+            "if(q)x=1;else x=2;f(x)",
+            "q&&(x=1,f(x))",
+            // the arrow is made after the assignment, or assigns by itself
+            "x=1;g=()=>f(x)",
+            "g=()=>{x=0;f(x)}",
+            "with(o){x=1;g=()=>f(x)}",
+            "function g(){x=1;f(x)}",
+            "typeof x;",
+            // another x
+            "function g(x){f(x)}",
+        ] {
+            assert!(gone(js), "{js}");
+        }
+        for js in [
+            "f(x)",
+            "x+=1",
+            "x++",
+            "x||=1",
+            "x=x",
+            "y=x,x=1",
+            "f(x,x=1)",
+            "g=()=>f(x);x=1",
+            "x=1;function g(){f(x)}",
+            "g=()=>{x=1};f(x)",
+            "if(q)x=1;f(x)",
+            "q&&(x=1);f(x)",
+            "q||=x=1;f(x)",
+            "for(x in o);f(x)",
+            "for(;q;)x=1;f(x)",
+            "for(;q;f(x)){if(p)continue;x=1}",
+            "while(q){x=1}f(x)",
+            "do{if(q)break;x=1}while(f(x))",
+            "a:{if(q)break a;x=1}f(x)",
+            "switch(q){case 1:x=1;case 2:f(x)}",
+            "try{f();x=1}catch(e){}f(x)",
+            "try{f();x=1}catch(e){f(x)}",
+            "o?.[x=1];f(x)",
+            "((a=x=1)=>f(x))(2)",
+            "[a=x=1]=o;f(x)",
+            "var [a=x=1]=o;f(x)",
+            // x may be a property of o
+            "with(o)x=1;f(x)",
+            // strict code can't assign a variable that isn't declared
+            "class C{m(){x=1}}",
+            "function g(){'use strict';x=1}",
+            "x=1;delete x;f(x)",
+            "x=1;eval(s)",
+            // the search may leave a member of a group out, or put it later
+            "/*@0.0@*/x=1;/*@0.1@*/y=2;/*@0.2@*/f(x)",
+            "y=__MGALT__(0,(x=1),(2));f(x)",
+        ] {
+            assert!(!gone(js), "{js}");
+        }
+        // what the browser itself calls so stays as it was
+        assert_eq!(super::drop_top_level_declarations("let status,b=1,c;status=c=2").unwrap(), "var status;b=1;status=c=2");
     }
 
     #[test]

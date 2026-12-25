@@ -10,5 +10,4 @@ source:
 opt:
     js:
         minify: true
-        drop_top_level_vars: false
 budget: 4096
