@@ -98,7 +98,9 @@ def first_in_line(folder, ticket):
             return False
         if f is not None:
             f.close()
-            other.unlink(missing_ok=True)
+            # (another build may be looking at it)
+            with contextlib.suppress(OSError):
+                other.unlink(missing_ok=True)
     return True
 
 
