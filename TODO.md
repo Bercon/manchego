@@ -4,23 +4,21 @@ Code quality work, from a review on 2026-12-25. Ideas for the packer itself are 
 
 ## Tests
 
-Line coverage is 90.5% (`cargo llvm-cov`, without `vendor/`; unit test code inside `src/` counts, and `pairs_are_avoided` was left out). The least covered files:
+Line coverage is 92.5% (docs/INTERNALS.md, Tests, has the command; unit test code inside `src/` counts). The least covered files:
 
 | File | Lines covered |
 |---|---:|
-| `src/main.rs` | 0% |
 | `src/bin/brotli_probe.rs` (a measuring tool) | 0% |
-| `src/export/cdp.rs` | 0% |
-| `src/export/mod.rs` | 17% |
-| `src/log.rs` | 38% |
+| `src/export/mod.rs` | 54% |
 | `src/compress/pool.rs` | 65% |
-| `src/build/mod.rs` | 71% |
-| `src/search/optimizer.rs` | 73% |
+| `src/search/optimizer.rs` | 75% |
+| `src/compress/encoder.rs` | 80% |
+| `src/build/search.rs` | 81% |
+| `src/build/mod.rs` | 82% |
+| `src/main.rs` | 82% |
 
-- [ ] Command line: no test runs the program. Test its options, its error messages and the files it writes.
-- [ ] Export: test the argument checks at the start of `export` (`src/export/mod.rs`), which need no browser.
+- [ ] Export: no test records with a real browser (starting it, the video, the audio).
 - [ ] JavaScript: no test runs `src/report/viewer.js` (1,330 lines) or `src/export/shim.js`.
-- [ ] Coverage runs are slow: the heavy tests take minutes instrumented, and `pairs_are_avoided` had not finished after an hour (15 s in a normal release build). Consider smaller inputs for them under coverage.
 
 ## Code
 

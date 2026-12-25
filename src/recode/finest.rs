@@ -27,6 +27,7 @@ fn header(q: &Said) -> u32 {
 
 /// The cheapest complete code length code for symbols used `counts` times, those of `fixed` given
 /// (as symbol and bits).
+#[cfg_attr(coverage_nightly, coverage(off))]
 fn cheapest(counts: &[u32; 18], fixed: &[(usize, u8)]) -> Option<Said> {
     const BIG: u32 = 1 << 28;
     const FREE: u8 = 9;
@@ -136,6 +137,7 @@ struct Lasts([f32; 16]);
 impl Lasts {
     const NONE: Lasts = Lasts([f32::INFINITY; 16]);
     #[inline(always)]
+    #[cfg_attr(coverage_nightly, coverage(off))]
     fn of(f: impl Fn(usize) -> f32) -> Lasts {
         let mut out = Lasts::NONE;
         for (l, x) in out.0.iter_mut().enumerate() {
@@ -145,10 +147,12 @@ impl Lasts {
     }
     /// The least of each.
     #[inline(always)]
+    #[cfg_attr(coverage_nightly, coverage(off))]
     fn min(self, x: Lasts) -> Lasts {
         Lasts::of(|l| if x.0[l] < self.0[l] { x.0[l] } else { self.0[l] })
     }
     #[inline(always)]
+    #[cfg_attr(coverage_nightly, coverage(off))]
     fn plus(self, x: f32) -> Lasts {
         Lasts::of(|l| self.0[l] + x)
     }
@@ -163,6 +167,7 @@ struct Bound {
 }
 
 impl Bound {
+    #[cfg_attr(coverage_nightly, coverage(off))]
     fn new(a: &Alphabet, q: &Said, price: f32) -> Bound {
         let mut rest = vec![[Lasts::NONE; 3]; a.stop + 1];
         let space: [f32; 16] = std::array::from_fn(|l| price / (1u32 << l) as f32);

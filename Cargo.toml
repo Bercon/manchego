@@ -39,6 +39,8 @@ mimalloc = ["dep:mimalloc"]
 [lints.rust]
 unsafe_code = "forbid"
 unused_qualifications = "warn"
+# set by cargo llvm-cov (docs/INTERNALS.md, Tests)
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(coverage_nightly)"] }
 
 [lints.clippy]
 dbg_macro = "warn"

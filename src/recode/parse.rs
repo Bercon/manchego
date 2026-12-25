@@ -234,6 +234,7 @@ struct Hit {
 /// of the way. Not inlined, and without a choice made in it, so that it is compiled to a few
 /// instructions on all of them at once.
 #[inline(never)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 fn relax(known: &mut Ways, said: &Near, from: &Near, to: &Near, tried: &Near, base: u32, way: u32) {
     let mut cost = [0; NEAR];
     for i in 0..NEAR {
@@ -282,6 +283,7 @@ impl Far<'_> {
 
 /// `k` for the lengths whose cost has changed.
 #[inline(never)]
+#[cfg_attr(coverage_nightly, coverage(off))]
 fn started(at: &mut [u32; NEAR], now: &[u32; NEAR], was: &[u32; NEAR], k: u32) {
     for i in 0..NEAR {
         let changed = u32::from(now[i] != was[i]).wrapping_neg();

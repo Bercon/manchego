@@ -603,4 +603,132 @@ mod tests {
         assert!(video_args(Path::new("a.MKV")).unwrap().contains(&"flac"));
         assert!(video_args(Path::new("a.avi")).is_err());
     }
+
+    /// Requests that don't go together are refused before anything is written or started.
+    #[test]
+    fn refused_requests() {
+        let folder = std::env::temp_dir().join(format!("manchego_export_refused_{}", std::process::id()));
+        let intro = ExportConfig::default();
+        let picture = ExportConfig { kind: ExportType::ExecutableGraphics, ..ExportConfig::default() };
+        let dir = Request { dir: Some(folder.clone()), ..Request::default() };
+        let audio = |file: &str| Request { audio: Some(file.into()), ..Request::default() };
+        let video = |file: &str| Request { video: Some(file.into()), ..Request::default() };
+        let frames = Some(vec![1]);
+        for (cfg, req, message) in [
+            (&intro, Request::default(), "nothing to write"),
+            (&picture, Request { video: Some("a.mp4".into()), ..dir.clone() }, "executable graphics give one picture"),
+            (&picture, Request { no_audio: true, ..dir.clone() }, "executable graphics give one picture"),
+            (&picture, Request { frames: frames.clone(), ..dir.clone() }, "--export-frames: an intro's frames"),
+            (&intro, Request { no_audio: true, ..audio("a.wav") }, "--no-audio with --audio"),
+            (&intro, Request { no_audio: true, frames: frames.clone(), ..dir.clone() }, "--no-audio with --audio"),
+            (&intro, audio("a.mp3"), "the audio is written as a .wav"),
+            (&intro, Request { frames: frames.clone(), ..audio("a.wav") }, "--export-frames: an intro's frames"),
+            (&intro, Request { frames, dir: dir.dir.clone(), ..video("a.mp4") }, "--export-frames: an intro's frames"),
+            (&intro, Request { dir: dir.dir, ..video("a.avi") }, "a .mp4, .mkv or .mov file"),
+        ] {
+            let e = export(b"<html>", cfg, &req, &|| false).unwrap_err();
+            assert!(e.contains(message), "{req:?}: {e}");
+        }
+        assert!(!folder.exists());
+    }
+
+    #[test]
+    fn a_given_browser_has_to_exist() {
+        let here = std::env::current_exe().unwrap();
+        assert_eq!(find_browser(Some(&here)), Ok(here.clone()));
+        assert!(find_browser(Some(&here.join("nothing"))).unwrap_err().ends_with("no such file"));
+    }
+
+    /// The page's server: the page, the audio it takes, and nothing else.
+    #[test]
+    fn the_server() {
+        let server = Server::start(b"<html>page".to_vec()).unwrap();
+        assert_eq!(http_get(server.port, "/"), Ok("<html>page".into()));
+        assert_eq!(http_get(server.port, "/favicon.ico"), Ok("not found".into()));
+        assert!(server.audio.lock().unwrap().is_none());
+        let mut s = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+        s.write_all(b"POST /audio HTTP/1.1\r\ncontent-length: 4\r\n\r\nRIFF").unwrap();
+        let mut answer = String::new();
+        s.read_to_string(&mut answer).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 200 OK\r\n") && answer.ends_with("\r\n\r\nok"), "{answer}");
+        assert_eq!(server.audio.lock().unwrap().take().unwrap(), b"RIFF");
+    }
+
+    /// A page of a DevTools that isn't a browser: `answer` gives the result (or the whole message,
+    /// with "error" in it) for each method and expression. Events come before every answer.
+    fn fake_page(answer: impl Fn(&str, &str) -> serde_json::Value + Send + 'static) -> cdp::Page {
+        use serde_json::{json, Value};
+        use tungstenite::Message;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let mut ws = tungstenite::accept(listener.accept().unwrap().0).unwrap();
+            while let Ok(Message::Text(t)) = ws.read() {
+                let asked: Value = serde_json::from_str(t.as_str()).unwrap();
+                let mut said = answer(asked["method"].as_str().unwrap(), asked["params"]["expression"].as_str().unwrap_or(""));
+                if said.get("error").is_none() {
+                    said = json!({ "result": said });
+                }
+                said["id"] = asked["id"].clone();
+                for m in [
+                    json!({"method": "Runtime.exceptionThrown", "params": {"exceptionDetails": {"text": "a test's exception"}}}),
+                    json!({"method": "Runtime.consoleAPICalled", "params": {"type": "error", "args": [{"value": "a test's error"}, {"description": "x"}]}}),
+                    said,
+                ] {
+                    if ws.send(Message::text(m.to_string())).is_err() {
+                        return;
+                    }
+                }
+            }
+        });
+        cdp::Page::connect(&format!("ws://127.0.0.1:{port}/devtools/page/1")).unwrap()
+    }
+
+    #[test]
+    fn devtools_answers() {
+        use serde_json::json;
+        let mut page = fake_page(|method, expression| match (method, expression) {
+            ("Runtime.evaluate", "1+1") => json!({"result": {"value": 2}}),
+            ("Runtime.evaluate", "x") => json!({"exceptionDetails": {"text": "Uncaught", "exception": {"description": "ReferenceError: x"}}}),
+            ("Page.captureScreenshot", _) => json!({"data": "UE5H"}),
+            _ => json!({"error": {"message": "no such method"}}),
+        });
+        assert_eq!(page.eval("1+1"), Ok(json!(2)));
+        assert_eq!(page.eval("x"), Err("export: x: ReferenceError: x".into()));
+        assert_eq!(page.screenshot(), Ok(b"PNG".to_vec()));
+        assert_eq!(page.call("Nothing.here", json!({})), Err("DevTools Nothing.here: no such method".into()));
+        assert!(decode_png("*").is_err());
+        assert!(cdp::Page::connect("http://127.0.0.1").is_err_and(|e| e.contains("not a ws:// URL")));
+    }
+
+    /// --export-frames runs every frame up to the last asked for, and writes only those.
+    #[test]
+    fn only_the_frames_asked_for() {
+        use serde_json::json;
+        let dir = std::env::temp_dir().join(format!("manchego_export_frames_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ran = Arc::new(Mutex::new(Vec::new()));
+        let seen = ran.clone();
+        let mut page = fake_page(move |method, expression| {
+            if expression.starts_with("__mx.frame") {
+                seen.lock().unwrap().push(expression.to_string());
+            }
+            match (method, expression) {
+                ("Page.captureScreenshot", _) => json!({"data": "UE5H"}),
+                (_, "__mx.takeErrors()") => json!({"result": {"value": ["a test's page error"]}}),
+                _ => json!({"result": {"value": true}}),
+            }
+        });
+        wait_for(&mut page, "ready", 1).unwrap();
+        export_frames(&mut page, &ExportConfig::default(), &dir, &[1, 3], &|| false).unwrap();
+        assert_eq!(*ran.lock().unwrap(), ["__mx.frame(0)", "__mx.frame(1)", "__mx.frame(2)", "__mx.frame(3)"]);
+        let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        files.sort();
+        assert_eq!(files, ["frame_000001.png", "frame_000003.png"]);
+        // stopped at once: no frame runs
+        export_frames(&mut page, &ExportConfig::default(), &dir, &[5], &|| true).unwrap();
+        assert_eq!(ran.lock().unwrap().len(), 4);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

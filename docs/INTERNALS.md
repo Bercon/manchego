@@ -253,9 +253,17 @@ Dependencies: `brotli` (rust-brotli), `num-bigint` / `num-traits` / `num-integer
 - **The examples** (`tests/examples.rs`): every example built with `--no-search` must give its page in `tests/snapshots/` byte for byte, and its `.cmd` size; so must a short, deterministic search of `minimal`. Short searches with annotations, uniform moves, moves turned off and names kept, and on two more examples, must succeed and never come out bigger. After a change meant to change the output, `MANCHEGO_BLESS=1 cargo test --release --test examples` rewrites the snapshots: check the diff.
 - **The parser** (`src/glsl/parse_tests.rs`): the preprocessor, the tokenizer, the parser and the resolver, as tables of source and print or error.
 - **The passes** (`src/glsl/pass_tests.rs`): `dce`, `simplify`, `inline`, `reuse` and the greedy passes' rewrites one rule at a time, as tables of statements and result. `PROBE_IN=cases.txt PROBE_PASSES=dce,simplify cargo test --lib probe_cases -- --nocapture` prints rows for new cases (`parse_tests::probe` and `wgsl::tests::probe` do the same for the parsers); check each before adding it.
+- **The program** (`tests/cli.rs`): the command line run on copies of `minimal`: what it refuses, the files each kind of build writes and takes away, `--clean`, checkpoints and `--resume`.
+- **The export** (`src/export/mod.rs`): its checks, its server and the frames it writes, against a DevTools that isn't a browser. Starting a browser, the video and the audio are not tested.
 - Unit tests next to the code: the search state, the page, the stripper, annotations, the project file, types, compression.
 - **No browser:** the tests compare pages but don't compile their shaders. After a change to the passes or the search's moves, run `tools/shader_check.py` on searched builds.
 
 `cargo clippy --release --all-targets -- -D warnings` must be clean too (CI runs it before the tests). Cargo.toml's `[lints]` adds to the defaults: no `unsafe` code, no leftover `dbg!` / `todo!`, and the pedantic lints that catch wasted work or dead parameters (redundant clones, needless collects, `&mut` never used mutably, `Result` that can't fail, `self` never used) rather than style. `git config core.hooksPath .githooks`, once per clone, runs it before every push ([.githooks/pre-push](../.githooks/pre-push)); `git push --no-verify` skips it.
+
+Coverage of all of it, in about 14 minutes on 32 threads ([cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov)):
+```
+RUSTC_BOOTSTRAP=1 cargo llvm-cov --release
+```
+`--lib --test cli` after it leaves out the example builds. In PowerShell, set `$env:RUSTC_BOOTSTRAP=1` first, and remove it after. It lets the stable compiler take `coverage(off)`, which the innermost loops of `src/recode/` have (`cfg(coverage_nightly)`, which other builds don't set): a counter in every iteration keeps the compiler from making SIMD of them, and one test then takes minutes instead of seconds. Without it the same command works, but takes hours. Give a new loop of that kind the attribute too.
 
 The WGSL tests (`src/wgsl/tests.rs`) round-trip WGSL, run the passes on small programs and on INCENDIUM, and validate every output with naga, including INCENDIUM templated as its script does and after random search moves. naga doesn't take storage pointer parameters yet (`unrestricted_pointer_parameters`, which browsers have), so that one validation error is allowed.

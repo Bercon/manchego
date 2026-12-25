@@ -49,6 +49,7 @@ impl Held {
 
     /// The bits of the code for these counts, how many symbols in use it has no code for, and how
     /// many codes it has for symbols that aren't.
+    #[cfg_attr(coverage_nightly, coverage(off))]
     fn sum(&self, counts: &[u32]) -> (u32, u32, u32) {
         let (mut sum, mut missing, mut idle) = (self.said, 0, 0);
         for (&n, &l) in counts.iter().zip(&self.lengths) {

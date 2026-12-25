@@ -26,6 +26,7 @@
 //!   log               the build log (data/build.log)
 //!   export            the built page recorded: PNG frames, video, audio
 
+#![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 #![allow(clippy::field_reassign_with_default, clippy::type_complexity)]
 
 /// The program's allocator (main.rs): with the system's, builds at once wait for each other's memory.

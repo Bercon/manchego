@@ -189,6 +189,7 @@ fn repeat(tokens: &mut Vec<(u8, u8)>, symbol: u8, n: usize) {
 }
 
 /// How many repeat symbols a run of `n` takes.
+#[cfg_attr(coverage_nightly, coverage(off))]
 pub fn repeats(symbol: u8, n: usize) -> u32 {
     let bits = if symbol == 16 { 2 } else { 3 };
     let (mut left, mut k) = (n - 3, 1);
