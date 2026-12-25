@@ -2,10 +2,8 @@
 
 use super::codes::{Bits, Care, Code, Tables};
 use super::maps::{clusters, map_form, map_symbols, move_to_front, tidy};
-use super::symbols::{
-    BLOCK, COPY, FIRST_RING, INSERT, command_symbol, copy_code, distance_alphabet, distance_context, insert_code, turned,
-};
-use super::tally::{HEADER, Histogram, Seen, Split, map_key, number_bits, put_number, sent_map, split_bits, switch_counts};
+use super::symbols::{BLOCK, COPY, FIRST_RING, INSERT, copy_code, distance_alphabet, distance_context, insert_code, turned};
+use super::tally::{HEADER, Histogram, Seen, Split, Switches, map_key, number_bits, put_number, sent_map, split_bits};
 use super::{Coding, Copy, Page};
 
 /// The symbols of a coding, counted.
@@ -28,6 +26,13 @@ struct Counted {
     tail: Option<(usize, usize)>,
     used_literal: Vec<bool>,
     used_distance: Vec<bool>,
+}
+
+impl Counted {
+    /// The counts of the commands' and the distances' trees in use.
+    fn told_trees(&self) -> impl Iterator<Item = &[u32]> {
+        self.commands.iter().chain(&self.distances).map(|h| &h.counts[..]).filter(|n| n.iter().any(|&n| n > 0))
+    }
 }
 
 /// What the symbols of a stream cost, in bits.
@@ -73,7 +78,7 @@ impl Meter {
     }
 
     /// Counts the symbols of `c`.
-    fn count(&mut self, page: &Page, c: &Coding) {
+    fn tally(&mut self, page: &Page, c: &Coding) {
         let n = &mut self.counted;
         let alphabet = distance_alphabet(c.postfix, c.direct);
         let sized = |h: &mut Vec<Histogram>, k: usize, size: usize| {
@@ -126,10 +131,9 @@ impl Meter {
             let said = x.said();
             let copy_code = copy_code(said);
             n.extra += COPY[copy_code].1;
-            let (d, _, bits) = x.distance_symbol(c, &ring);
-            let s = command_symbol(insert, copy_code, d == 0);
+            let (s, distance) = x.symbols(c, &ring, insert, copy_code);
             n.commands[command].count(1, s, true);
-            if s >= 128 {
+            if let Some((d, _, bits)) = distance {
                 let t = distance_at.at(x.at) as usize;
                 let sent = n.distance_split.add(t as u8);
                 let ctx = distance_context(said);
@@ -150,6 +154,49 @@ impl Meter {
                 s.types.push(0);
             }
         }
+    }
+
+    /// The bits of `c` that depend on how its copies say their distances: the blocks, the commands and
+    /// the distances with their codes, and all extra bits. None if the distance map has other
+    /// entries in use than `used`, which is left as those of `c`.
+    pub fn told_bits(&mut self, page: &Page, c: &Coding, used: &mut Vec<bool>) -> Option<u32> {
+        self.tally(page, c);
+        if self.counted.used_distance != *used {
+            let was = std::mem::replace(used, self.counted.used_distance.clone());
+            if !was.is_empty() {
+                *used = was;
+                return None;
+            }
+        }
+        let (n, tables, care) = (&self.counted, &mut self.tables, self.care);
+        let splits: u32 = [&n.command_split, &n.distance_split].iter().map(|s| split_bits(tables, s, care)).sum();
+        Some(n.extra + splits + n.told_trees().map(|h| tables.bits(h, h.len(), care)).sum::<u32>())
+    }
+
+    /// The code lengths of the commands' and the distances' trees, as last counted.
+    pub fn told_lengths(&mut self) -> [Vec<Vec<u8>>; 2] {
+        let (n, tables, care) = (&self.counted, &mut self.tables, self.care);
+        [&n.commands, &n.distances].map(|trees| {
+            let lengths = |h: &Histogram| tables.code(&h.counts, h.counts.len(), care).0.lengths;
+            trees.iter().map(lengths).collect()
+        })
+    }
+
+    /// Chooses the codes `told_bits` needs for these, all at once.
+    pub fn know_told(&mut self, page: &Page, all: &[Coding]) {
+        let mut counts = Vec::new();
+        for c in all {
+            self.tally(page, c);
+            counts.extend(self.counted.told_trees().map(<[u32]>::to_vec));
+        }
+        self.tables.know(counts.iter().map(|n| (&n[..], n.len())));
+    }
+
+    /// Counts the symbols of `c` as they are sent.
+    fn count(&mut self, page: &Page, c: &Coding) {
+        self.tally(page, c);
+        let n = &mut self.counted;
+        let alphabet = distance_alphabet(c.postfix, c.direct);
         sent_map(&c.literal_map, &n.literal_split.types, 64, &n.used_literal, &mut n.literal_trees, &mut n.literal_map);
         sent_map(&c.distance_map, &n.distance_split.types, 4, &n.used_distance, &mut n.distance_trees, &mut n.distance_map);
         if self.care == Care::Best {
@@ -215,10 +262,9 @@ impl Meter {
             let Some(x) = to else { break };
             let said = x.said();
             let (insert, copy) = (insert_code(x.at - pos), copy_code(said));
-            let (d, _, bits) = x.distance_symbol(c, &ring);
-            let s = command_symbol(insert, copy, d == 0);
+            let (s, distance) = x.symbols(c, &ring, insert, copy);
             let mut parts = (u32::from(commands[at[1].at(pos) as usize][s]), 0, INSERT[insert].1 + COPY[copy].1);
-            if s >= 128 {
+            if let Some((d, _, bits)) = distance {
                 let cluster = c.distance_map[at[2].at(x.at) as usize * 4 + distance_context(said)];
                 parts.1 = u32::from(distances[cluster as usize][d]);
                 parts.2 += bits;
@@ -244,43 +290,42 @@ impl Meter {
         out.put(nibbles - 4, 2);
         out.put(len as u64 - 1, nibbles as u32 * 4);
         // the block types
-        struct Switches {
-            types: Vec<usize>,
-            lengths: Vec<usize>,
-            codes: Option<(Code, Code)>,
+        struct Sent {
+            /// with the codes of the types and the lengths
+            switches: Option<(Switches, Code, Code)>,
             left: u32,
             k: usize,
         }
         let tables = &mut self.tables;
-        let mut switches = [&n.literal_split, &n.command_split, &n.distance_split].map(|s| {
-            let (types, lengths, _) = s.symbols();
+        let mut sent = [&n.literal_split, &n.command_split, &n.distance_split].map(|s| {
             let many = s.types.len();
             put_number(&mut out, many);
-            let mut codes = None;
+            let mut switches = None;
             let left = s.blocks.first().map_or(0, |b| b.1);
             if many > 1 {
-                let (t, l) = switch_counts(&types, &lengths, many);
-                let t = tables.code(&t, many + 2, care).0;
-                let l = tables.code(&l, 26, care).0;
+                let x = s.switches(tables, care);
+                let t = tables.code(&x.type_counts, many + 2, care).0;
+                let l = tables.code(&x.length_counts, 26, care).0;
                 t.write(&mut out);
                 l.write(&mut out);
-                l.put(&mut out, lengths[0]);
-                out.put(u64::from(left - BLOCK[lengths[0]].0), BLOCK[lengths[0]].1);
-                codes = Some((t, l));
+                l.put(&mut out, x.lengths[0]);
+                let (first, bits) = BLOCK[x.lengths[0]];
+                out.put(u64::from(left - first), bits);
+                switches = Some((x, t, l));
             }
-            Switches { types, lengths, codes, left, k: 0 }
+            Sent { switches, left, k: 0 }
         });
         let splits = [&n.literal_split, &n.command_split, &n.distance_split];
         // before a symbol of a stream: its block's switch where one ends; its type as sent
         let mut next = |out: &mut Bits, which: usize| -> usize {
-            let s = &mut switches[which];
+            let s = &mut sent[which];
             if s.left == 0 {
                 s.k += 1;
-                s.left = splits[which].blocks[s.k].1;
-                let (t, l) = s.codes.as_ref().unwrap();
-                t.put(out, s.types[s.k]);
-                l.put(out, s.lengths[s.k]);
-                let (first, bits) = BLOCK[s.lengths[s.k]];
+                let (x, t, l) = s.switches.as_ref().unwrap();
+                s.left = if s.k + 1 == x.lengths.len() { x.said } else { splits[which].blocks[s.k].1 };
+                t.put(out, x.types[s.k - 1]);
+                l.put(out, x.lengths[s.k]);
+                let (first, bits) = BLOCK[x.lengths[s.k]];
                 out.put(u64::from(s.left - first), bits);
             }
             s.left -= 1;
@@ -348,14 +393,11 @@ impl Meter {
                 Some(x) => {
                     let said = x.said();
                     let code = copy_code(said);
-                    let d = x.distance_symbol(c, &ring);
-                    let s = command_symbol(insert, code, d.0 == 0);
+                    let (s, d) = x.symbols(c, &ring, insert, code);
                     commands[t].put(&mut out, s);
                     out.put(insert_extra.0, insert_extra.1);
                     out.put(u64::from(said - COPY[code].0), COPY[code].1);
-                    if s >= 128 {
-                        distance = Some((d, distance_context(said)));
-                    }
+                    distance = d.map(|d| (d, distance_context(said)));
                     ring = turned(&ring, x.distance);
                 }
             }

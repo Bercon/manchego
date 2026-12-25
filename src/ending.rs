@@ -85,7 +85,7 @@ fn with_word(from: &Coding, at: usize, (text, word, _): &(String, Word, usize)) 
             c.copies.push(Copy { len: at - last.at, ..last });
         }
     }
-    c.copies.push(Copy { at, len: text.len() as u32, distance: 0, word: *word });
+    c.copies.push(Copy { at, len: text.len() as u32, distance: 0, word: *word, name: 0 });
     // (what is left of the page may be shorter)
     let end = at + text.len() as u32;
     for blocks in [&mut c.literal_blocks, &mut c.command_blocks, &mut c.distance_blocks] {

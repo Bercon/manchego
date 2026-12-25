@@ -197,6 +197,30 @@ pub fn distance_symbol(d: u32, ring: &[u32; 4], postfix: u32, direct: u32) -> (u
     long_distance_symbol(d, postfix, direct)
 }
 
+/// `Copy::name` of a distance said by its own symbol, though one for the last distances names it.
+pub const FAR: u8 = 17;
+
+/// `distance_symbol` with the symbol of a name (`Copy::name`) if that stands for the distance there. The
+/// last one is always symbol 0: by any other it would count as a new one.
+#[cold]
+pub fn named_distance(d: u32, name: u8, ring: &[u32; 4], postfix: u32, direct: u32) -> (usize, u32, u32) {
+    if d != ring[0] {
+        if name == FAR {
+            return long_distance_symbol(d, postfix, direct);
+        }
+        let symbol = usize::from(name) - 1;
+        let stands = if symbol < 4 {
+            ring[symbol] == d
+        } else {
+            ring[(symbol - 4) / 6].checked_add_signed([-1, 1, -2, 2, -3, 3][(symbol - 4) % 6]) == Some(d)
+        };
+        if stands {
+            return (symbol, 0, 0);
+        }
+    }
+    distance_symbol(d, ring, postfix, direct)
+}
+
 pub fn long_distance_symbol(d: u32, postfix: u32, direct: u32) -> (usize, u32, u32) {
     if d <= direct {
         return (15 + d as usize, 0, 0);

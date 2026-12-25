@@ -5,9 +5,7 @@ use super::finest::Reach;
 use super::held::{Codes, Fit, Held};
 use super::maps::{clusters, map_form};
 use super::parse::{Offers, View, Window};
-use super::symbols::{
-    COPY, FIRST_RING, INSERT, command_symbol, context_at, copy_code, distance_alphabet, distance_context, insert_code, turned,
-};
+use super::symbols::{COPY, FIRST_RING, INSERT, context_at, copy_code, distance_alphabet, distance_context, insert_code, turned};
 use super::tally::{HEADER, Histogram, MARKS, Seen, Split, map_key, number_bits, sent_map, split_bits};
 use super::{Care, Coding, Copy, Page};
 
@@ -231,18 +229,17 @@ fn command_uses(
     let insert = insert_code(x.at - pos);
     let said = x.said();
     let copy = copy_code(said);
-    let (d, _, bits) = x.distance_symbol(c, ring);
-    let s = command_symbol(insert, copy, d == 0);
+    let (s, distance) = x.symbols(c, ring, insert, copy);
     *extra += sign * (INSERT[insert].1 + COPY[copy].1) as i32;
     let block = places.command_block(pos);
     each(Use { kind: 1, tree: c.command_blocks[block as usize].1, block, symbol: s as u16, entry: 0, more });
-    if s >= 128 {
+    if let Some((d, _, bits)) = distance {
         *extra += sign * bits as i32;
         let block = places.distance_block(x.at);
         let entry = c.distance_blocks[block as usize].1 as usize * 4 + distance_context(said);
         each(Use { kind: 2, tree: c.distance_map[entry], block, symbol: d as u16, entry: entry as u16, more });
     }
-    if x.distance != 0 && d != 0 { [x.distance, ring[0], ring[1], ring[2]] } else { *ring }
+    turned(ring, x.distance)
 }
 
 fn literal_uses(places: &Places, data: &[u8], from: u32, to: u32, more: bool, uses: &mut Vec<Use>) {

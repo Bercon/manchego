@@ -15,6 +15,7 @@
 //!   state       a `Coding` with its symbols counted: what a change of the parse costs
 //!   parse       the cheapest parse of a window of the page at given costs
 //!   search      the changes
+//!   ways        the ways a command may say its copy, chosen for the codes
 //!   follow      the coding of a page made into that of a page a little different
 //!
 //! Only for our streams: a 16-bit window, the empty metadata block, then one compressed metablock,
@@ -33,16 +34,18 @@ mod search;
 mod state;
 mod symbols;
 mod tally;
+mod ways;
 
 pub use codes::Care;
 pub use follow::{Coded, Follower};
 pub use meter::Meter;
 pub use read::read;
 pub use search::{Effort, another, improve};
+pub use ways::settle;
 
 use dictionary::word_bits;
 pub use dictionary::word_bytes;
-use symbols::{contexts, distance_symbol, long_distance_symbol};
+use symbols::{command_symbol, contexts, distance_symbol, long_distance_symbol, named_distance};
 
 /// The longest page: distances reach all of it.
 pub const LONGEST: usize = (1 << 16) - 16;
@@ -90,6 +93,10 @@ pub struct Copy {
     /// 0: `word`
     pub distance: u32,
     pub word: Word,
+    /// the symbol its distance is said by, where more than one names it: one more than the symbol of those for
+    /// the last distances, or `FAR` for its own. 0, or one that doesn't name it there: the first
+    /// that does, and the last distance by the command if it can be
+    pub name: u8,
 }
 
 impl Copy {
@@ -107,9 +114,19 @@ impl Copy {
     fn distance_symbol(&self, c: &Coding, ring: &[u32; 4]) -> (usize, u32, u32) {
         if self.distance == 0 {
             long_distance_symbol(self.at + 1 + self.word.id, c.postfix, c.direct)
+        } else if self.name > 1 {
+            named_distance(self.distance, self.name, ring, c.postfix, c.direct)
         } else {
             distance_symbol(self.distance, ring, c.postfix, c.direct)
         }
+    }
+    /// The symbol of its command, by the codes of its two lengths, and what `distance_symbol` gives if
+    /// the command doesn't say that it is the last distance.
+    #[inline]
+    fn symbols(&self, c: &Coding, ring: &[u32; 4], insert: usize, copy: usize) -> (usize, Option<(usize, u32, u32)>) {
+        let distance = self.distance_symbol(c, ring);
+        let s = command_symbol(insert, copy, distance.0 == 0 && self.name != 1);
+        (s, (s >= 128).then_some(distance))
     }
 }
 
@@ -290,6 +307,75 @@ mod tests {
         let again = read(&stream, data).unwrap();
         assert!(m.stream(&page, &again) == stream);
     }
+
+    /// Random blocks of 2 to 5 types in all three streams: decoded, read back, written the same again,
+    /// and the block types' part no bigger than with the next type always as symbol 1 and the last
+    /// block's own length.
+    #[test]
+    fn blocks_of_any_types_are_the_same_page() {
+        let pages = compress::test_pages();
+        let data = pages.iter().min_by_key(|p| p.len()).unwrap();
+        let page = Page::new(data);
+        let from = read(&compress::stream(data, Mode::Generic, 0), data).unwrap();
+        let mut rand = crate::rng::Rng::new(11);
+        let mut m = Meter::with(Care::Close);
+        for turn in 0..200 {
+            let mut c = from.clone();
+            for which in 0..3 {
+                let types = 2 + rand.below(4);
+                for _ in 1..types {
+                    c.add_type(which, 0);
+                }
+                let (_, blocks) = c.blocks_mut(which);
+                let mut at: Vec<u32> = (0..1 + rand.below(14)).map(|_| 1 + rand.below(data.len() - 1) as u32).collect();
+                at.sort_unstable();
+                at.dedup();
+                // often two that take turns
+                let few = if rand.below(2) == 0 { 2 } else { types };
+                blocks.extend(at.into_iter().map(|p| (p, rand.below(few) as u8)));
+            }
+            let stream = m.stream(&page, &c);
+            assert_eq!(stream.len(), m.bits(&page, &c).div_ceil(8) as usize, "turn {turn}");
+            assert!(decoded(&stream) == *data, "turn {turn}");
+            let again = read(&stream, data).unwrap();
+            assert!(again.copies == c.copies && m.stream(&page, &again) == stream, "turn {turn}");
+        }
+    }
+
+    /// Copies said by random symbols of those that name their distance: the same page, read back as
+    /// said, the changes' bits those of the whole count; `settle` makes none bigger.
+    #[test]
+    fn distances_by_any_name_are_the_same_page() {
+        let pages = compress::test_pages();
+        let mut rand = crate::rng::Rng::new(13);
+        for data in [&pages[0], pages.iter().min_by_key(|p| p.len()).unwrap()] {
+            let page = Page::new(data);
+            let from = read(&compress::stream(data, Mode::Generic, 0), data).unwrap();
+            let mut m = Meter::with(Care::Close);
+            for _ in 0..20 {
+                let mut c = from.clone();
+                let (mut ring, mut pos) = (symbols::FIRST_RING, 0);
+                for k in 0..c.copies.len() {
+                    let x = c.copies[k];
+                    let ways = ways::ways(&c, &x, &ring, x.at - pos);
+                    c.copies[k].name = ways[rand.below(ways.len())].name;
+                    (ring, pos) = (symbols::turned(&ring, x.distance), x.end());
+                }
+                let stream = m.stream(&page, &c);
+                assert_eq!(stream.len(), m.bits(&page, &c).div_ceil(8) as usize);
+                assert!(decoded(&stream) == *data);
+                let again = read(&stream, data).unwrap();
+                assert!(again.copies == c.copies && c.copies.iter().any(|x| x.name != 0));
+                assert!(m.stream(&page, &again) == stream);
+            }
+            let mut c = from.clone();
+            let mut best = Meter::best();
+            settle(&page, &mut c, &mut best);
+            assert!(best.bits(&page, &c) <= best.bits(&page, &from));
+            assert!(c.fits(&page) && decoded(&best.stream(&page, &c)) == *data);
+        }
+    }
+
     /// Edits like the search's, each followed from the last page's coding: the stream is the new
     /// page's, and its bits are those of the whole count.
     #[test]

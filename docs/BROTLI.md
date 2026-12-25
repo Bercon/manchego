@@ -28,7 +28,14 @@ encoder, and quality 11 makes them one after another, each from an estimate of t
      2,000 steps to make up for it. Otherwise their number would stay what the encoder chose.
 3. **Writes** the stream, each code's lengths and their description chosen together by a shortest path
    (`finest`), the context maps' free entries and code numbers for the smallest maps (`maps`), and decodes it to
-   check that it is the page.
+   check that it is the page. Where the format has several ways to say the same thing, it takes the ones that
+   leave the smallest codes:
+   - *Distances.* One of the last four distances, or one near the last two, has a short symbol, and often a second
+     one or the distance's own; and the last distance is said by the command or by symbol 0. `ways` changes
+     these a copy or a group of copies at a time, as long as the stream gets smaller.
+   - *Block types.* The type before the last and the next after the last have symbols of their own beside each
+     type's (`tally`). Two types that take turns then need one symbol, which takes no bits.
+   - *The last block's length* may be any that isn't less than it is, so it takes another block's symbol if that is smaller.
 
 It takes a few seconds at the end of a build. Any Brotli decoder reads the stream.
 

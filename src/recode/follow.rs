@@ -583,7 +583,7 @@ impl Coded {
                 }
             };
             if len2 >= 2 {
-                copies.push(Copy { at, len: len2, distance: d, word: Word::default() });
+                copies.push(Copy { at, len: len2, distance: d, ..*c });
                 origin.push(number as u32);
             }
             if len2 < len {

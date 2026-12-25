@@ -284,7 +284,7 @@ fn recode(args: &[String]) {
     let (mut from, mut keep) = (None, None);
     while let Some(a) = it.next() {
         if let "--from" | "--keep" = a.as_str() {
-            let dir = it.next().map(std::path::PathBuf::from).unwrap_or_else(|| fail(&format!("recode: {a} DIR")));
+            let dir = it.next().map_or_else(|| fail(&format!("recode: {a} DIR")), std::path::PathBuf::from);
             *if a == "--from" { &mut from } else { &mut keep } = Some(dir);
             continue;
         }
@@ -311,7 +311,8 @@ fn recode(args: &[String]) {
         let exact = i64::from(m.bits(&page, &coding));
         let again = m.stream(&page, &coding);
         let t = std::time::Instant::now();
-        let better = recode::improve(&page, std::slice::from_ref(&coding), effort);
+        let mut better = recode::improve(&page, std::slice::from_ref(&coding), effort);
+        recode::settle(&page, &mut better, &mut m);
         let secs = t.elapsed().as_secs_f64();
         let last = m.stream(&page, &better);
         if let Some(dir) = &keep {

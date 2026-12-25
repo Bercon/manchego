@@ -271,7 +271,7 @@ impl Moves<'_> {
                     return false;
                 }
                 let len = if self.rand.below(2) == 0 { most.min(x.len) } else { most };
-                place(copies, Copy { at: x.at, len, distance: d, word: Word::default() }, Some(i), e);
+                place(copies, Copy { at: x.at, len, distance: d, word: Word::default(), name: 0 }, Some(i), e);
             }
             // the end earlier: the next copy starts earlier if it can, else literals
             6..=8 => {
@@ -322,7 +322,7 @@ impl Moves<'_> {
                 let words = &self.matches.words[p];
                 if !words.is_empty() && self.rand.below(4) == 0 {
                     let (len, word) = words[self.rand.below(words.len())];
-                    place(copies, Copy { at: p as u32, len, distance: 0, word }, None, e);
+                    place(copies, Copy { at: p as u32, len, distance: 0, word, name: 0 }, None, e);
                     return true;
                 }
                 let k = copies.partition_point(|y| y.at < p as u32);
@@ -342,7 +342,7 @@ impl Moves<'_> {
                     1 if to_next >= 2 => most.min(to_next),
                     _ => most,
                 };
-                place(copies, Copy { at: p as u32, len, distance: d, word: Word::default() }, None, e);
+                place(copies, Copy { at: p as u32, len, distance: d, word: Word::default(), name: 0 }, None, e);
             }
         }
         true

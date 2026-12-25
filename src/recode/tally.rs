@@ -93,39 +93,95 @@ impl Split {
         self.blocks.push((k as u8, n));
         k
     }
-    /// The block type symbols, the length symbols and the extra bits of the lengths.
-    pub fn symbols(&self) -> (Vec<usize>, Vec<usize>, u32) {
-        let (mut last, mut before) = (1usize, 0usize);
-        let mut types = Vec::with_capacity(self.blocks.len());
-        for &(t, _) in &self.blocks {
-            let t = t as usize;
-            types.push(if t == last + 1 {
-                1
-            } else if t == before {
-                0
-            } else {
-                t + 2
-            });
-            (before, last) = (last, t);
+    /// Per block after the first, the symbols that name its type: the type before the last, the
+    /// next after the last (0 after the highest), the type itself.
+    fn names(&self) -> impl Iterator<Item = [Option<usize>; 3]> {
+        let many = self.types.len();
+        (1..self.blocks.len()).map(move |k| {
+            let (t, last) = (usize::from(self.blocks[k].0), usize::from(self.blocks[k - 1].0));
+            let before = if k < 2 { 1 } else { usize::from(self.blocks[k - 2].0) };
+            [(t == before).then_some(0), (t == (last + 1) % many).then_some(1), Some(t + 2)]
+        })
+    }
+
+    /// The type symbols where the next type is always 1, and the one before the last otherwise 0.
+    fn plain_types(&self) -> Vec<usize> {
+        // (type 0 after the highest by that isn't)
+        self.names().map(|n| if n[2] == Some(2) { n[0].or(n[2]) } else { n[1].or(n[0]).or(n[2]) }.unwrap()).collect()
+    }
+
+    /// The type symbols where each in turn is the one that names the most blocks left.
+    fn few_types(&self) -> Vec<usize> {
+        let names: Vec<[Option<usize>; 3]> = self.names().collect();
+        let mut out = vec![usize::MAX; names.len()];
+        while out.contains(&usize::MAX) {
+            let mut fits = [0u32; 258];
+            for (n, _) in names.iter().zip(&out).filter(|x| *x.1 == usize::MAX) {
+                n.iter().flatten().for_each(|&s| fits[s] += 1);
+            }
+            let most = (0..fits.len()).max_by_key(|&s| (fits[s], std::cmp::Reverse(s))).unwrap();
+            for (n, o) in names.iter().zip(&mut out).filter(|x| *x.1 == usize::MAX) {
+                if n.contains(&Some(most)) {
+                    *o = most;
+                }
+            }
         }
-        let lengths: Vec<usize> = self.blocks.iter().map(|b| code_of(&BLOCK, b.1)).collect();
-        let extra = lengths.iter().map(|&c| BLOCK[c].1).sum();
-        (types, lengths, extra)
+        out
+    }
+
+    /// The blocks as sent, of two types or more: the type symbols for the smaller code of two choices,
+    /// and the length symbols, where the last block may say that it is longer than it is.
+    pub fn switches(&self, tables: &mut Tables, care: Care) -> Switches {
+        let many = self.types.len();
+        let mut counted = |types: Vec<usize>| {
+            let mut counts = vec![0u32; many + 2];
+            types.iter().for_each(|&s| counts[s] += 1);
+            (tables.bits(&counts, many + 2, care), types, counts)
+        };
+        let (plain, few) = (self.plain_types(), self.few_types());
+        let mut best = counted(plain);
+        if few != best.1 {
+            let other = counted(few);
+            if other.0 < best.0 {
+                best = other;
+            }
+        }
+        let (type_bits, types, type_counts) = best;
+        let mut lengths: Vec<usize> = self.blocks.iter().map(|b| code_of(&BLOCK, b.1)).collect();
+        let mut length_counts = [0u32; 26];
+        for &s in &lengths {
+            length_counts[s] += 1;
+        }
+        // nothing is left to count when the page ends, so the last block's length may be any that isn't
+        // less: the first of a longer code that another block has
+        let (last, mut said) = (lengths[lengths.len() - 1], self.blocks[self.blocks.len() - 1].1);
+        let mut length_bits = tables.bits(&length_counts, 26, care) + BLOCK[last].1;
+        let rest: u32 = lengths[..lengths.len() - 1].iter().map(|&s| BLOCK[s].1).sum();
+        let own = length_counts;
+        for s in (last + 1..26).filter(|&s| own[s] > 0) {
+            let mut counts = own;
+            counts[last] -= 1;
+            counts[s] += 1;
+            let bits = tables.bits(&counts, 26, care) + BLOCK[s].1;
+            if bits < length_bits {
+                (length_bits, length_counts, said) = (bits, counts, BLOCK[s].0);
+                *lengths.last_mut().unwrap() = s;
+            }
+        }
+        Switches { bits: type_bits + length_bits + rest, types, lengths, type_counts, length_counts, said }
     }
 }
 
-/// How often each symbol of `Split::symbols` is sent, for `many` types.
-pub fn switch_counts(types: &[usize], lengths: &[usize], many: usize) -> (Vec<u32>, [u32; 26]) {
-    let mut t = vec![0u32; many + 2];
-    let mut l = [0u32; 26];
-    // the first block's type isn't sent
-    for &x in &types[1..] {
-        t[x] += 1;
-    }
-    for &x in lengths {
-        l[x] += 1;
-    }
-    (t, l)
+/// The blocks of one symbol stream in symbols, and the two codes' bits with them and their extra bits.
+pub struct Switches {
+    /// the first block's type isn't sent: these are the others'
+    pub types: Vec<usize>,
+    pub lengths: Vec<usize>,
+    pub type_counts: Vec<u32>,
+    pub length_counts: [u32; 26],
+    /// how many symbols the last block says it has
+    pub said: u32,
+    pub bits: u32,
 }
 
 /// The bits of a number of types or trees (1 to 256).
@@ -180,13 +236,7 @@ pub fn map_key(map: &[u8], trees: usize, care: Care) -> u64 {
 
 pub fn split_bits(tables: &mut Tables, s: &Split, care: Care) -> u32 {
     let n = s.types.len();
-    let mut bits = number_bits(n);
-    if n > 1 {
-        let (types, lengths, extra) = s.symbols();
-        let (t, l) = switch_counts(&types, &lengths, n);
-        bits += tables.bits(&t, n + 2, care) + tables.bits(&l, 26, care) + extra;
-    }
-    bits
+    number_bits(n) + if n > 1 { s.switches(tables, care).bits } else { 0 }
 }
 
 /// The map as sent: an unused context takes the cluster before it, and the clusters are numbered
@@ -219,3 +269,67 @@ pub fn sent_map(map: &[u8], types: &[u8], per: usize, used: &[bool], trees: &mut
 /// The bits before the block types: the window and the empty metadata block (a byte), and the
 /// metablock's header (ISLAST, ISLASTEMPTY, MNIBBLES, MLEN of a page of 64 KB or less).
 pub const HEADER: u32 = 8 + 1 + 1 + 2 + 16;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rng::Rng;
+
+    /// The blocks a decoder makes of the switches: the types, and the last one as long as it is or longer.
+    #[test]
+    fn switches_say_the_blocks_in_no_more_bits() {
+        let mut rand = Rng::new(17);
+        let mut tables = Tables::default();
+        let mut smaller = 0;
+        for turn in 0..20_000 {
+            let (types, n) = (2 + rand.below(4), 2 + rand.below(12));
+            let mut s = Split::default();
+            for _ in 0..n {
+                s.add_many(rand.below(types) as u8, 1 + (rand.below(40) * rand.below(60)) as u32);
+            }
+            let many = s.types.len();
+            if many < 2 {
+                continue;
+            }
+            let x = s.switches(&mut tables, Care::Quick);
+            let (mut last, mut before) = (0, 1);
+            for (k, &(t, n)) in s.blocks.iter().enumerate() {
+                if k > 0 {
+                    let t = match x.types[k - 1] {
+                        0 => before,
+                        1 => (last + 1) % many,
+                        s => s - 2,
+                    };
+                    (before, last) = (last, t);
+                }
+                assert_eq!(last, usize::from(t), "turn {turn}");
+                let said = if k + 1 == s.blocks.len() { x.said } else { n };
+                let (first, bits) = BLOCK[x.lengths[k]];
+                assert!(said >= n && said >= first && said - first < 1 << bits, "turn {turn}");
+            }
+            // the next type always 1, else the one before the last 0; the length as it is
+            let (mut t, mut l) = (vec![0; many + 2], [0; 26]);
+            let (mut last, mut before, mut extra) = (0, 1, 0);
+            for (k, &(to, n)) in s.blocks.iter().enumerate() {
+                let to = usize::from(to);
+                if k > 0 {
+                    t[if to == last + 1 {
+                        1
+                    } else if to == before {
+                        0
+                    } else {
+                        to + 2
+                    }] += 1;
+                    (before, last) = (last, to);
+                }
+                let code = code_of(&BLOCK, n);
+                l[code] += 1;
+                extra += BLOCK[code].1;
+            }
+            let plain = tables.bits(&t, many + 2, Care::Quick) + tables.bits(&l, 26, Care::Quick) + extra;
+            smaller += i32::from(x.bits < plain);
+            assert!(x.bits <= plain, "turn {turn}: {} and {plain}, {:?}", x.bits, s.blocks);
+        }
+        assert!(smaller > 5_000);
+    }
+}

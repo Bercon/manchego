@@ -492,11 +492,10 @@ impl Window {
             if let Some(x) = after {
                 let ring = if s == 0 { *ring } else { turned(&rings[way[s] as usize >> 16], way[s] & 0xffff) };
                 let said = x.said();
-                let (d, _, _) = x.distance_symbol(c, &ring);
                 let insert = insert_code((n - s) as u32);
-                let symbol = command_symbol(insert, copy_code(said), d == 0);
+                let (symbol, distance) = x.symbols(c, &ring, insert, copy_code(said));
                 all += costs.commands[kind_at(s)][symbol] + INSERT[insert].1 * 16;
-                if symbol >= 128 {
+                if let Some((d, _, _)) = distance {
                     all += distances_at(n)[d].0[distance_context(said)] - distance_extra(d, c.postfix, c.direct) * 16;
                 }
             }
@@ -509,7 +508,7 @@ impl Window {
         while k > 0 {
             let distance = way[k] & 0xffff;
             let word = if distance == 0 { words_to[k] } else { Word::default() };
-            out.push(Copy { at: start as u32 + starts[k], len: k as u32 - starts[k], distance, word });
+            out.push(Copy { at: start as u32 + starts[k], len: k as u32 - starts[k], distance, word, name: 0 });
             k = way[k] as usize >> 16;
         }
         out[first..].reverse();

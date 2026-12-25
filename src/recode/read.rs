@@ -3,7 +3,7 @@
 use super::codes::{LENGTH_ORDER, codes, symbol_bits};
 use super::dictionary::word_bytes;
 use super::maps::clusters;
-use super::symbols::{BLOCK, COPY, FIRST_RING, INSERT, context, distance_alphabet, distance_context};
+use super::symbols::{BLOCK, COPY, FAR, FIRST_RING, INSERT, context, copy_code, distance_alphabet, distance_context, insert_code, turned};
 use super::{Blocks, Coding, Copy, Word};
 
 struct Reader<'a> {
@@ -243,7 +243,9 @@ pub fn read(stream: &[u8], data: &[u8]) -> Option<Coding> {
     let distances = some(clusters(&distance_map), alphabet)?;
     let mut blocks: [Blocks; 3] = Default::default();
     let mut copies = Vec::new();
-    let mut ring = FIRST_RING;
+    let plain = Coding { postfix, direct, ..Coding::plain() };
+    // the last distances, and those of the coding
+    let (mut ring, mut last) = (FIRST_RING, FIRST_RING);
     let mut pos = 0usize;
     while pos < data.len() {
         let t = types[1].next(&mut r, pos, &mut blocks[1])?;
@@ -294,7 +296,7 @@ pub fn read(stream: &[u8], data: &[u8]) -> Option<Coding> {
                 return None;
             }
             pos += bytes.len();
-            copies.push(Copy { at, len: bytes.len() as u32, distance: 0, word });
+            copies.push(Copy { at, len: bytes.len() as u32, distance: 0, word, name: 0 });
         } else {
             if d != 0 {
                 ring = [distance, ring[0], ring[1], ring[2]];
@@ -305,7 +307,19 @@ pub fn read(stream: &[u8], data: &[u8]) -> Option<Coding> {
                 }
                 pos += 1;
             }
-            copies.push(Copy { at, len, distance, word: Word::default() });
+            let mut copy = Copy { at, len, distance, word: Word::default(), name: 0 };
+            // by another symbol than the first that names it, if the coding can say that: a stream may have
+            // the last distance as a new one, which makes its last distances others than the coding's
+            let symbols = |x: &Copy| {
+                let (s, distance) = x.symbols(&plain, &last, insert_code(inserted), copy_code(len));
+                (s, distance.map(|x| x.0))
+            };
+            let named = Copy { name: if d < 16 { d as u8 + 1 } else { FAR }, ..copy };
+            if s >= 128 && symbols(&named) != symbols(&copy) && symbols(&named) == (s, Some(d as usize)) {
+                copy = named;
+            }
+            last = turned(&last, distance);
+            copies.push(copy);
         }
     }
     let [mut literal_blocks, command_blocks, mut distance_blocks] = blocks;

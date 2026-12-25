@@ -86,8 +86,9 @@ pub fn compress_page(html: &str, server: Option<Bootstrap>, coding: Option<&reco
         _ => recode::read(&stream, &data),
     };
     let Some(coding) = coding.filter(|_| data.len() <= recode::LONGEST) else { return Ok(stream) };
-    let coding = recode::improve(&page, &[coding], effort);
+    let mut coding = recode::improve(&page, &[coding], effort);
     let mut meter = recode::Meter::best();
+    recode::settle(&page, &mut coding, &mut meter);
     let better = meter.stream(&page, &coding);
     if bootstrap::decode(&better).is_none_or(|v| v != data) {
         return Err("the written file's own encoder (recode) made a stream that isn't the page: a bug".into());
