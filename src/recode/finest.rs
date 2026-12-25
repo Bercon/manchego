@@ -28,7 +28,7 @@ fn header(q: &Said) -> u32 {
 /// The cheapest complete code length code for symbols used `counts` times, those of `fixed` given
 /// (as symbol and bits).
 fn cheapest(counts: &[u32; 18], fixed: &[(usize, u8)]) -> Option<Said> {
-    const BIG: u32 = 1 << 30;
+    const BIG: u32 = 1 << 28;
     const FREE: u8 = 9;
     let mut must = [FREE; 18];
     for &(s, l) in fixed {
@@ -36,44 +36,46 @@ fn cheapest(counts: &[u32; 18], fixed: &[(usize, u8)]) -> Option<Said> {
     }
     let mut best = BIG;
     let mut out = None;
+    // per place in the order and 32nd of the space used the bits << 3 | the length there: of equal ones
+    // the shortest. Past 32 is what doesn't fit, never looked at
+    let mut ways = [[0u32; 64]; 18];
     // how many are skipped: they are unused, and take no bits to say
     for skip in [0usize, 2, 3] {
         if LENGTH_ORDER[..skip].iter().any(|&s| counts[s] > 0 || must[s] % FREE > 0) {
             continue;
         }
-        // per place in the order and 32nd of the space used the bits, and the length before it
         let mut cost = [BIG; 33];
-        let mut way = [[0u8; 33]; 18];
         cost[0] = 0;
         for k in skip..18 {
             let s = LENGTH_ORDER[k];
-            let mut next = [BIG; 33];
+            let mut next = [BIG << 3; 64];
+            let from: &[u32; 32] = cost.first_chunk().unwrap();
             for l in 0..=5u8 {
                 if must[s] != FREE && must[s] != l || l == 0 && counts[s] > 0 {
                     continue;
                 }
                 let bits = LENGTH_CODE[l as usize].0 + counts[s] * u32::from(l);
                 let space = if l == 0 { 0 } else { 32usize >> l };
-                // (once all is used, nothing more is said)
-                for used in 0..32 - space + usize::from(l > 0) {
-                    if cost[used] + bits < next[used + space] {
-                        next[used + space] = cost[used] + bits;
-                        way[k][used + space] = l;
-                    }
+                let to: &mut [u32; 32] = next[space..].first_chunk_mut().unwrap();
+                for (to, from) in to.iter_mut().zip(from) {
+                    *to = (*to).min((from + bits) << 3 | u32::from(l));
                 }
             }
-            if counts[s] == 0 && must[s] % FREE == 0 && cost[32] <= next[32] {
-                next[32] = cost[32];
-                way[k][32] = 0;
+            // (once all is used, nothing more is said)
+            if counts[s] == 0 && must[s] % FREE == 0 {
+                next[32] = next[32].min(cost[32] << 3);
             }
-            cost = next;
+            for (cost, next) in cost.iter_mut().zip(&next) {
+                *cost = next >> 3;
+            }
+            ways[k] = next;
         }
         if cost[32] < best {
             best = cost[32];
             let mut q = [0u8; 18];
             let mut used = 32;
             for k in (skip..18).rev() {
-                let l = way[k][used];
+                let l = (ways[k][used] & 7) as u8;
                 q[LENGTH_ORDER[k]] = l;
                 used -= if l == 0 { 0 } else { 32usize >> l };
             }
@@ -126,86 +128,97 @@ fn zero_runs(z: usize) -> impl Iterator<Item = usize> {
 /// The most symbols a repeat of a length is tried for: three repeat symbols' worth.
 const RUN: usize = 86;
 
+/// A cost for each last length.
+#[derive(Clone, Copy)]
+#[repr(align(64))]
+struct Lasts([f32; 16]);
+
+impl Lasts {
+    const NONE: Lasts = Lasts([f32::INFINITY; 16]);
+    #[inline(always)]
+    fn of(f: impl Fn(usize) -> f32) -> Lasts {
+        let mut out = Lasts::NONE;
+        for (l, x) in out.0.iter_mut().enumerate() {
+            *x = f(l);
+        }
+        out
+    }
+    /// The least of each.
+    #[inline(always)]
+    fn min(self, x: Lasts) -> Lasts {
+        Lasts::of(|l| if x.0[l] < self.0[l] { x.0[l] } else { self.0[l] })
+    }
+    #[inline(always)]
+    fn plus(self, x: f32) -> Lasts {
+        Lasts::of(|l| self.0[l] + x)
+    }
+}
+
 /// The least cost from each place on, by what came before (the last length; said, or repeated by 16
 /// or 17), where the code space has a price.
 struct Bound {
     price: f32,
-    /// per last length and kind, all places
-    rest: Vec<f32>,
-    places: usize,
-}
-
-/// The least of them, a multiple of four.
-fn least(of: &[f32]) -> f32 {
-    let mut out = [f32::INFINITY; 4];
-    for x in of.as_chunks::<4>().0 {
-        for k in 0..4 {
-            out[k] = if x[k] < out[k] { x[k] } else { out[k] };
-        }
-    }
-    out.into_iter().fold(f32::INFINITY, f32::min)
+    /// per place, those of each kind
+    rest: Vec<[Lasts; 3]>,
 }
 
 impl Bound {
     fn new(a: &Alphabet, q: &Said, price: f32) -> Bound {
-        let places = a.stop + 1;
-        let mut rest = vec![f32::INFINITY; 16 * 3 * places];
+        let mut rest = vec![[Lasts::NONE; 3]; a.stop + 1];
         let space: [f32; 16] = std::array::from_fn(|l| price / (1u32 << l) as f32);
-        let lasts: Vec<usize> = (1..=15).filter(|&l| q[l] > 0 || l == 8).collect();
-        // per last length, the cost from each place on where a repeat ends there, and the symbols
-        // up to it are of that length
-        let mut ends = vec![f32::INFINITY; 16 * (places + RUN)];
+        // the bits to say each length, if it may be
+        let says = Lasts::of(|l| if l > 0 && q[l] > 0 { f32::from(q[l]) } else { f32::INFINITY });
+        // per place the cost from there on where a repeat ends there, and the symbols up to it are of
+        // the last length; the least of those of four places from there on, and of sixteen
+        let mut ends = vec![[Lasts::NONE; 3]; a.stop + 1 + RUN + 16];
         for i in (0..=a.stop).rev() {
-            if a.empty[i] {
-                continue;
-            }
-            let end = if i >= a.last { 0.0 } else { f32::INFINITY };
-            let mut said = f32::INFINITY;
-            if i < a.stop {
-                let c = a.counts[i] as f32;
-                for &l in &lasts {
-                    if q[l] > 0 {
-                        said = said.min(f32::from(q[l]) + c * l as f32 + space[l] + rest[(l * 3) * places + i + 1]);
-                    }
-                }
-            }
-            for &p in &lasts {
-                let row = p * 3 * places;
-                let mut x = said.min(end);
-                let mut zeros = f32::INFINITY;
-                if i < a.stop && a.counts[i] == 0 {
-                    if q[0] > 0 {
-                        x = x.min(f32::from(q[0]) + rest[row + i + 1]);
-                    }
-                    if q[17] > 0 && a.zeros[i] >= 3 {
-                        for n in zero_runs(a.zeros[i]) {
-                            zeros = zeros.min((repeats(17, n) * (u32::from(q[17]) + 3)) as f32 + rest[row + 2 * places + i + n]);
+            if !a.empty[i] {
+                let end = if i >= a.last { 0.0 } else { f32::INFINITY };
+                let mut x = Lasts([end; 16]);
+                let mut zeros = Lasts::NONE;
+                if i < a.stop {
+                    let c = a.counts[i] as f32;
+                    let next = rest[i + 1][0];
+                    let said = Lasts::of(|l| says.0[l] + c * l as f32 + space[l] + next.0[l]);
+                    x = x.min(Lasts([said.0.into_iter().fold(f32::INFINITY, f32::min); 16]));
+                    if a.counts[i] == 0 {
+                        if q[0] > 0 {
+                            x = x.min(next.plus(f32::from(q[0])));
+                        }
+                        if q[17] > 0 && a.zeros[i] >= 3 {
+                            for n in zero_runs(a.zeros[i]) {
+                                zeros = zeros.min(rest[i + n][2].plus((repeats(17, n) * (u32::from(q[17]) + 3)) as f32));
+                            }
                         }
                     }
                 }
-                let ends = &mut ends[p * (places + RUN)..][..places + RUN];
-                let each = a.sums[i] as f32 * p as f32 + i as f32 * space[p];
-                let mut same = f32::INFINITY;
+                let (sum, at) = (a.sums[i] as f32, i as f32);
+                let each = Lasts::of(|l| sum * l as f32 + at * space[l]);
+                let mut same = Lasts::NONE;
                 if q[16] > 0 {
                     // as many symbols as one, two and three repeat symbols say
-                    let (near, far, farther) = (least(&ends[i + 3..i + 7]), least(&ends[i + 7..i + 23]), least(&ends[i + 23..i + RUN + 1]));
+                    let near = ends[i + 3][1];
+                    let far = ends[i + 7][2];
+                    let farther = ends[i + 23][2].min(ends[i + 39][2]).min(ends[i + 55][2]).min(ends[i + 71][2]);
                     let one = f32::from(q[16]) + 2.0;
-                    same = (near + one).min(far + 2.0 * one).min(farther + 3.0 * one) - each;
+                    let least = near.plus(one).min(far.plus(2.0 * one)).min(farther.plus(3.0 * one));
+                    same = Lasts::of(|l| least.0[l] - each.0[l]);
                 }
-                rest[row + i] = x.min(zeros).min(same);
-                rest[row + places + i] = x.min(zeros);
-                rest[row + 2 * places + i] = x.min(same);
-                ends[i] = x.min(zeros) + each;
+                let other = x.min(zeros);
+                rest[i] = [other.min(same), other, x.min(same)];
+                ends[i][0] = Lasts::of(|l| other.0[l] + each.0[l]);
             }
+            ends[i][1] = ends[i][0].min(ends[i + 1][0]).min(ends[i + 2][0]).min(ends[i + 3][0]);
+            ends[i][2] = ends[i][1].min(ends[i + 4][1]).min(ends[i + 8][1]).min(ends[i + 12][1]);
         }
-        Bound { price, rest, places }
+        Bound { price, rest }
     }
     /// No code costs less, without the header.
     fn all(&self) -> f32 {
-        self.rest[8 * 3 * self.places] - self.price
+        self.rest[0][0].0[8] - self.price
     }
     fn from(&self, i: usize, last: usize, kind: usize, used: u32) -> f32 {
-        self.rest[(last * 3 + kind) * self.places + i] - self.price * ((FULL - used) as f32 / FULL as f32)
+        self.rest[i][kind].0[last] - self.price * ((FULL - used) as f32 / FULL as f32)
     }
 }
 
