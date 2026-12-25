@@ -259,9 +259,11 @@ Dependencies: `brotli` (rust-brotli), `num-bigint` / `num-traits` / `num-integer
 - Unit tests next to the code: the search state, the page, the stripper, annotations, the project file, types, compression.
 - **No shaders:** the tests compare pages but don't compile their shaders. After a change to the passes or the search's moves, run `tools/shader_check.py` on searched builds.
 
-`cargo clippy --release --all-targets -- -D warnings` must be clean too (CI runs it before the tests). Cargo.toml's `[lints]` adds to the defaults: no `unsafe` code, no leftover `dbg!` / `todo!`, and the pedantic lints that catch wasted work or dead parameters (redundant clones, needless collects, `&mut` never used mutably, `Result` that can't fail, `self` never used) rather than style. `git config core.hooksPath .githooks`, once per clone, runs it before every push ([.githooks/pre-push](../.githooks/pre-push)); `git push --no-verify` skips it.
+`cargo clippy --release --all-targets -- -D warnings` must be clean too (CI runs it before the tests). Cargo.toml's `[lints]` adds to the defaults: no `unsafe` code, no leftover `dbg!` / `todo!`, and the pedantic lints that catch wasted work or dead parameters (redundant clones, needless collects, `&mut` never used mutably, `Result` that can't fail, `self` never used) rather than style. `git config core.hooksPath .githooks`, once per clone, runs it and the format check below before every push ([.githooks/pre-push](../.githooks/pre-push)); `git push --no-verify` skips it.
 
-The code is formatted by hand, without rustfmt: `cargo fmt` would rewrite most files, so don't run it. Lines are up to about 180 characters where that reads better than a break, comments up to 100.
+`cargo fmt` formats the code, in the style [rustfmt.toml](../rustfmt.toml) sets: lines up to 140 characters. It leaves comments' line breaks alone; keep them within 100. CI fails on code that isn't formatted (`cargo fmt --all -- --check`). If that check fails right after `cargo fmt`, run it once more: a comment's alignment can take two passes.
+
+A commit that only formats code goes into [.git-blame-ignore-revs](../.git-blame-ignore-revs), and `git blame` looks past it. GitHub reads the file by itself; a clone needs `git config blame.ignoreRevsFile .git-blame-ignore-revs` once.
 
 Coverage of all of it, in about 14 minutes on 32 threads ([cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov)):
 ```

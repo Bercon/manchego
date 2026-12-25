@@ -1,8 +1,12 @@
 #!/bin/sh
-# CI's clippy command (.github/workflows/build_and_deploy.yml) before every push: any warning fails there.
-# It checks the working tree, not the commits pushed.
+# CI's format and clippy commands (.github/workflows/build_and_deploy.yml) before every push: unformatted
+# code or any warning fails there. It checks the working tree, not the commits pushed.
 # On, once per clone: git config core.hooksPath .githooks
 # Skipped, once: git push --no-verify
+cargo fmt --all -- --check || {
+    echo "pre-push: the code isn't formatted, CI would fail. Nothing was pushed: run cargo fmt and commit (git push --no-verify skips this check)." >&2
+    exit 1
+}
 cargo clippy --release --locked --all-targets -- -D warnings || {
     echo "pre-push: clippy failed, as it would in CI. Nothing was pushed (git push --no-verify skips this check)." >&2
     exit 1

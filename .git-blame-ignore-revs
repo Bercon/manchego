@@ -1,0 +1,5 @@
+# Commits that only format the code: git blame looks past them (GitHub reads this file by itself).
+# On, once per clone: git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# cargo fmt on all of it
+2e6db1ca732c70418328dcff390c55d36d169a4b4c5bd2ce2ca98f8bf911347b
