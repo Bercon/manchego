@@ -216,8 +216,8 @@ impl SearchState {
 
     /// The holes that trade the names `to` and the hole's own so that it gets `to`, and those of locals
     /// not declared that have to take a third one; None where a name among them is fixed or can't be the
-    /// other.
-    fn chain(&self, fixed: &Fixed, hole: usize, to: u32) -> Option<(Vec<u32>, Vec<u32>)> {
+    /// other, or a hole is `not` to be among them.
+    fn chain(&self, fixed: &Fixed, hole: usize, to: u32, not: impl Fn(usize) -> bool) -> Option<(Vec<u32>, Vec<u32>)> {
         let from = self.names[hole];
         if from == to {
             return None;
@@ -226,7 +226,7 @@ impl SearchState {
         let mut k = 0;
         while let Some(&x) = chain.get(k) {
             let other = if self.names[x as usize] == from { to } else { from };
-            if self.holds(fixed, x as usize) || !self.may_have(x as usize, other) {
+            if not(x as usize) || self.holds(fixed, x as usize) || !self.may_have(x as usize, other) {
                 return None;
             }
             for &y in &self.a.conflicts[x as usize] {
@@ -243,7 +243,7 @@ impl SearchState {
     /// changed, where it can't have it.
     pub fn give(&mut self, hole: usize, to: u32) -> bool {
         let fixed = self.fixed_names();
-        let Some((chain, away)) = self.chain(&fixed, hole, to) else { return false };
+        let Some((chain, away)) = self.chain(&fixed, hole, to, |_| false) else { return false };
         let from = self.names[hole];
         for &x in &chain {
             let n = &mut self.names[x as usize];
@@ -273,10 +273,20 @@ impl SearchState {
         names.sort_unstable();
         names.dedup();
         let mut out = Vec::new();
-        for hole in self.holes_of(kind).filter(|&hole| !self.is_gone(hole)) {
-            for &n in &names {
-                // (found from its first hole)
-                if self.chain(&fixed, hole, n).is_some_and(|(c, _)| c.iter().all(|&x| x as usize >= hole || !self.holes_of(kind).contains(&(x as usize)))) {
+        let holes = self.holes_of(kind);
+        // per name the last hole that has one in its way with it
+        let mut near = vec![usize::MAX; names.last().map_or(0, |&n| n as usize + 1)];
+        for hole in holes.clone().filter(|&hole| !self.is_gone(hole) && !self.holds(&fixed, hole)) {
+            for &y in &self.a.conflicts[hole] {
+                if let Some(near) = near.get_mut(self.names[y as usize] as usize) {
+                    *near = hole;
+                }
+            }
+            for &n in names.iter().filter(|&&n| n != self.names[hole]) {
+                // most often it is a chain of one; the others are found from their first hole
+                let alone = near[n as usize] != hole;
+                let may = if alone { self.may_have(hole, n) } else { self.chain(&fixed, hole, n, |x| x < hole && holes.contains(&x)).is_some() };
+                if may {
                     out.push((hole, n));
                 }
             }
