@@ -5,7 +5,7 @@
 //! side effect (effects.rs). Functions, constants and module names are known by name, the last
 //! declaration of a name winning.
 
-use crate::glsl::ast::{children, is_stmt_choice, Id, Lang, Literal, Module, Node};
+use crate::glsl::ast::{children, is_stmt_choice, tree_eq, Id, Lang, Literal, Module, Node};
 use crate::glsl::dec::{shortest_f32, Dec};
 use crate::glsl::effects::{walk, Effects};
 use crate::glsl::print::format_literal;
@@ -327,7 +327,8 @@ impl Pass {
         };
         let mut out: Vec<Id> = Vec::new();
         for &s in &stmts {
-            out.extend(self.stmt(m, s));
+            let new = self.stmt(m, s);
+            out.extend(new.into_iter().filter(|&x| !self.assigns_itself(m, x)));
             if out.last().is_some_and(|&x| terminates(m, x)) {
                 break;
             }
@@ -339,6 +340,11 @@ impl Pass {
         if let Node::Block { stmts, .. } = m.node_mut(b) {
             *stmts = out;
         }
+    }
+
+    /// `x=x;`, what inlining may leave: no effect, where x's index has none.
+    fn assigns_itself(&self, m: &Module, s: Id) -> bool {
+        matches!(m.node(s), &Node::Assign { lhs, op: "=", rhs } if tree_eq(m, lhs, m, rhs, false) && self.pure(m, rhs))
     }
 
     /// A switch body: code after a statement that ends control is dead only up to the next case
