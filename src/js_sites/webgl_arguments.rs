@@ -331,7 +331,7 @@ impl Calls<'_, '_> {
             return;
         }
         let lower = name.to_ascii_lowercase();
-        let first = format!("{}{}", &name[..1].to_ascii_uppercase(), &lower[1..]);
+        let first = format!("{}{}", name[..1].to_ascii_uppercase(), &lower[1..]);
         let all: Vec<String> = [name, &lower, &first].iter().flat_map(|n| ['`', '"', '\''].map(|q| format!("{q}{n}{q}"))).collect();
         self.may_be(a, all.iter().map(String::as_str));
     }

@@ -41,11 +41,27 @@ All of them are valid by construction:
 - **Alternatives:** which one of an expression or of statements to print (`(x*x /*| sq(x) */)`, `/*@ALTERNATIVE*/`).
 - **Comma bodies and swizzle letters:** `xyzw` / `rgba` / `stpq`. WGSL has no comma bodies, and `xyzw` / `rgba`.
 - **Letters:** which ones the shaders' one-letter names use. Two letters trade places everywhere (`opt.letter_moves`).
+- **WebGL arguments:** values that a call takes alike ([below](#webgl-arguments)).
 - **Object keys:** their order in the script's object literals.
 - **Script variables:** their names, [together with the shader's](#the-scripts-names).
 - **WebGL aliases:** the choice of letters, among the most promising ([Page](#5-page)).
 
 [opt.skip_moves](SETTINGS.md#optskip_moves) has the full table of moves and turns each of them off.
+
+#### WebGL arguments
+
+Some arguments of WebGL calls may be others for the same result (`src/js_sites/webgl_arguments.rs`):
+
+- **`bufferData`'s usage**, a hint: 35040, 35044 or 35048, and WebGL 2's six more.
+- **A literal that WebIDL converts to a boolean** (`depthMask`, `colorMask`, `sampleCoverage`, the `transpose` of `uniformMatrix*fv`, `normalized`): `0` or `!1`, `1` or `!0`.
+- **`vertexAttribPointer` with floats:** `normalized` does nothing there, so it may be any number. A stride of 0 is the size of a packed attribute (`8` for two floats).
+- **An extension's name,** which `getExtension` compares without regard to case: as written, `oes_texture_float` or `Oes_texture_float`, in any quotes.
+- **The corners of the triangle that covers the screen:** another that covers it too, its numbers at most 3 and repeating (`1,1,-3,1,1,-3`).
+
+The call has to be on the context: a variable the script sets once, from the one `getContext` for WebGL, and uses only as `g.name` and `with(g)`. With an alias loop of the author's own, or the context passed on, nothing is changed.
+
+The corners need more. The script has one `bufferData`, of a `Float32Array` of six numbers, read by one attribute of two packed floats, and draws only `drawArrays` of three corners. Every vertex shader is a string in the script with one input that does nothing but `gl_Position=p`, and is not put together from parts.
+Nothing may see the winding or the edges (`CULL_FACE`, `gl_FrontFacing`, the polygon extensions), read or change the buffer or the attributes (`bufferSubData`, transform feedback), or use a `#define`. The shaders may read `gl_FragCoord`: the corners all have the same depth.
 
 #### Names from clones
 
@@ -215,7 +231,7 @@ The data is written compactly: tokens as lengths (they cover the text in order),
 | `src/page/` | the page's assembly (`mod`), the page with places for the searched names and code (`template`), JavaScript stripping (`strip`), WebGL aliases (`aliases`) and the browsers' property orders (`orders`) |
 | `src/js.rs`, `src/webgl_constants.rs`, `src/webgpu_constants.rs` | the script minifier (Oxc), the WebGL constant table and the WebGPU flag constants |
 | `src/js_assigned.rs` | which of the script's variables always have a value before they are read, so that their declaration may go |
-| `src/js_sites.rs` | the places in the minified script the search may change: statement runs, operands, commas, literals, object keys |
+| `src/js_sites.rs` | the places in the minified script the search may change: statement runs, operands, commas, literals, object keys; in `js_sites/`, the arguments of WebGL calls that may be others |
 | `src/compress/` | the page's bytes, its costs and the written stream (`mod`); rust-brotli driven directly, byte-identical to the stock writer, and its setting `brotli:` (`encoder`); a per-thread pool of the encoder's tables that skips the clearing the encoder doesn't need (`pool`); the `.cmd`s (`bootstrap`) |
 | `src/recode/` | the written file's own coding: a stream read into its choices (`read`), the symbols a command is sent as (`symbols`), the static dictionary (`dictionary`), its exact size and the stream (`meter`, `tally`, `codes`), the smallest codes with their descriptions (`finest`), codes held while the counts change (`held`), the context maps (`maps`), the cheapest parse of a window (`parse`), the changes that make it smaller (`state`, `search`), and a coding carried over to an edited page (`follow`) |
 | `src/spare.rs` | the spaces and zeros put into the found page |
