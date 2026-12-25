@@ -136,7 +136,7 @@ pub struct PageSources {
     pub tokens: Vec<(String, String)>,
     pub context: String,
     pub markers: Vec<String>,
-    /// CODE_<NAME> of the script part: where the page takes the script
+    /// `CODE_<NAME>` of the script part: where the page takes the script
     pub js_marker: String,
     /// minify the script with Oxc (js.rs) after its DEBUG and DROP blocks are resolved
     pub minify: bool,

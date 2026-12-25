@@ -90,7 +90,7 @@ pub enum Node {
         callee: Id,
         args: Vec<Id>,
     },
-    /// Alternative expressions; options[0] is the active one. hidden: made by the packer (print
+    /// Alternative expressions; `options[0]` is the active one. hidden: made by the packer (print
     /// choices), the pretty print shows only the active one.
     /// Also a statement: a statement ALTERNATIVE, its options Blocks (is_stmt_choice), printed
     /// inline without braces (the names an option declares are its own, and the code around it
@@ -403,7 +403,7 @@ impl Module {
             n => panic!("not a type: {n:?}"),
         }
     }
-    /// The active expression: Choices followed through options[0].
+    /// The active expression: Choices followed through `options[0]`.
     pub fn active(&self, mut id: Id) -> Id {
         while let Node::Choice { options, .. } = self.node(id) {
             id = options[0];
@@ -685,7 +685,7 @@ fn map_children(n: &mut Node, mut f: impl FnMut(Id) -> Id) {
 }
 
 /// Structural equality of two subtrees: every field counts (Choice.hidden too) except the module
-/// declarations' section. resolve_a: follow Choices on the a side through options[0].
+/// declarations' section. resolve_a: follow Choices on the a side through `options[0]`.
 pub fn tree_eq(a: &Module, ai: Id, b: &Module, bi: Id, resolve_a: bool) -> bool {
     let ai = if resolve_a { a.active(ai) } else { ai };
     let (na, nb) = (a.node(ai), b.node(bi));

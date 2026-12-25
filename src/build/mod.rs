@@ -72,13 +72,13 @@ pub struct Output {
     pub templated: Vec<(String, Vec<u8>)>,
     /// data/: the heat map and the source map as text (report::data)
     pub data: Vec<(String, String)>,
-    /// <name>_uncompressed.html: exactly the bytes compressed, so it is what the entry unpacks to
+    /// `<name>_uncompressed.html`: exactly the bytes compressed, so it is what the entry unpacks to
     pub page: Vec<u8>,
     pub debug_page: String,
     /// the shaders parsed and printed only, for checking that the passes keep the output
     pub ref_debug_page: String,
-    /// the intro as shipped: <name>.cmd (the packed page behind the bootstrap), or with no bootstrap
-    /// <name>.html.br (the stream alone, compress::plain_stream)
+    /// the intro as shipped: `<name>.cmd` (the packed page behind the bootstrap), or with no bootstrap
+    /// `<name>.html.br` (the stream alone, compress::plain_stream)
     pub entry: Vec<u8>,
     /// the entry's file name ending: ".cmd" or ".html.br"
     pub entry_ext: &'static str,
@@ -90,7 +90,7 @@ pub struct Output {
     pub history_csv: Option<String>,
     /// the report printed between the pages and the .cmd: shader sizes, the WebGL aliases
     pub report: Vec<String>,
-    /// <name>_report.html: the page pretty printed with its original names and sizes (report/)
+    /// `<name>_report.html`: the page pretty printed with its original names and sizes (report/)
     pub report_page: String,
     /// per region of the page: its label, its code's bytes and how many link to a source file
     pub coverage: Vec<(String, usize, usize)>,

@@ -12,7 +12,7 @@ use crate::page::{PageSources, readable_script};
 pub struct Intro<'a> {
     pub title: &'a str,
     pub src: &'a PageSources,
-    /// the payload: <name>_uncompressed.html, the bytes packed (compress::page_bytes of the page)
+    /// the payload: `<name>_uncompressed.html`, the bytes packed (compress::page_bytes of the page)
     pub page: &'a str,
     /// the shader parts' names and code as in the page (common first)
     pub parts: &'a [String],

@@ -3,10 +3,11 @@
 
 use super::config::Parameters;
 use super::sources::read_text;
+use super::yaml::from_yaml;
 use crate::api::Api;
 use crate::glsl::parse::Result;
 use crate::page::{js_number, shader_define};
-use serde_yaml_ng::Value as Yaml;
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 /// parameters.yaml's constants, and its tokens as each language writes them.
@@ -27,7 +28,7 @@ impl Values {
         if let Some(path) = parameters {
             let text = read_text(path)?;
             if !text.trim().is_empty() {
-                values = serde_yaml_ng::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+                values = from_yaml(&text).map_err(|e| format!("{}: {e}", path.display()))?;
             }
             constants_root = path.parent().unwrap_or(root).to_path_buf();
         }
@@ -38,12 +39,12 @@ impl Values {
         for (name, v) in &values.constants.0 {
             let what = format!("constants.{name}");
             let x = match v {
-                Yaml::Number(n) => n.as_f64().ok_or(format!("{what}: not a number"))?,
-                Yaml::String(e) => {
+                Value::Number(n) => n.as_f64().ok_or(format!("{what}: not a number"))?,
+                Value::String(e) => {
                     named.extend(names_in(e).into_iter().map(String::from));
                     eval(e, &constants).map_err(|e| format!("{what}: {e}"))?
                 }
-                Yaml::Mapping(m) => {
+                Value::Object(m) => {
                     keys(m, &what, &["file", "define"])?;
                     let f = m.get("file").and_then(|f| f.as_str()).ok_or(format!("{what}.file: a path"))?;
                     let d = match m.get("define") {
@@ -94,11 +95,11 @@ impl Values {
 }
 
 /// The keys of a mapping, each one of `allowed`.
-fn keys<'a>(m: &'a serde_yaml_ng::Mapping, what: &str, allowed: &[&str]) -> Result<Vec<&'a str>> {
+fn keys<'a>(m: &'a serde_json::Map<String, Value>, what: &str, allowed: &[&str]) -> Result<Vec<&'a str>> {
     m.keys()
         .map(|k| match k.as_str() {
-            Some(k) if allowed.contains(&k) => Ok(k),
-            _ => Err(format!("{what}: unknown key {} ({})", serde_yaml_ng::to_string(k).unwrap_or_default().trim(), allowed.join(", "))),
+            k if allowed.contains(&k) => Ok(k),
+            _ => Err(format!("{what}: unknown key {} ({})", k, allowed.join(", "))),
         })
         .collect()
 }
@@ -109,12 +110,12 @@ enum TokenValue {
     Text(String),
 }
 
-fn token_value(what: &str, v: &Yaml) -> Result<TokenValue> {
+fn token_value(what: &str, v: &Value) -> Result<TokenValue> {
     let form = || format!("{what}: an expression, {{expr, integer}} or {{text}}");
     Ok(match v {
-        Yaml::Number(n) => TokenValue::Expr(n.to_string(), false),
-        Yaml::String(s) => TokenValue::Expr(s.clone(), false),
-        Yaml::Mapping(m) => match keys(m, what, &["expr", "integer", "text"])?.as_slice() {
+        Value::Number(n) => TokenValue::Expr(n.to_string(), false),
+        Value::String(s) => TokenValue::Expr(s.clone(), false),
+        Value::Object(m) => match keys(m, what, &["expr", "integer", "text"])?.as_slice() {
             ["text"] => TokenValue::Text(m["text"].as_str().ok_or(format!("{what}.text: a string"))?.to_string()),
             ["expr"] | ["expr", "integer"] | ["integer", "expr"] => TokenValue::Expr(
                 m["expr"].as_str().ok_or(format!("{what}.expr: a string"))?.to_string(),

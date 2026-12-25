@@ -1,7 +1,8 @@
 //! The command line's overrides of the project file, typed by manchego.template.yaml.
 
+use super::yaml::from_yaml;
 use crate::glsl::parse::Result;
-use serde_yaml_ng::Value as Yaml;
+use serde_json::Value;
 
 /// manchego.template.yaml: every key of the project file with its default.
 const TEMPLATE: &str = include_str!("../../manchego.template.yaml");
@@ -31,8 +32,8 @@ pub(super) fn uncomment(text: &str) -> String {
 /// number, true or false). A key the template doesn't have is an error, but in the mappings whose
 /// keys the project names (js, shaders, source.names); so is a section without a key, and a path
 /// given twice.
-pub(super) fn apply_overrides(doc: &mut Yaml, overrides: &[(String, String)]) -> Result<()> {
-    let schema: Yaml = serde_yaml_ng::from_str(&uncomment(TEMPLATE)).map_err(|e| format!("manchego.template.yaml: {e}"))?;
+pub(super) fn apply_overrides(doc: &mut Value, overrides: &[(String, String)]) -> Result<()> {
+    let schema: Value = from_yaml(&uncomment(TEMPLATE)).map_err(|e| format!("manchego.template.yaml: {e}"))?;
     for (k, (path, value)) in overrides.iter().enumerate() {
         let what = format!("--{path}");
         if overrides[..k].iter().any(|(p, _)| p == path) {
@@ -47,13 +48,13 @@ pub(super) fn apply_overrides(doc: &mut Yaml, overrides: &[(String, String)]) ->
         for (i, key) in keys.iter().enumerate() {
             let parent = keys[..i].join(".");
             let open = OPEN_MAPS.contains(&parent.as_str());
-            at = match at.and_then(|m| m.as_mapping()) {
+            at = match at.and_then(|m| m.as_object()) {
                 Some(_) if open && i + 1 == keys.len() => Some(&STRING),
                 Some(_) if open => return Err(format!("{what}: '{}' has no settings under it", keys[..=i].join("."))),
                 Some(m) => match m.get(*key) {
                     Some(v) => Some(v),
                     None => {
-                        let list: Vec<&str> = m.keys().filter_map(|k| k.as_str()).collect();
+                        let list: Vec<&str> = m.keys().map(String::as_str).collect();
                         let under = if parent.is_empty() { String::new() } else { format!(" under {parent}") };
                         return Err(format!("{what}: no setting '{key}'{under} (there: {})", list.join(", ")));
                     }
@@ -62,41 +63,41 @@ pub(super) fn apply_overrides(doc: &mut Yaml, overrides: &[(String, String)]) ->
             };
         }
         let typed = match at {
-            Some(Yaml::Mapping(m)) => {
-                let list: Vec<&str> = m.keys().filter_map(|k| k.as_str()).collect();
+            Some(Value::Object(m)) => {
+                let list: Vec<&str> = m.keys().map(String::as_str).collect();
                 return Err(format!(
                     "{what}: a section; give one of its settings ({})",
                     list.iter().map(|k| format!("--{path}.{k}")).collect::<Vec<_>>().join(", ")
                 ));
             }
-            Some(Yaml::Sequence(_)) => {
-                Yaml::Sequence(value.split(',').map(str::trim).filter(|v| !v.is_empty()).map(|v| scalar(v, None)).collect())
+            Some(Value::Array(_)) => {
+                Value::Array(value.split(',').map(str::trim).filter(|v| !v.is_empty()).map(|v| scalar(v, None)).collect())
             }
             node => scalar(value, node),
         };
         let mut m = &mut *doc;
         for key in &keys[..keys.len() - 1] {
-            let Yaml::Mapping(map) = m else { return Err(format!("{what}: the project file's '{key}' is not a section")) };
-            m = map.entry(Yaml::from(*key)).or_insert_with(|| Yaml::Mapping(Default::default()));
+            let Value::Object(map) = m else { return Err(format!("{what}: the project file's '{key}' is not a section")) };
+            m = map.entry(*key).or_insert_with(|| Value::Object(Default::default()));
             if m.is_null() {
-                *m = Yaml::Mapping(Default::default());
+                *m = Value::Object(Default::default());
             }
         }
-        let Yaml::Mapping(map) = m else { return Err(format!("{what}: the project file's '{}' is not a section", keys[keys.len() - 2])) };
-        map.insert(Yaml::from(*keys.last().unwrap()), typed);
+        let Value::Object(map) = m else { return Err(format!("{what}: the project file's '{}' is not a section", keys[keys.len() - 2])) };
+        map.insert(keys.last().unwrap().to_string(), typed);
     }
     Ok(())
 }
 
-static STRING: Yaml = Yaml::String(String::new());
+static STRING: Value = Value::String(String::new());
 
 /// An override's value: a string as typed where the template has a string, else read as YAML.
-fn scalar(value: &str, node: Option<&Yaml>) -> Yaml {
-    if let Some(Yaml::String(_)) = node {
-        return Yaml::String(value.to_string());
+fn scalar(value: &str, node: Option<&Value>) -> Value {
+    if let Some(Value::String(_)) = node {
+        return Value::String(value.to_string());
     }
-    match serde_yaml_ng::from_str::<Yaml>(value) {
-        Ok(v @ (Yaml::Number(_) | Yaml::Bool(_) | Yaml::String(_))) => v,
-        _ => Yaml::String(value.to_string()),
+    match from_yaml::<Value>(value) {
+        Ok(v @ (Value::Number(_) | Value::Bool(_) | Value::String(_))) => v,
+        _ => Value::String(value.to_string()),
     }
 }

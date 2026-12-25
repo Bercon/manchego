@@ -78,7 +78,7 @@ pub fn parse_frames(list: &str, fps: f64) -> Result<Vec<u64>> {
 
 /// The page with the shim in front.
 fn instrument(page: &[u8], cfg: &ExportConfig) -> Vec<u8> {
-    let clock = serde_yaml_ng::to_value(cfg.clock).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
+    let clock = serde_json::to_value(cfg.clock).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
     let config = format!("{{fps:{},clock:'{clock}'}}", cfg.fps);
     let shim = SHIM.replace("__MX_CONFIG__", &config);
     let mut out = format!("<script>{shim}</script>").into_bytes();

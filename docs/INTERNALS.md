@@ -241,7 +241,7 @@ The data is written compactly: tokens as lengths (they cover the text in order),
 | `tools/webgl_order.html` | records a browser's WebGL property orders for the aliases |
 | `tools/make_logos.py` | the logo's smaller sizes |
 
-Dependencies: `brotli` (rust-brotli), `num-bigint` / `num-traits` / `num-integer` (exact literal folding), `serde` / `serde_yaml_ng` (the project file), `serde_json` (DevTools and the report), `brotli-decompressor` (the dictionary and its transforms, for the report), `oxc` (the script minifier), `tungstenite` and `base64` (DevTools, for exporting), `ctrlc` (stopping a search early), `mimalloc` (the allocator; `--no-default-features` leaves it out). The tests also use `naga` (wgpu's shader compiler) to validate WGSL.
+Dependencies: `brotli` (rust-brotli), `num-bigint` / `num-traits` / `num-integer` (exact literal folding), `serde` / `serde-saphyr` (the project file), `serde_json` (the project file's untyped values, DevTools and the report), `brotli-decompressor` (the dictionary and its transforms, for the report), `oxc` (the script minifier), `tungstenite` and `base64` (DevTools, for exporting), `ctrlc` (stopping a search early), `mimalloc` (the allocator; `--no-default-features` leaves it out). The tests also use `naga` (wgpu's shader compiler) to validate WGSL.
 
 ### Building for other machines
 
@@ -258,6 +258,8 @@ Dependencies: `brotli` (rust-brotli), `num-bigint` / `num-traits` / `num-integer
 - **In a browser** (`src/export/browser_tests.rs`, `src/report/viewer_tests.rs`): a small intro recorded as frames, audio and video, the export's shim, and the report's viewer clicked through. They need Chrome or Edge (and ffmpeg for the video), and check nothing where there is none.
 - Unit tests next to the code: the search state, the page, the stripper, annotations, the project file, types, compression.
 - **No shaders:** the tests compare pages but don't compile their shaders. After a change to the passes or the search's moves, run `tools/shader_check.py` on searched builds.
+
+CI also runs the tests with integer overflow and debug assertions checked, which a release build leaves out: set `CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true` and `CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true` for the same. `cargo audit` checks `Cargo.lock` against the known security advisories there. CI's Rust version is `RUST` in [build_and_deploy.yml](../.github/workflows/build_and_deploy.yml), the same as `rust-version` in Cargo.toml: change both together.
 
 `cargo clippy --release --all-targets -- -D warnings` must be clean too (CI runs it before the tests). Cargo.toml's `[lints]` adds to the defaults: no `unsafe` code, no leftover `dbg!` / `todo!`, and the pedantic lints that catch wasted work or dead parameters (redundant clones, needless collects, `&mut` never used mutably, `Result` that can't fail, `self` never used) rather than style. `git config core.hooksPath .githooks`, once per clone, runs it and the format check below before every push ([.githooks/pre-push](../.githooks/pre-push)); `git push --no-verify` skips it.
 

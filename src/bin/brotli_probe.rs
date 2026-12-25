@@ -183,7 +183,7 @@ fn streams(pages: &[String]) {
 
 /// An encoder setting from YAML's flow style (the `brotli:` section's keys).
 fn parse_setting(yaml: &str) -> compress::Encoder {
-    let e: compress::Encoder = serde_yaml_ng::from_str(yaml).unwrap_or_else(|err| fail(&format!("-e {yaml}: {err}")));
+    let e: compress::Encoder = manchego::project::from_yaml(yaml).unwrap_or_else(|err| fail(&format!("-e {yaml}: {err}")));
     e.check().unwrap_or_else(|err| fail(&format!("-e {yaml}: {err}")));
     e
 }

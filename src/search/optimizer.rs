@@ -1,5 +1,5 @@
 //! Local search over the size state with a queue of candidates costed in worker threads: DLAS
-//! (diversified late acceptance search, https://arxiv.org/pdf/1806.09328.pdf). A candidate is a
+//! (diversified late acceptance search, <https://arxiv.org/pdf/1806.09328.pdf>). A candidate is a
 //! mutation of the walk's state when it was queued; candidates are taken in queue order (not
 //! completion order), and every seed comes from one generator, so a seed gives the same search
 //! however the threads are scheduled. run_walks runs independent walks at once and keeps the

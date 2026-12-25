@@ -169,14 +169,14 @@ fn loads() {
     let cases = [
         ("bogus: 1", "unknown field `bogus`"),
         ("glsl_tokens: {}", "unknown field `glsl_tokens`"),
-        ("html: j.html", "duplicate entry with key \"html\""),
+        ("html: j.html", "duplicate mapping key: html at line"),
         ("api: webgl3", "api 'webgl3'"),
         ("constants: {N: {file: defs.glsl, define: BAD}}", "neither #define BAD nor const BAD found"),
         ("constants: {N: {file: defs.glsl, def: N}}", "constants.N: unknown key def"),
         ("constants: {N: [1]}", "constants.N: a number"),
         ("constants: {N: 1}", "constants.N: no token or constant uses it"),
         ("constants: {N: M+1}", "constants.N: unknown constant 'M'"),
-        ("constants: {N: 1, N: 2}", "constants: 'N' twice"),
+        ("constants: {N: 1, N: 2}", "duplicate mapping key: N at line 1"),
         ("tokens: {P: {integer: true}}", "tokens.P: an expression"),
         ("tokens: {P: {expr: '1', text: a}}", "tokens.P: an expression"),
         ("tokens: {P: {expr: '1', integer: 1}}", "tokens.P.integer: true or false"),
@@ -294,14 +294,14 @@ fn template() {
     let dir = folder("template");
     std::fs::write(dir.join("manchego.yaml"), &text).unwrap();
     Project::load(&dir.join("manchego.yaml")).unwrap();
-    let cfg: Config = serde_yaml_ng::from_str(&text).unwrap();
+    let cfg: Config = from_yaml(&text).unwrap();
     // the defaults: the required keys only
-    let raw: Yaml = serde_yaml_ng::from_str(&text).unwrap();
-    let mut required = serde_yaml_ng::Mapping::new();
+    let raw: Value = from_yaml(&text).unwrap();
+    let mut required = serde_json::Map::new();
     for k in ["html", "js", "shaders"] {
         required.insert(k.into(), raw[k].clone());
     }
-    let defaults: Config = serde_yaml_ng::from_value(Yaml::Mapping(required)).unwrap();
+    let defaults: Config = serde_json::from_value(Value::Object(required)).unwrap();
     assert_eq!(cfg, defaults, "a value in manchego.template.yaml is not the default");
 
     let examples = uncomment(&text);
@@ -311,18 +311,18 @@ fn template() {
     std::fs::write(dir.join("src/parameters.yaml"), "").unwrap();
     Project::load(&dir.join("examples.yaml")).unwrap();
     // every key: in the template or its examples
-    let ex: Yaml = serde_yaml_ng::from_str(&examples).unwrap();
+    let ex: Value = from_yaml(&examples).unwrap();
     let has = |path: &[&str], key: &str| {
         [&raw, &ex].iter().any(|doc| path.iter().try_fold(*doc, |d, p| d.get(*p)).is_some_and(|m| m.get(key).is_some()))
     };
     // every key of the defaults, at every depth (but in the maps the project names the keys of)
-    fn walk(v: &Yaml, path: &mut Vec<String>, has: &dyn Fn(&[&str], &str) -> bool) {
-        let Some(m) = v.as_mapping() else { return };
+    fn walk(v: &Value, path: &mut Vec<String>, has: &dyn Fn(&[&str], &str) -> bool) {
+        let Some(m) = v.as_object() else { return };
         if OPEN_MAPS.contains(&path.join(".").as_str()) {
             return;
         }
         for (k, sub) in m {
-            let k = k.as_str().unwrap();
+            let k = k.as_str();
             let at: Vec<&str> = path.iter().map(String::as_str).collect();
             assert!(has(&at, k), "manchego.template.yaml has no {}", [&at[..], &[k]].concat().join("."));
             path.push(k.to_string());
@@ -330,7 +330,7 @@ fn template() {
             path.pop();
         }
     }
-    walk(&serde_yaml_ng::to_value(&defaults).unwrap(), &mut Vec::new(), &has);
+    walk(&serde_json::to_value(&defaults).unwrap(), &mut Vec::new(), &has);
 }
 
 /// `/*@INCLUDE "file"*/`: the file's text in its place (its own includes too, the path
@@ -435,12 +435,12 @@ fn queue_auto() {
     assert_eq!(Queue::Count(8).resolve(n(20_000), true), (8, n(20_000), None));
     assert_eq!(Queue::Count(4).resolve(n(20_000), true), (4, n(20_000), None));
     for (text, want) in [("auto", Queue::Auto), ("Auto", Queue::Auto), ("8", Queue::Count(8)), ("'4'", Queue::Count(4))] {
-        assert_eq!(serde_yaml_ng::from_str::<Queue>(text).unwrap(), want, "{text}");
+        assert_eq!(from_yaml::<Queue>(text).unwrap(), want, "{text}");
     }
     for bad in ["-1", "1.5", "fast"] {
-        assert!(serde_yaml_ng::from_str::<Queue>(bad).is_err(), "{bad}");
+        assert!(from_yaml::<Queue>(bad).is_err(), "{bad}");
     }
-    assert_eq!(serde_yaml_ng::to_string(&Queue::Auto).unwrap().trim(), "auto");
+    assert_eq!(serde_json::to_value(Queue::Auto).unwrap(), "auto");
 }
 
 /// parameters.template.yaml: it loads (all commented out: no values), and uncommented, with

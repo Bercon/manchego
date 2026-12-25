@@ -2,6 +2,7 @@
 name = "manchego"
 version = "1.0.0"
 edition = "2024"
+rust-version = "1.101"
 authors = ["Jerry Ylilammi"]
 description = "A size-optimizing packer for WebGL and WebGPU intros: GLSL and WGSL minifier, compression-driven size search, self-extracting Brotli .cmd"
 license = "MIT"
@@ -13,21 +14,23 @@ publish = false
 default-run = "manchego"
 
 [dependencies]
-num-bigint = "0.4"
+num-bigint = "0.5"
 num-traits = "0.2"
 num-integer = "0.1"
 brotli = "9.1.5"  # patched below: vendor/brotli (three more encoder params, vendor/brotli/MANCHEGO.md)
 brotli-decompressor = "6.4.2"  # the dictionary and its transforms (report.html)
 serde_json = { version = "1", features = ["preserve_order"] }
 serde = { version = "1", features = ["derive"] }
-serde_yaml_ng = "0.10"
+# the script minifier: another version writes other scripts, some bigger once packed. Compare searched
+# builds of the examples before an update
 oxc = { version = "0.161", features = ["minifier", "mangler", "codegen", "semantic", "ast_visit"] }
 ctrlc = "3.5.4"
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 base64 = "0.23.1"
 # the global allocator (src/main.rs): 4.5% faster builds than the system allocator, the same pages.
 # Compiles mimalloc's C sources; --no-default-features builds with the system allocator
-mimalloc = { version = "0.1", optional = true, default-features = false }
+mimalloc = { version = "3.7", optional = true, default-features = false }
+serde-saphyr = { version = "3.1", default-features = false, features = ["deserialize"] }
 
 [features]
 default = ["mimalloc"]

@@ -40,7 +40,7 @@ fn digits_at(b: &[u8], i: usize) -> usize {
     count(b, i, |c| c.is_ascii_digit())
 }
 
-/// Length of a decimal exponent ([eE][+-]?\d+) at i, or 0; letters: `eE`, or a hex float's `pP`.
+/// Length of a decimal exponent (`[eE][+-]?\d+`) at i, or 0; letters: `eE`, or a hex float's `pP`.
 pub fn exponent(b: &[u8], i: usize, letters: &[u8]) -> usize {
     if i < b.len() && letters.contains(&b[i]) {
         let s = if i + 1 < b.len() && (b[i + 1] == b'+' || b[i + 1] == b'-') { 2 } else { 1 };

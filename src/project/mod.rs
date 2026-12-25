@@ -5,10 +5,11 @@
 //!   config     the two files as written: sections, defaults, value types
 //!   overrides  the command line's settings put in before the file is read
 //!   values     constants, tokens and their expressions
+//!   yaml       YAML text read into those types
 //!   sources    the source files read, includes in place, tokens filled in
 //!
 //! manchego.template.yaml lists every key with its default and what it does (a test checks it
-//! against [`Config`]). The file is strict: an unknown key, a key twice, a setting the build would
+//! against `Config`). The file is strict: an unknown key, a key twice, a setting the build would
 //! not use, a constant nothing uses or a token the sources don't have is an error.
 
 mod config;
@@ -17,6 +18,7 @@ mod sources;
 #[cfg(test)]
 mod tests;
 mod values;
+mod yaml;
 
 pub use config::{
     AUTO_QUEUE_LONG, AUTO_QUEUE_STEPS, AUTO_WIDE_STEPS, ExperimentalConfig, ExportClock, ExportConfig, ExportStart, ExportType,
@@ -24,6 +26,7 @@ pub use config::{
 };
 pub use sources::read_text;
 pub use values::float_repr;
+pub use yaml::from_yaml;
 
 use crate::api::Api;
 use crate::glsl::minify::PASSES;
@@ -32,7 +35,7 @@ use crate::page::{AliasConfig, AliasLetters, AliasMode};
 use crate::search::state::MoveKind;
 use config::{AliasesConfig, Config, Ordered};
 use overrides::apply_overrides;
-use serde_yaml_ng::Value as Yaml;
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 use values::{Values, word};
 
@@ -48,7 +51,7 @@ pub struct Part {
 pub struct Project {
     pub api: Api,
     pub html: PathBuf,
-    /// the script part: its name (CODE_<NAME> in the page marks where it goes) and file
+    /// the script part: its name (`CODE_<NAME>` in the page marks where it goes) and file
     pub js_part: String,
     pub js: PathBuf,
     /// manchego.yaml itself (None: made from a Config in memory)
@@ -106,13 +109,13 @@ pub struct Project {
     pub js_compress_variants: bool,
     pub aliases: AliasConfig,
     pub out_dir: PathBuf,
-    /// the output files' name: <name>.cmd, <name>_report.html, ...
+    /// the output files' name: `<name>.cmd`, `<name>_report.html`, ...
     pub name: String,
     /// the intro's name as the report shows it (output.title, else the name)
     pub title: String,
-    /// the entry: <name>.cmd behind the bootstrap (true), or the bare stream as <name>.html.br
+    /// the entry: `<name>.cmd` behind the bootstrap (true), or the bare stream as `<name>.html.br`
     pub bootstrap: bool,
-    /// also <name>_safe.cmd, the page behind Bootstrap::Safe's header
+    /// also `<name>_safe.cmd`, the page behind Bootstrap::Safe's header
     pub safe: bool,
     /// how the .cmd serves itself; the search's sizes are its .cmd's
     pub server: crate::compress::Bootstrap,
@@ -149,12 +152,12 @@ impl Project {
     /// A project file with the command line's overrides (`--opt.js.minify false`: path, value)
     /// put in before it is read (apply_overrides).
     pub fn load_with(path: &Path, overrides: &[(String, String)]) -> Result<Project> {
-        let mut doc: Yaml = serde_yaml_ng::from_str(&read_text(path)?).map_err(|e| format!("{}: {e}", path.display()))?;
+        let mut doc: Value = from_yaml(&read_text(path)?).map_err(|e| format!("{}: {e}", path.display()))?;
         if doc.is_null() {
-            doc = Yaml::Mapping(Default::default());
+            doc = Value::Object(Default::default());
         }
         apply_overrides(&mut doc, overrides)?;
-        let cfg: Config = serde_yaml_ng::from_value(doc).map_err(|e| format!("{}: {e}", path.display()))?;
+        let cfg: Config = serde_json::from_value(doc).map_err(|e| format!("{}: {e}", path.display()))?;
         let mut p = Project::from_config(cfg, path.parent().unwrap_or(Path::new("."))).map_err(|e| format!("{}: {e}", path.display()))?;
         p.config = Some(path.to_path_buf());
         Ok(p)
@@ -311,8 +314,8 @@ fn word_name(s: &str) -> bool {
 /// webgl_aliases: the mode, the letters (2, 3 or auto) and the loop variable.
 fn alias_config(c: &AliasesConfig) -> Result<AliasConfig> {
     let letters = match &c.letters {
-        Yaml::Number(n) => n.to_string(),
-        Yaml::String(s) if s == "auto" => s.clone(),
+        Value::Number(n) => n.to_string(),
+        Value::String(s) if s == "auto" => s.clone(),
         _ => return Err("webgl_aliases.letters: 2, 3 or auto".into()),
     };
     if !js_ident(&c.loop_var) {

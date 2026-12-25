@@ -9,7 +9,7 @@ use crate::glsl::types::{TypeEnv, type_of};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-/// Entry points: main, and main_<program> in a module of several programs. Never renamed.
+/// Entry points: main, and `main_<program>` in a module of several programs. Never renamed.
 pub fn is_entry(name: &str) -> bool {
     name == "main" || name.starts_with("main_")
 }

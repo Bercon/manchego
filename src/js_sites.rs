@@ -54,7 +54,7 @@ pub struct SiteOptions {
 
 /// A site: its members' byte ranges in the script (in source order), separated there by what
 /// the AutoSite says (with only whitespace around it), and how it prints. With the AutoSite's
-/// `alts`: one member, whose text is alts[0], that prints as one of the alts.
+/// `alts`: one member, whose text is `alts[0]`, that prints as one of the alts.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Site {
     pub kind: GroupKind,

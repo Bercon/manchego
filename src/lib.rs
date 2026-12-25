@@ -21,7 +21,7 @@
 //!   ppmd              PPMd, the coder of the ZIP .cmd
 //!   zip               the .cmd that is a ZIP file too
 //!   heat              what each byte of the page costs in the packed stream
-//!   report            <name>_report.html: the packed page pretty printed, with original names and layers
+//!   report            `<name>_report.html`: the packed page pretty printed, with original names and layers
 //!   plot              data/search.svg
 //!   log               the build log (data/build.log)
 //!   export            the built page recorded: PNG frames, video, audio

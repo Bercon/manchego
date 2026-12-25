@@ -4,7 +4,7 @@ use crate::api::Api;
 use crate::glsl::parse::Result;
 use crate::page::{AliasConfig, AliasLetters};
 use serde::{Deserialize, Serialize};
-use serde_yaml_ng::Value as Yaml;
+use serde_json::Value;
 
 /// A YAML mapping, in file order.
 #[derive(Clone, Debug, PartialEq)]
@@ -217,10 +217,10 @@ impl std::fmt::Display for Steps {
 
 impl<'de> Deserialize<'de> for Steps {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Steps, D::Error> {
-        let v = Yaml::deserialize(d)?;
+        let v = Value::deserialize(d)?;
         let text = match &v {
-            Yaml::Number(n) => n.to_string(),
-            Yaml::String(s) => s.clone(),
+            Value::Number(n) => n.to_string(),
+            Value::String(s) => s.clone(),
             _ => return Err(serde::de::Error::custom("a step count (20000, 20k, 1.5m) or inf")),
         };
         Steps::parse(&text).map_err(serde::de::Error::custom)
@@ -348,13 +348,13 @@ impl Queue {
 
 impl<'de> Deserialize<'de> for Queue {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Queue, D::Error> {
-        let v = Yaml::deserialize(d)?;
+        let v = Value::deserialize(d)?;
         match &v {
-            Yaml::String(s) if s.trim().eq_ignore_ascii_case("auto") => Ok(Queue::Auto),
-            Yaml::Number(n) => {
+            Value::String(s) if s.trim().eq_ignore_ascii_case("auto") => Ok(Queue::Auto),
+            Value::Number(n) => {
                 n.as_u64().map(|q| Queue::Count(q as usize)).ok_or_else(|| serde::de::Error::custom("search.queue: auto or a whole number"))
             }
-            Yaml::String(s) => {
+            Value::String(s) => {
                 s.trim().parse().map(Queue::Count).map_err(|_| serde::de::Error::custom("search.queue: auto or a whole number"))
             }
             _ => Err(serde::de::Error::custom("search.queue: auto or a whole number")),
@@ -437,8 +437,8 @@ pub enum MidPolishLetters {
 #[derive(Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Parameters {
-    pub constants: Ordered<Yaml>,
-    pub tokens: Ordered<Yaml>,
+    pub constants: Ordered<Value>,
+    pub tokens: Ordered<Value>,
 }
 
 #[derive(Debug, PartialEq, Deserialize, Serialize)]
@@ -446,7 +446,7 @@ pub struct Parameters {
 pub struct AliasesConfig {
     pub mode: String,
     /// 2, 3 or auto
-    pub letters: Yaml,
+    pub letters: Value,
     pub loop_var: String,
     pub candidates: usize,
 }
@@ -455,9 +455,9 @@ impl Default for AliasesConfig {
     fn default() -> AliasesConfig {
         let d = AliasConfig::default();
         let letters = match d.letters {
-            AliasLetters::Two => Yaml::from(2),
-            AliasLetters::Three => Yaml::from(3),
-            AliasLetters::Auto => Yaml::from("auto"),
+            AliasLetters::Two => Value::from(2),
+            AliasLetters::Three => Value::from(3),
+            AliasLetters::Auto => Value::from("auto"),
         };
         AliasesConfig { mode: d.mode.name().into(), letters, loop_var: d.loop_var, candidates: d.candidates }
     }

@@ -85,7 +85,7 @@ pub struct AutoSite {
     pub flipped: Option<String>,
     pub gaps: Vec<String>,
     pub forms: Vec<(String, String, String)>,
-    /// an alternative of one member: the spellings it may print as (the member is alts[0])
+    /// an alternative of one member: the spellings it may print as (the member is `alts[0]`)
     pub alts: Vec<String>,
 }
 

@@ -421,7 +421,7 @@ pub fn squeeze_html(text: &str) -> String {
     out
 }
 
-/// The page on one line: every <script> element's code stripped, the other line breaks dropped;
+/// The page on one line: every `<script>` element's code stripped, the other line breaks dropped;
 /// html_minify: squeeze_html outside the scripts.
 pub fn strip_page(html: &str, html_minify: bool) -> Result<String> {
     let markup = |t: &str| {

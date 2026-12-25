@@ -149,7 +149,7 @@ fn one_statement_choice(m: &mut Module, options: &[Id]) -> Option<Id> {
 }
 
 /// parse_program in either language. WGSL: each program part has one entry point (a function
-/// with @compute, @vertex or @fragment), called main / main_<part> inside the module like GLSL's
+/// with @compute, @vertex or @fragment), called main / `main_<part>` inside the module like GLSL's
 /// main; substituted_letters: ModuleInfo::substituted_letters.
 pub fn parse_program_lang(lang: Lang, sources: &[(&str, &str)], substituted_letters: &str) -> Result<Module> {
     let info = ModuleInfo {

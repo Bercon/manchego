@@ -14,7 +14,7 @@ name: "Build & Deploy"
 on:
   push:
     branches: [main]
-    paths: ["src/**", "vendor/**", "examples/**", "tests/**", "tools/process_examples.py", "Cargo.toml", "Cargo.lock", "README.md", ".github/workflows/build_and_deploy.yml"]
+    paths: ["src/**", "vendor/**", "examples/**", "tests/**", "tools/process_examples.py", "Cargo.toml", "Cargo.lock", "rustfmt.toml", ".cargo/**", "README.md", ".github/workflows/build_and_deploy.yml"]
   workflow_dispatch:
 
 # a newer push replaces a run still going
@@ -31,6 +31,8 @@ env:
   # made on other runners, whose CPUs may have instructions this one lacks
   RUSTFLAGS: -C target-cpu=x86-64-v2
   WALKS: 32
+  # one Rust version (Cargo.toml's rust-version), so a new one's lints can't fail an unchanged tree
+  RUST: 1.101.0
 
 jobs:
   test:
@@ -39,7 +41,7 @@ jobs:
       # the files as the repository holds them, without line ending conversion
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable
+      - run: rustup toolchain install ${{ env.RUST }} --profile minimal --no-self-update && rustup default ${{ env.RUST }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: rustup component add rustfmt clippy
       # unformatted code fails (rustfmt.toml: the style)
@@ -49,12 +51,36 @@ jobs:
       # the unit tests and the integration tests (tests/examples.rs: every example's page, byte for byte)
       - run: cargo test --release --locked
 
+  # the same tests with integer overflow and debug assertions checked, which a release build leaves out
+  test_checked:
+    runs-on: windows-latest
+    env:
+      CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: "true"
+      CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: "true"
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install ${{ env.RUST }} --profile minimal --no-self-update && rustup default ${{ env.RUST }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo test --release --locked
+
+  # Cargo.lock against the known security advisories. The site doesn't wait for it: a new advisory
+  # says nothing about the intros
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+        with:
+          tool: cargo-audit
+      - run: cargo audit
+
   manchego:
     runs-on: windows-latest
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable
+      - run: rustup toolchain install ${{ env.RUST }} --profile minimal --no-self-update && rustup default ${{ env.RUST }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo build --release --locked
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -94,7 +120,7 @@ jobs:
           include-hidden-files: true
 
   site:
-    needs: [test, example]
+    needs: [test, test_checked, example]
     runs-on: windows-latest
     permissions:
       contents: read
