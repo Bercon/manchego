@@ -513,10 +513,11 @@ pub fn announce_walks(o: &Options) {
 }
 
 /// The walks (`Options::walks`): that many searches at once, walk i a `run_walk` from
-/// `starts[i % starts.len()]` (one start, or the walks of a checkpoint) on seed `seed + i` with a pool of its own (`pool_of(threads)`, the threads shared out evenly);
-/// the runs, and the index of the smallest (the first on a tie). A walk gives the same result
-/// alone (`walks: 1`, its seed) as among others: its own queue and seed decide it, not the threads
-/// or the other walks (the cost cache they share only remembers costs).
+/// `starts[i % starts.len()]` (one start, or the walks of a checkpoint) on seed `seed + i` with a
+/// pool of its own (`pool_of(threads)`, the threads shared out evenly); the runs, and the index of
+/// the smallest (the first on a tie). A walk gives the same result alone (`walks: 1`, its seed) as
+/// among others: its own queue and seed decide it, not the threads or the other walks (the cost
+/// cache they share only remembers costs).
 pub fn run_walks(starts: &[SearchState], o: &Options, pool_of: &(dyn Fn(usize) -> Pool + Sync)) -> (Vec<Run>, usize) {
     let w = o.walks.max(1);
     if w == 1 {
@@ -579,9 +580,9 @@ const WALK_PARTS: usize = 4;
 /// best, then the next quarter from the polished state (on a seed of its own), and so on, as one
 /// Run. The polish takes the walk to the bottom of its funnel for the single changes, where the
 /// walk's moves rarely get on their own; from there it goes on further than it would have without.
-/// Not with restarts, annealing or without a step count. The polish is the
-/// same on any number of threads, so a walk gives the same alone as among others; it runs on all
-/// the search's threads, the walk's own idle meanwhile.
+/// Not with restarts, annealing or without a step count. The polish is the same on any number of
+/// threads, so a walk gives the same alone as among others; it runs on all the search's threads, the
+/// walk's own idle meanwhile.
 fn run_walk(state: SearchState, pool: &Pool, o: &Options) -> Run {
     let at = o.steps / WALK_PARTS;
     if o.restart > 0 || at == 0 || o.heat.is_some() {

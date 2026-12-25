@@ -314,9 +314,9 @@ pub const AUTO_QUEUE_LONG: usize = 4;
 
 /// search.queue auto: the steps a short build's walks make for `steps` asked, to take about the
 /// time of AUTO_QUEUE_LONG's twice as many walks of `steps`. Fitted to builds of the nine examples:
-/// a line, as a build also has a part that grows with the walks and not
-/// with the steps (their polishes), which half as many walks spend on steps instead. At most 10 times the steps (under about 2k
-/// asked), so that a build of next to no steps stays one.
+/// a line, as a build also has a part that grows with the walks and not with the steps (their
+/// polishes), which half as many walks spend on steps instead. At most 10 times the steps (under
+/// about 2k asked), so that a build of next to no steps stays one.
 pub fn auto_walk_steps(steps: usize) -> usize {
     (steps * 185 / 100 + 15_000).min(steps * 10)
 }

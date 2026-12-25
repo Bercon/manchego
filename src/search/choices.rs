@@ -61,8 +61,8 @@ fn decimal_text(lit: &Literal) -> Option<String> {
 }
 
 /// Float literals printed with an exponent may print without one: the zeros may compress
-/// better (`.0001` among other runs of zeros); a float zero prints `0.` or `.0`. Each such literal node becomes a hidden Choice of
-/// the two spellings.
+/// better (`.0001` among other runs of zeros); a float zero prints `0.` or `.0`. Each such literal
+/// node becomes a hidden Choice of the two spellings.
 fn add_literal_spellings(m: &mut Module) {
     let all: Vec<Id> = m.decls.iter().flat_map(|&d| walk(m, d)).collect();
     // an option of another choice (an int choice's float) keeps its one spelling

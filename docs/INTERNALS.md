@@ -254,11 +254,14 @@ Dependencies: `brotli` (rust-brotli), `num-bigint` / `num-traits` / `num-integer
 - **The parser** (`src/glsl/parse_tests.rs`): the preprocessor, the tokenizer, the parser and the resolver, as tables of source and print or error.
 - **The passes** (`src/glsl/pass_tests.rs`): `dce`, `simplify`, `inline`, `reuse` and the greedy passes' rewrites one rule at a time, as tables of statements and result. `PROBE_IN=cases.txt PROBE_PASSES=dce,simplify cargo test --lib probe_cases -- --nocapture` prints rows for new cases (`parse_tests::probe` and `wgsl::tests::probe` do the same for the parsers); check each before adding it.
 - **The program** (`tests/cli.rs`): the command line run on copies of `minimal`: what it refuses, the files each kind of build writes and takes away, `--clean`, checkpoints and `--resume`.
-- **The export** (`src/export/mod.rs`): its checks, its server and the frames it writes, against a DevTools that isn't a browser. Starting a browser, the video and the audio are not tested.
+- **The export** (`src/export/mod.rs`): its checks, its server and the frames it writes, against a DevTools that isn't a browser.
+- **In a browser** (`src/export/browser_tests.rs`, `src/report/viewer_tests.rs`): a small intro recorded as frames, audio and video, the export's shim, and the report's viewer clicked through. They need Chrome or Edge (and ffmpeg for the video), and check nothing where there is none.
 - Unit tests next to the code: the search state, the page, the stripper, annotations, the project file, types, compression.
-- **No browser:** the tests compare pages but don't compile their shaders. After a change to the passes or the search's moves, run `tools/shader_check.py` on searched builds.
+- **No shaders:** the tests compare pages but don't compile their shaders. After a change to the passes or the search's moves, run `tools/shader_check.py` on searched builds.
 
 `cargo clippy --release --all-targets -- -D warnings` must be clean too (CI runs it before the tests). Cargo.toml's `[lints]` adds to the defaults: no `unsafe` code, no leftover `dbg!` / `todo!`, and the pedantic lints that catch wasted work or dead parameters (redundant clones, needless collects, `&mut` never used mutably, `Result` that can't fail, `self` never used) rather than style. `git config core.hooksPath .githooks`, once per clone, runs it before every push ([.githooks/pre-push](../.githooks/pre-push)); `git push --no-verify` skips it.
+
+The code is formatted by hand, without rustfmt: `cargo fmt` would rewrite most files, so don't run it. Lines are up to about 180 characters where that reads better than a break, comments up to 100.
 
 Coverage of all of it, in about 14 minutes on 32 threads ([cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov)):
 ```

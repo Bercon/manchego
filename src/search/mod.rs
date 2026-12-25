@@ -1,4 +1,5 @@
-//! The size search: the searched state, the local search, the polish and the cost function (the .cmd size of the page with the state's program).
+//! The size search: the searched state, the local search, the polish and the cost function (the .cmd
+//! size of the page with the state's program).
 
 mod analysis;
 pub mod checkpoint;

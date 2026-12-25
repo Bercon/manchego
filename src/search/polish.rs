@@ -1,10 +1,10 @@
-//! The polish: after the search, every single change of the operand orders,
-//! alternatives, comma bodies, swizzle letters and WebGL alias choice is tried, kept when the .cmd gets smaller,
-//! until none helps; then (the wide polish, search.polish) the same with the wide moves too: every pair swap of the names and
-//! orders the search swaps at random, and the relocations (a declaration to another place, a local
-//! to another name group, a script variable to another name). A walk's end is rarely the best of
-//! those. Each round costs every change at once (in threads), then makes the improving ones best
-//! first, each kept only if the .cmd still gets smaller with the ones before it.
+//! The polish: after the search, every single change of the operand orders, alternatives, comma
+//! bodies, swizzle letters and WebGL alias choice is tried, kept when the .cmd gets smaller, until
+//! none helps; then (the wide polish, search.polish) the same with the wide moves too: every pair
+//! swap of the names and orders the search swaps at random, and the relocations (a declaration to
+//! another place, a local to another name group, a script variable to another name). A walk's end is
+//! rarely the best of those. Each round costs every change at once (in threads), then makes the
+//! improving ones best first, each kept only if the .cmd still gets smaller with the ones before it.
 
 use crate::glsl::ast::Node;
 use crate::search::optimizer::{par_map, CostFn};

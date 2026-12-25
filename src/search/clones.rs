@@ -1,5 +1,4 @@
-//! Clone naming: the locals grouped by where the code repeats, without the
-//! cost function.
+//! Clone naming: the locals grouped by where the code repeats, without the cost function.
 //!
 //! The state's program is printed with every local that the search names as a placeholder of
 //! its own, every other name as it is (module names, fields, the locals whose names are fixed).

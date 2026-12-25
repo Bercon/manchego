@@ -478,7 +478,8 @@ void main() {
     fn values_replace_their_locals_and_come_back() {
         let mut start = SearchState::new(parse_program(&[("common", ""), ("scene", SRC)]).unwrap(), true, true).unwrap();
         start.configure(&[], false).unwrap();
-        // (h isn't one, as what it reads is written before its last use, nor g, used in a loop, nor the g in it, which reads the other)
+        // (h isn't one, as what it reads is written before its last use, nor g, used in a loop, nor
+        // the g in it, which reads the other)
         assert_eq!(start.a.links.len(), 4, "{:?}", start.a.links);
         let printed = |s: &SearchState| print_module(&s.module, &s.module.decls, true).unwrap();
         let want = all_inlined(&printed(&start));

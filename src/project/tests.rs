@@ -47,15 +47,36 @@ fn expressions() {
     assert_eq!(names_in("W*2.5e3/(H_2-x1)"), vec!["W", "H_2", "x1"]);
 }
 
-/// A fresh folder with the files the cases name.
-fn folder(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("manchego_project_{}_{name}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("defs.glsl"), "#define N 7\n#define BAD x y\n").unwrap();
-    dir
+/// A test's folder. The one that made it takes it away when dropped.
+struct Folder {
+    dir: PathBuf,
+    made: bool,
 }
 
-/// Loads the manchego.yaml text in a fresh folder.
+impl std::ops::Deref for Folder {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.dir
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        if self.made {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+}
+
+/// The folder of that name with the files the cases name: a fresh one, or the one the test holds.
+fn folder(name: &str) -> Folder {
+    let dir = std::env::temp_dir().join(format!("manchego_project_{}_{name}", std::process::id()));
+    let made = std::fs::create_dir(&dir).is_ok();
+    std::fs::write(dir.join("defs.glsl"), "#define N 7\n#define BAD x y\n").unwrap();
+    Folder { dir, made }
+}
+
+/// Loads the manchego.yaml text in the folder of that name.
 fn load(name: &str, yaml: &str) -> std::result::Result<Project, String> {
     let dir = folder(name);
     std::fs::write(dir.join("manchego.yaml"), yaml).unwrap();
@@ -64,7 +85,8 @@ fn load(name: &str, yaml: &str) -> std::result::Result<Project, String> {
 
 /// Loads the manchego.yaml text with the parameters.yaml text next to it.
 fn load_with(name: &str, yaml: &str, parameters: &str) -> std::result::Result<Project, String> {
-    std::fs::write(folder(name).join("parameters.yaml"), parameters).unwrap();
+    let dir = folder(name);
+    std::fs::write(dir.join("parameters.yaml"), parameters).unwrap();
     load(name, &format!("{yaml}parameters: parameters.yaml\n"))
 }
 
@@ -402,7 +424,8 @@ fn parameters_template() {
     let p = load_with("parameters_template", BASE, &text).unwrap();
     assert!(p.constants.is_empty() && p.shader_tokens.is_empty() && p.js_tokens.is_empty());
     let examples = uncomment(&text);
-    std::fs::write(folder("parameters_template").join("intro.glsl"), "#define INTRO_LEN 60.\n").unwrap();
+    let dir = folder("parameters_template");
+    std::fs::write(dir.join("intro.glsl"), "#define INTRO_LEN 60.\n").unwrap();
     let p = load_with("parameters_template", BASE, &examples).unwrap();
     assert_eq!((p.constants.len(), p.shader_tokens.len(), p.js_tokens.len()), (3, 4, 4));
 }

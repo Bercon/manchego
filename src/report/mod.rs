@@ -27,6 +27,8 @@ pub mod lex;
 pub mod layout;
 mod links;
 pub mod map;
+#[cfg(test)]
+mod viewer_tests;
 
 use serde_json::{json, Value};
 

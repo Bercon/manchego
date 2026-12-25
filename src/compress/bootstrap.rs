@@ -1,9 +1,5 @@
-//! The `.cmd`s a Brotli stream is served from, and what they need done to the stream. The default
-//! (Bootstrap::Tcp): the file is an HTTP response, its headers and cmd's command in the same few
-//! lines, served raw over TCP. The older one (Bootstrap::Http): the command hidden in the stream's
-//! leading metadata block, the empty block (byte 0x0C) becomes ',' + c + 2 * c + 1 bytes of command
-//! line, served by HttpListener. Bootstrap::Safe is one plain batch line with nothing undocumented
-//! in it. The layouts, the scripts' history and the cuts in them: docs/BOOTSTRAP.md.
+//! The `.cmd`s a Brotli stream is served from, and what they need done to the stream. How each header
+//! works, piece by piece, how cmd reads the file and what was tried: docs/BOOTSTRAP.md.
 
 use super::stream_bits;
 use crate::glsl::parse::Result;
@@ -19,29 +15,19 @@ $h.Start();saps $u;($r=$h.GetContext().Response).Headers.Add('Content-Encoding:b
 $r.Close((gc '%~f0' -En 3),1)&exit";
 
 /// The TCP bootstrap's header for Chromium (Chrome, Edge), for a `.cmd` cmd stops in by itself (fits).
+/// The file is an HTTP response as it is: line 1 is a status line and a header to the browser (a CR
+/// is a line break to it, and nothing to cmd), and a command that can't exist to cmd. Line 2 sends the
+/// file over a raw socket.
 ///
-/// The browser takes a CR for a line break, and a first line of `http` for an HTTP/1.0 200 status
-/// line. cmd drops the CR: `httpContent-Encoding:br` is one command to it, which can't exist, so it
-/// prints an error and goes on to line 2. PowerShell listens on [::1]:8 with a raw socket (no admin,
-/// no URL reservation), opens the browser and sends this very file with `SendFile`. `|% A*et` and
-/// `|% S*le` (ForEach-Object with a member's name, which may hold wildcards) call `AcceptSocket` and
-/// `SendFile`. PowerShell works out a pipeline's arguments before it runs the pipeline, so
-/// `$l.Start()` and then `saps` have run by the time `AcceptSocket` waits. Both give null, which is
-/// what SendFile's buffers before and after the file have to be. The flags, Disconnect (1) and
-/// ReuseSocket (2), send a FIN, the end of the response, and wait for the browser to close its side:
-/// a PowerShell that exits earlier can take the page with it.
-///
-/// It has no `&exit`: the body has to start with a CR and a NUL (open_stream). The CR and the LF
-/// before it end what cmd reads, so it finds its way from line to line, and the NUL ends the batch.
+/// It has no `&exit`: the body has to start with a CR and a NUL (open_stream), which end the batch.
 const TCP: &str = "http\rContent-Encoding:br\npowershell(\"$l=[Net.Sockets.TcpListener]::new('::1',8))|%% A*et|\
 %% S*le '%~f0'$l.Start()(saps http:[::1]:8)3\n\n";
-/// TCP for any stream at any size: `&exit` ends cmd before line 2. cmd expands the undefined `%http%`
-/// to nothing; Chromium takes a line with `http` after up to 4 other bytes as the status line.
+/// TCP for any stream at any size: `&exit` ends cmd before line 2. `%http%`, an undefined variable, is
+/// nothing to cmd and still a status line to Chromium.
 const TCP_EXIT: &str = "%http%powershell(\"$l=[Net.Sockets.TcpListener]::new('::1',8))|%% A*et|\
 %% S*le '%~f0'$l.Start()(saps http:[::1]:8)3\"&exit\nContent-Encoding:br\n\n";
-/// TCP for Firefox too: Firefox wants `HTTP/1.<digit>`, a space and a status code (else it falls back
-/// to HTTP/0.9 and shows the file as text, or waits forever), and takes no CR for a line break. To cmd
-/// line 1 is a label, and line 2 a command that can't exist. It needs TCP's body.
+/// TCP for Firefox too, which wants a version and a status code, and takes no CR for a line break. To
+/// cmd line 1 is a label. It needs TCP's body.
 const TCP_FIREFOX: &str = ":HTTP/1.0 2\nContent-Encoding:br\npowershell(\"$l=[Net.Sockets.TcpListener]::new('::1',8))|%% A*et|\
 %% S*le '%~f0'$l.Start()(saps http:[::1]:8)3\n\n";
 /// TCP_EXIT for Firefox too: `%HTTP/1.0 2 %` is still an undefined variable to cmd. The space before
@@ -49,21 +35,15 @@ const TCP_FIREFOX: &str = ":HTTP/1.0 2\nContent-Encoding:br\npowershell(\"$l=[Ne
 const TCP_FIREFOX_EXIT: &str = "%HTTP/1.0 2 %powershell(\"$l=[Net.Sockets.TcpListener]::new('::1',8))|%% A*et|\
 %% S*le '%~f0'$l.Start()(saps http:[::1]:8)3\"&exit\nContent-Encoding:br\n\n";
 
-/// The header with nothing but documented behaviour in it (Bootstrap::Safe): one batch line that
-/// leaves with `exit/b`, HttpListener's own HTTP, and a whole Brotli stream behind the line, which
-/// `select -Skip` cuts off (the header's length, in the header). The path goes through the
-/// environment and `-lit` (LiteralPath), so an apostrophe or a square bracket in it does no harm;
-/// `-nop` keeps the user's PowerShell profile out; a taken port has it try the next one (`$?` is
-/// whether Start went well); the type and charset leave the browser nothing to guess.
+/// The header with nothing but documented behaviour in it (Bootstrap::Safe): one batch line in front
+/// of a whole Brotli stream. `-Skip` has the header's own length.
 const SAFE: &str = "set \"f=%~f0\"&powershell -nop \"do{$h=[Net.HttpListener]@{};\
 $h.Prefixes.Add(($u='http://localhost:'+(9999+$i++)+'/'));$h.Start()}until($?);start $u;\
 $r=$h.GetContext().Response;$r.ContentType='text/html;charset=utf-8';$r.AddHeader('Content-Encoding','br');\
 $r.Close((gc -lit $env:f -En Byte|select -Skip 317),1)\"&exit/b\r\n";
 
-/// The bytes of a batch file cmd reads at a time, for each line anew. A read ends early behind the
-/// first line break pair, CR LF or LF CR (line_break_pair). After the line cmd goes back to the byte
-/// after its line break by counting what follows it, up to the first NUL, from the end of what it
-/// read. With a NUL among them it lands too far on: in the compressed page, which it then runs.
+/// The bytes of a batch file cmd reads at a time. In a bigger file, or behind a line break pair
+/// (line_break_pair), it loses its place at the NUL and runs a part of the compressed page.
 pub const CMD_BUFFER: usize = 8191;
 
 /// Whether the bytes hold a CR LF or a LF CR. Any two bytes of a compressed page may be one: about 1
@@ -242,16 +222,12 @@ fn shift_stream(stream: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// The plain stream (plain_stream) with a CR and a NUL for its first bytes and no line break pair, 3
-/// bits longer: the body the headers without `&exit` need. The plain stream starts with WBITS 0,
-/// ISLAST 1, ISLASTEMPTY 0, MNIBBLES 0 and the 16 bits of MLEN - 1, then the page's one meta-block.
-/// Here WBITS is 1, 0, 1, 1 (a window of 23 bits, which takes no memory the page doesn't fill). The
-/// block is said not to be the last one, and then has ISUNCOMPRESSED 0 in place of ISLASTEMPTY. With
-/// MLEN - 1 rounded up to a multiple of 512, the first 16 bits are the two bytes.
+/// bits longer: the body the headers without `&exit` need. Only the bits up to the page's length are
+/// new (the table in docs/BOOTSTRAP.md, The page's first bytes). They say that the page is longer
+/// than it is, so the stream ends early, which browsers don't mind.
 ///
-/// The stream then ends inside a block that says it is longer than the page. The browsers' decoders
-/// hand over what they have decoded and don't mind the missing end. None when the page has more than
-/// one meta-block or MLEN can't round up (within 512 bytes of 64 KB), when the stream wouldn't give
-/// exactly the page, or with a pair (pad_stream).
+/// None when the page has more than one meta-block or its length can't round up (within 512 bytes of
+/// 64 KB), when the stream wouldn't give exactly the page, or with a pair (pad_stream).
 fn open_stream(stream: &[u8]) -> Option<Vec<u8>> {
     let page = decode(stream)?;
     let plain = shift_stream(stream)?;

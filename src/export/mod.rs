@@ -11,7 +11,12 @@
 //! Executable graphics: rounds until the page stops asking for frames (or `duration` is up),
 //! then one picture.
 
+#[cfg(test)]
+mod browser_tests;
 mod cdp;
+
+#[cfg(test)]
+pub(crate) use browser_tests::Tab;
 
 use crate::project::{ExportConfig, ExportStart, ExportType};
 use base64::Engine;
@@ -83,6 +88,34 @@ fn instrument(page: &[u8], cfg: &ExportConfig) -> Vec<u8> {
 
 /// Records the page as cfg and req say; prints its progress.
 pub fn export(page: &[u8], cfg: &ExportConfig, req: &Request, stop: &dyn Fn() -> bool) -> Result<()> {
+    check(cfg, req)?;
+    let video_args = req.video.as_deref().map(video_args).transpose()?;
+    if video_args.is_some() {
+        check_ffmpeg()?;
+    }
+    if let Some(d) = &req.dir {
+        std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
+    }
+    let (server, _browser, mut page) = open(instrument(page, cfg), cfg, req)?;
+    wait_for(&mut page, "!!window.__mx", 30)?;
+    start_intro(&mut page, cfg, stop)?;
+    if cfg.kind == ExportType::ExecutableGraphics {
+        return export_picture(&mut page, cfg, req, stop);
+    }
+    let audio = export_audio(&mut page, &server, cfg, req)?;
+    if let Some(frames) = &req.frames {
+        return export_frames(&mut page, cfg, req.dir.as_ref().unwrap(), frames, stop);
+    }
+    if req.dir.is_none() && req.video.is_none() {
+        // --audio alone: no frame to run
+        return if audio.made { Ok(()) } else { Err("--audio: the intro made no audio to write".into()) };
+    }
+    let seconds = cfg.duration.or(audio.seconds).ok_or("export: no duration (export.duration or --export.duration) and no audio to take it from")?;
+    export_all_frames(&mut page, cfg, req, video_args.as_deref(), audio.path.as_deref(), seconds, stop)
+}
+
+/// Refuses a request whose parts don't go together.
+fn check(cfg: &ExportConfig, req: &Request) -> Result<()> {
     if cfg.kind == ExportType::ExecutableGraphics && (req.video.is_some() || req.audio.is_some() || req.no_audio) {
         return Err("--video, --audio, --no-audio: executable graphics give one picture (--export DIR)".into());
     }
@@ -100,17 +133,12 @@ pub fn export(page: &[u8], cfg: &ExportConfig, req: &Request, stop: &dyn Fn() ->
     if req.frames.is_some() && (req.dir.is_none() || req.video.is_some() || cfg.kind == ExportType::ExecutableGraphics) {
         return Err("--export-frames: an intro's frames as PNGs into --export DIR (no --video, not executable graphics)".into());
     }
-    let video_args = match &req.video {
-        Some(v) => Some(video_args(v)?),
-        None => None,
-    };
-    if video_args.is_some() {
-        check_ffmpeg()?;
-    }
-    if let Some(d) = &req.dir {
-        std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
-    }
-    let server = Server::start(instrument(page, cfg))?;
+    Ok(())
+}
+
+/// The page served, and opened in a browser of its own; it stays open as long as both are kept.
+fn open(html: Vec<u8>, cfg: &ExportConfig, req: &Request) -> Result<(Server, Browser, cdp::Page)> {
+    let server = Server::start(html)?;
     let browser = Browser::launch(req, cfg)?;
     let mut page = browser.page()?;
     page.call("Runtime.enable", serde_json::json!({}))?;
@@ -120,12 +148,17 @@ pub fn export(page: &[u8], cfg: &ExportConfig, req: &Request, stop: &dyn Fn() ->
         serde_json::json!({"width": cfg.width, "height": cfg.height, "deviceScaleFactor": 1, "mobile": false}),
     )?;
     page.call("Page.navigate", serde_json::json!({"url": server.url("/")}))?;
-    wait_for(&mut page, "document.readyState == 'complete' && !!window.__mx", 30)?;
+    wait_for(&mut page, "document.readyState == 'complete' && location.href != 'about:blank'", 30)?;
     // a software renderer (SwiftShader) would be slow and may draw differently
     let gpu = page.eval(
         "(()=>{const g=document.createElement('canvas').getContext('webgl'),e=g&&g.getExtension('WEBGL_debug_renderer_info');return e?g.getParameter(e.UNMASKED_RENDERER_WEBGL):'no WebGL'})()",
     )?;
     println!("Export: GPU {}", gpu.as_str().unwrap_or("?"));
+    Ok((server, browser, page))
+}
+
+/// Clicks, and runs the page until the intro starts.
+fn start_intro(page: &mut cdp::Page, cfg: &ExportConfig, stop: &dyn Fn() -> bool) -> Result<()> {
     // the click that starts most intros, in the middle of the viewport
     for kind in ["mousePressed", "mouseReleased"] {
         page.call(
@@ -139,7 +172,7 @@ pub fn export(page: &[u8], cfg: &ExportConfig, req: &Request, stop: &dyn Fn() ->
     // before the start: rounds at a standing clock until the intro starts its audio
     let began = Instant::now();
     while !page.eval("__mx.preroll()")?.as_bool().unwrap_or(false) {
-        report_errors(&mut page)?;
+        report_errors(page)?;
         if stop() {
             return Err("export: stopped before the intro started".into());
         }
@@ -147,31 +180,44 @@ pub fn export(page: &[u8], cfg: &ExportConfig, req: &Request, stop: &dyn Fn() ->
             return Err("export: the intro didn't start its audio in 300 s (no audio? set export.start: click)".into());
         }
     }
-    report_errors(&mut page)?;
+    report_errors(page)?;
     println!("Export: started after {:.1} s of preparation", began.elapsed().as_secs_f64());
+    Ok(())
+}
 
-    if cfg.kind == ExportType::ExecutableGraphics {
-        let most = cfg.duration.map_or(u64::MAX, |d| (d * cfg.fps).ceil() as u64);
-        let mut k = 0;
-        loop {
-            let left = page.eval(&format!("__mx.frame({k})"))?.as_u64().unwrap_or(0);
-            report_errors(&mut page)?;
-            k += 1;
-            if left == 0 || k >= most || stop() {
-                break;
-            }
-            if k % 600 == 0 {
-                println!("Export: {k} frames rendered");
-            }
+/// Executable graphics: frames until the page asks for no more, then its picture.
+fn export_picture(page: &mut cdp::Page, cfg: &ExportConfig, req: &Request, stop: &dyn Fn() -> bool) -> Result<()> {
+    let most = cfg.duration.map_or(u64::MAX, |d| (d * cfg.fps).ceil() as u64);
+    let mut k = 0;
+    loop {
+        let left = page.eval(&format!("__mx.frame({k})"))?.as_u64().unwrap_or(0);
+        report_errors(page)?;
+        k += 1;
+        if left == 0 || k >= most || stop() {
+            break;
         }
-        let png = page.screenshot()?;
-        let path = req.dir.as_ref().unwrap().join(format!("{}.png", req.name));
-        write(&path, &png)?;
-        let why = if k >= most { "duration up" } else if stop() { "stopped" } else { "it stopped asking for frames" };
-        println!("Export: wrote {} after {k} frames ({why})", path.display());
-        return Ok(());
+        if k % 600 == 0 {
+            println!("Export: {k} frames rendered");
+        }
     }
+    let png = page.screenshot()?;
+    let path = req.dir.as_ref().unwrap().join(format!("{}.png", req.name));
+    write(&path, &png)?;
+    let why = if k >= most { "duration up" } else if stop() { "stopped" } else { "it stopped asking for frames" };
+    println!("Export: wrote {} after {k} frames ({why})", path.display());
+    Ok(())
+}
 
+/// What there is of the intro's audio.
+struct Audio {
+    made: bool,
+    seconds: Option<f64>,
+    /// the file, if one is written
+    path: Option<PathBuf>,
+}
+
+/// Takes the intro's audio from the page and writes it where the request has it.
+fn export_audio(page: &mut cdp::Page, server: &Server, cfg: &ExportConfig, req: &Request) -> Result<Audio> {
     // the audio: taken unless nothing needs it (--export-frames without --audio; --no-audio
     // with a duration: with none, its length is the duration)
     let take = if req.frames.is_some() { req.audio.is_some() } else { !req.no_audio || cfg.duration.is_none() };
@@ -181,8 +227,8 @@ pub fn export(page: &[u8], cfg: &ExportConfig, req: &Request, stop: &dyn Fn() ->
     } else {
         (serde_json::Value::Null, None)
     };
-    let audio_seconds = audio.as_deref().and_then(wav_seconds);
-    let audio_path = match &audio {
+    let seconds = audio.as_deref().and_then(wav_seconds);
+    let path = match &audio {
         Some(_) if req.no_audio => {
             println!("Export: the audio left out (--no-audio)");
             None
@@ -199,7 +245,7 @@ pub fn export(page: &[u8], cfg: &ExportConfig, req: &Request, stop: &dyn Fn() ->
                 "Export: wrote {} ({}, {})",
                 path.display(),
                 kind.as_str().unwrap_or("?"),
-                audio_seconds.map_or("length unknown".to_string(), |s| format!("{s:.2} s"))
+                seconds.map_or("length unknown".to_string(), |s| format!("{s:.2} s"))
             );
             Some(path)
         }
@@ -209,19 +255,24 @@ pub fn export(page: &[u8], cfg: &ExportConfig, req: &Request, stop: &dyn Fn() ->
         }
         None => None,
     };
-    if let Some(frames) = &req.frames {
-        return export_frames(&mut page, cfg, req.dir.as_ref().unwrap(), frames, stop);
-    }
-    if req.dir.is_none() && req.video.is_none() {
-        // --audio alone: no frame to run
-        return if audio.is_some() { Ok(()) } else { Err("--audio: the intro made no audio to write".into()) };
-    }
-    let seconds = cfg.duration.or(audio_seconds).ok_or("export: no duration (export.duration or --export.duration) and no audio to take it from")?;
+    Ok(Audio { made: audio.is_some(), seconds, path })
+}
+
+/// Every frame of `seconds`: as PNGs, to ffmpeg, or both.
+fn export_all_frames(
+    page: &mut cdp::Page,
+    cfg: &ExportConfig,
+    req: &Request,
+    video_args: Option<&[&str]>,
+    audio: Option<&Path>,
+    seconds: f64,
+    stop: &dyn Fn() -> bool,
+) -> Result<()> {
     let frames = (seconds * cfg.fps - 1e-9).ceil().max(1.0) as u64;
     println!("Export: {frames} frames, {seconds} s at {} fps, {}x{}", cfg.fps, cfg.width, cfg.height);
 
     let mut ffmpeg = match (&req.video, video_args) {
-        (Some(v), Some(args)) => Some(start_ffmpeg(v, &args, cfg.fps, audio_path.as_deref())?),
+        (Some(v), Some(args)) => Some(start_ffmpeg(v, args, cfg.fps, audio)?),
         _ => None,
     };
     let t = Instant::now();
@@ -233,7 +284,7 @@ pub fn export(page: &[u8], cfg: &ExportConfig, req: &Request, stop: &dyn Fn() ->
             break;
         }
         page.eval(&format!("__mx.frame({k})"))?;
-        report_errors(&mut page)?;
+        report_errors(page)?;
         let png = page.screenshot()?;
         if let Some(d) = &req.dir {
             write(&d.join(format!("frame_{k:06}.png")), &png)?;
