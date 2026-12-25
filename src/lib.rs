@@ -16,6 +16,7 @@
 //!   compress          Brotli and the self-extracting .cmd bootstrap
 //!   recode            a Brotli stream coded anew: smaller than the encoder makes it
 //!   spare             bytes put in where they make the stream smaller
+//!   ending            the page's end as a word of Brotli's dictionary
 //!   ppmd              PPMd, the coder of the ZIP .cmd
 //!   zip               the .cmd that is a ZIP file too
 //!   heat              what each byte of the page costs in the packed stream
@@ -35,6 +36,7 @@ pub mod annotations;
 pub mod api;
 pub mod build;
 pub mod compress;
+mod ending;
 pub mod export;
 pub mod glsl;
 pub mod heat;

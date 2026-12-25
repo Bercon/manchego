@@ -71,6 +71,14 @@ pub(super) fn finish_build(project: &Project, o: &Options, p: Prepared, searched
             page = more.page.replace("<html>\n", "<html>");
             (spans, coding) = (Some(more.spans), Some(more.coding));
         }
+        if !zip
+            && let (Some(at), Some(from)) = (&spans, &coding)
+            && let Some(ended) = crate::ending::shorter(&text(&page)?, at.iter().map(|s| s.1).max().unwrap_or(0), from, threads)
+        {
+            crate::note!("The page's end: {:?}, {} bits smaller", ended.end, ended.saved);
+            page = ended.page.replace("<html>\n", "<html>");
+            coding = Some(ended.coding);
+        }
     }
     let packed = pack(project, &page, coding.as_ref(), effort, &mut report)?;
 

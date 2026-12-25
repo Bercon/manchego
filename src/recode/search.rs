@@ -686,6 +686,9 @@ impl Walk<'_> {
             let k = usize::from(rand.below(5) == 0);
             let map = now.c.map(k);
             let entries: Vec<usize> = now.entries(k).collect();
+            if entries.is_empty() {
+                return false;
+            }
             let from = map[entries[rand.below(entries.len())]];
             let of = entries.iter().copied().filter(|&e| map[e] == from);
             new.clear();

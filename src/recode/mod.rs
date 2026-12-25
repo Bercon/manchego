@@ -40,7 +40,8 @@ pub use meter::Meter;
 pub use read::read;
 pub use search::{another, improve, Effort};
 
-use dictionary::{word_bits, word_bytes};
+pub use dictionary::word_bytes;
+use dictionary::word_bits;
 use symbols::{contexts, distance_symbol, long_distance_symbol};
 
 /// The longest page: distances reach all of it.

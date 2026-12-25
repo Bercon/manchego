@@ -385,7 +385,7 @@ Default `true`. A float literal with an exponent may also print without it (`1e-
 
 ### `opt.spare_bytes`
 
-Default `true`. After a search at the final coding, puts spaces between tokens and the zeros of `.5` and `1.` into the page where they make it smaller: a copy that would end there runs on. The page's markup, scripts and shaders keep their tokens. It takes about a byte a page off for 2.5% more processor time.
+Default `true`. After a search at the final coding, puts spaces between tokens and the zeros of `.5` and `1.` into the page where they make it smaller: a copy that would end there runs on. Then a page that ends in `</script>` gets the end that a word of Brotli's dictionary makes cheapest: `}</script>` may become `}`, a line break, `</script>` and a line break, or an unfinished `<script ` may follow, which browsers drop. The page's markup, scripts and shaders keep their tokens. It takes about a byte a page off for 2.5% more processor time.
 
 ### `opt.letter_moves`
 

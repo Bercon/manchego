@@ -84,7 +84,7 @@ With `output.server: zip` the cost is the page's bits packed with [PPMd](PPMD.md
    - every relocation (a declaration moved to another place, a script variable given another name, and with `local_group_moves` a local moved to another name group or to one of its own).
 4. **The walks** anneal, one a thread, each on a seed of its own: a candidate that costs more than the current state is taken with a chance that falls with the difference and with the temperature. They come in rounds. Each goes on from the best few ends of the one before, at a lower temperature.
 5. **The polish** again, after the last round.
-6. **Spare bytes** (`src/spare.rs`, `opt.spare_bytes`). On the page the search found, a space between two tokens or the zero of `.5` and `1.` is put in wherever the coding gets smaller by it: a copy runs on, or a literal costs less. The page is only taken if its markup, its parsed scripts and its shaders' tokens are the same.
+6. **Spare bytes** (`src/spare.rs`, `opt.spare_bytes`). On the page the search found, a space between two tokens or the zero of `.5` and `1.` is put in wherever the coding gets smaller by it: a copy runs on, or a literal costs less. The page is only taken if its markup, its parsed scripts and its shaders' tokens are the same. Then the page's end (`src/ending.rs`): the dictionary has words with `</script>` in them that also hold a script's last `}` or `)()`, a semicolon, line breaks or the start of a tag that never ends. The one that makes the page smallest takes the place of the plain end.
 
 A seed and a number of walks give the same page on any number of threads.
 
@@ -218,6 +218,7 @@ The data is written compactly: tokens as lengths (they cover the text in order),
 | `src/compress/` | the page's bytes, its costs and the written stream (`mod`); rust-brotli driven directly, byte-identical to the stock writer, and its setting `brotli:` (`encoder`); a per-thread pool of the encoder's tables that skips the clearing the encoder doesn't need (`pool`); the `.cmd`s (`bootstrap`) |
 | `src/recode/` | the written file's own coding: a stream read into its choices (`read`), the symbols a command is sent as (`symbols`), the static dictionary (`dictionary`), its exact size and the stream (`meter`, `tally`, `codes`), the smallest codes with their descriptions (`finest`), codes held while the counts change (`held`), the context maps (`maps`), the cheapest parse of a window (`parse`), the changes that make it smaller (`state`, `search`), and a coding carried over to an edited page (`follow`) |
 | `src/spare.rs` | the spaces and zeros put into the found page |
+| `src/ending.rs` | the found page's end as a word of the dictionary |
 | `vendor/brotli` | rust-brotli 9.1.5 with more encoder parameters, and faster for the same streams (`vendor/brotli/MANCHEGO.md`) |
 | `src/ppmd/` | PPMd variant I, the compressor of `output.server: zip`: the model (`model`), a page's size at an order or its stream (`coder`), the size of a variant of a page from its first change on (`packer`), and how each byte was coded, for the report (`trace`) |
 | `src/zip.rs` | the ZIP `.cmd`: its two headers, the CRC, and the cost of a page in one |
