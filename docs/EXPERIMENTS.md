@@ -311,6 +311,71 @@ passes −3.4 ±1.1 on top of both, the annotated groups −1.2 ±0.6.
   had it, hidden by a sampler whose value is 0.
 - **WGSL:** a local could be replaced by its value past a write through a pointer or a `textureStore`. No example was affected.
 
+### Moves by their odds, the page's end and the finish (25 December 2026)
+
+The steps that were next in [FUTURE.md](FUTURE.md), and what a look for others found. Fresh builds of the nine examples at 20k steps
+unless said, a gain the mean a page with its standard error, "confirmed" on seeds nothing was chosen on.
+
+**All that was kept, together,** against the code before, on three seeds nothing was chosen on: −2.7 ±1.4 bytes a page (27 builds: 15 smaller, 1 the same, 11 bigger)
+at 0.91× the processor time. highway_4k came out 16 smaller, newton_protocol 10 and virgo_1302 5; core_critical 2, feenikslintu 3, incendium 3 and knits_n_sips 2 bigger.
+
+**Kept:**
+
+| Change | Bytes a page | Builds | Processor time |
+|---|---:|---|---:|
+| Moves drawn by what each cost at the start of the round (`search/odds.rs`) | −2.1 ±0.9 | 54, half of them confirming | 0.93× |
+| The page's end as the cheapest word of the dictionary (`ending.rs`) | −1.7 ±0.3 | 27 confirming: 21 / 4 / 2 | 1.03× |
+| Top-level `var x,y;` without a value dropped where nothing reads them first; `x=x;` dropped in shaders | −4.5 ±1.7 on the four examples that have them | 10 confirming: 7 / 0 / 3 | 0.98× |
+| Four changes in the carrying of a coding and the final stage | 0, the same bytes | 9 | 0.91× |
+
+- **What a move costs lasts.** On highway_4k the costs of all moves that are no renames, at a state and 5,000 steps later, have rank correlation
+  0.81. Drawn by them a move improves the page 6.5% of the time against 0.7% at random. Walks from one start promised about 6 bytes, whole
+  builds gave 2. Fresher odds, more draws by them, other weights and renames among them were level.
+- **`</script>` alone costs 28 bits,** as a word with a far transform. `}`, a line break, `</script>` and a line break is one near the
+  dictionary's start. Words that go on with an unfinished `<script ` do too: the browser drops it.
+- **The script's clean-ups don't pay everywhere.** On those three seeds they took 13 bytes off highway_4k and 6 off newton_protocol, did nothing for
+  virgo_1302 (+1) and made core_critical 6 bigger, on every seed: −2.8 on the four together.
+- **Which of Oxc's option sets is picked matters more than what it is picked for.** Without the `var`s core_critical went to the statements without
+  commas and grew by 19–24 bytes on three seeds, so a set without `sequences` has to be 4 bytes smaller to be picked.
+
+**What lost, or gained nothing:**
+- **Orders, flips and choices the copies ask for:** not built. Offline, 2–17% of the statement, declaration, operand and choice moves take one of the
+  page's copies further, and they improve it no more often than random ones. The exceptions are operands and choices at the first round's
+  heat (13% against 4%, 39% against 13%), about four such moves a page.
+- **A mini parse as a guess for all moves:** rank correlation 0.86–0.93 with the cost, but 87–98% of a candidate's time.
+- **Turns at the end** (a coding by the final stage, then a cool round of walks from it, three times): −8.1 ±2.3 at 1.71× the time, but −0.2 ±1.0 against 36k
+  steps, which take as long (17 builds). Not measured at 100k steps, where more steps give less.
+- **Crossover** (a fifth of the steps take names or declarations from another end) with clusters at 3% of the steps: −3.4 ±1.7 on the seeds
+  tried first, −1.0 ±2.0 on another (9 builds). Unresolved.
+- **More steps,** the bar for all of these, on the code before: 40k −6.3 ±1.4 at 1.88×, 60k −9.0 ±2.4 at 2.65× (12 builds each).
+- **A longer final stage:** 8 chains of 1.8M steps for 24 of 600k gave −1.1 ±0.3 on 27 fixed ends and −0.3 ±0.2 on others, at twice the clock. Three times the steps
+  gave −1.9 ±0.4. From the encoder's stream the gains look far larger than from a search's end.
+- **The finish at 100k steps** (18 builds from the same ends): twice the final stage −1.0 ±0.25, about what the time gives in steps; polish and final
+  stage in turns −0.4 ±1.0; the best 8 ends −0.4 ±0.6.
+- **Several starts** (15 with other clone names and shuffled ranks beside the consistent one, the best 8 polished and gone on from):
+  −1.7 ±1.2 at 1.36× the time (12 / 1 / 14), no better than steps. Kept apart to the end they lose on 4 KB pages. kornell_box alone was 8–12
+  bytes smaller in all five variants, on one seed. A start's end of the first round tells its final size (correlation 0.76–0.92), its size before the polish hardly.
+- **Rules for the start** (offline, the median of 12 random starts, polished): runs with the most shared statements first, and declarations in one order,
+  no change; annotated terms and statements by the statements' rules, the same on feenikslintu and 30 bits bigger on incendium. Page groups swapped in the
+  consistent start: −24, −51 and −9 bits on three pages, but the standard start itself went +111, −44 and −42. Unresolved. No two structs share fields.
+- **Calls of small functions as a choice:** a call replaced by the body on eight finished pages was bigger every time, by 15 bits at best and mostly 100–150.
+- **Repeated expressions as locals the search may declare:** −1.0 ±1.8 (7 builds). Declaring one costs 29–107 bits.
+- **`_` and `$` as names:** +0.9 ±1.4 (18 builds). Pages use 9–34 of the 52 letters.
+- **Hidden clones:** two repeated subtrees in all nine pages differ by operand order alone, about ten pairs of statements by theirs.
+- **Rare symbols removed in the final stage:** −0.6 ±0.4 bytes on 27 fixed pages at the better of two rates, nearly all from one of the three seeds. Unresolved.
+- **Rewrites tried on finished pages:** a repeated expression as a local (0 of 290 smaller), the script in an event handler, another first tag, a phrase
+  packer for the shaders (2–8 bytes saved, before an unpacker of 40), other loop forms, `<` as `<=`, more spellings of a number, the arguments' order.
+  `()=>` as `n=>` promised a byte and gave knits_n_sips +10 on two seeds.
+
+- **Renames left out by a guess** (32 bits over what would be accepted), with 23k steps for the time saved: −1.0 ±1.1 at 0.97× (27 builds). After 12 builds it
+  was −3.6 ±1.5. The guess loses about 5% of the blind renames that would have been accepted. With clusters at 3% of the steps too, for 25k steps: 2.3 ±1.0
+  bigger than without (27 builds), so the costly clusters earn their time.
+- **Oxc's option set picked by short searches** (each set polished, the best two a round of walks): −1.8 ±1.5 at 1.27× the time (21 builds, against the code
+  before the `var`s were dropped), all of it on highway_4k and newton_protocol. More steps give more for that time.
+
+**Not merged, a choice for the authors:** float literals of the shaders printed as nearby numbers (`opt.number_tolerance`, off by default). −4.9 ±2.8 bytes at 1%
+and −6.4 ±4.5 at 2%, at the same time (18 builds). Most of it is knits_n_sips (−32 and −55); the other eight average −1.5 and −0.4. The pictures were not compared.
+
 ## Search algorithms
 
 Measured on the search at Brotli's cost (`search.cost: brotli`).
@@ -729,8 +794,8 @@ Measured and left out:
 - On INCENDIUM's hand-written shaders, the simplify, inline-locals and float-loops passes each take
   about 70 bytes off the page and land within the seed spread: the shorter code compresses worse.
   Inlining, reuse and comma bodies change nothing there.
-- Dropping the script's top-level `var`/`let`/`const` keywords (`opt.js.drop_top_level_vars`) cost highway_4k about 15 bytes (its
-  minified script's declarations are cheap after Brotli), so highway_4k keeps them.
+- Dropping the script's top-level `var`/`let`/`const` keywords (`opt.js.drop_top_level_vars`) cost highway_4k about 15 bytes at Brotli's
+  cost. At the final coding, with the names without a value dropped too, it takes 7 off.
 - The context's name in front of every WebGL call against bare calls inside `with`: the prefix costs
   1–20 bytes, so six examples use `with`.
 - Argument flips (`min`, `max`, `dot`, `distance` arguments in either order) and halves (`x*.5` /

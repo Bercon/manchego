@@ -21,6 +21,9 @@ it](EXPERIMENTS.md#twenty-experiments-on-the-coded-pages-december-2026) say abou
   made 32 times for each candidate costed, beats drawing at random.
 - **One good end and a long final stage** beat several ends and several turns, at 20k steps.
 - **Gains don't add up.** What helps by 1–3 bytes alone is often worth nothing beside the rest. Measure on the merged code.
+- **Steps are the bar.** 36k steps take 1.66 times the time of 20k and save about 7 bytes on a 4 KB page. What costs time has to beat that, in
+  the same builds: several ideas looked better than steps until they were compared so.
+- **Fixed starts promise too much.** Walks from one start, and the final stage from the encoder's stream, showed three times and more what whole builds gave.
 
 ## Next steps
 
@@ -28,58 +31,42 @@ The most promising first, by expected gain against the work and the risk.
 
 | # | Step | Expected gain | Work |
 |---:|---|---|---|
-| 1 | [Other moves guessed first](#1-other-moves-guessed-first) | a few bytes a page | days |
-| 2 | [Orders the copies ask for](#2-orders-the-copies-ask-for) | unknown | days |
-| 3 | [The finish of long builds](#3-the-finish-of-long-builds) | 1–2 bytes a page at 100k steps | hours, long builds |
-| 4 | [The start](#4-the-start) | unknown | hours each |
-| 5 | [Faster candidates](#5-faster-candidates) | a few bytes a page at 20k steps | days |
+| 1 | [A walk's cost nearer the final stage's](#1-a-walks-cost-nearer-the-final-stages) | unknown, perhaps the largest | days |
+| 2 | [Many starts for 1 KB intros](#2-many-starts-for-1-kb-intros) | up to 10 bytes on some | hours |
+| 3 | [Turns in long builds](#3-turns-in-long-builds) | a few bytes a page at 100k steps | hours, long builds |
+| 4 | [Moves in a script with `with`](#4-moves-in-a-script-with-with) | unknown | hours |
 
-### 1. Other moves guessed first
+### 1. A walk's cost nearer the final stage's
 
-Half the steps draw 32 renames and cost the one guessed best (`search::links`). Operands, statement orders and choices are
-still drawn blindly. The same guess would do for them: the literals that change, the copies that break or join. The
-guess credits copies that join now; it could credit new ones too.
+The coding a walk carries is 23–32 bytes above the written one on a 4 KB page, and that gap varies by 2–4 bytes, as much as the pages do. Among the 32
+ends of one highway_4k build the walks' cost and the final size have rank correlation 0.23, 0.48 after the polish. So the search picks among its ends half blindly.
 
-### 2. Orders the copies ask for
+### 2. Many starts for 1 KB intros
 
-A copy that ends at two different names proposes a rename. One that ends inside a statement run, or at an operator whose
-operands stand the other way round, could propose the order that lets it go on.
+The start is the same for every seed. From 16 to 32 different ones kornell_box came out 8–12 bytes smaller, on one seed; fluid_dynamics_101 didn't. A small page's
+walks are cheap, so it can afford them. 4 KB pages can't.
 
-### 3. The finish of long builds
+### 3. Turns in long builds
 
-Several ends finished, turns of polish and final stage, and parts taken from other ends lose at 20k steps. At 100k they are
-not measured on the merged code; without the freer names they gained 1.9 ±0.7 bytes a page together. The code is in the git
-history (50ded55, 2e804d2 and 3f5d8fd), each with its revert.
+A coding by the final stage, then a cool round of walks from it, several times. At 20k steps it is level with more steps. At 100k and up, where steps give less, it
+isn't measured. The same goes for crossover: names and declarations taken from another walk's end.
 
-### 4. The start
+### 4. Moves in a script with `with`
 
-The clone names and the consistent start are worth about 5 bytes a page, more than most changes of the search. These were never tried
-one by one, each measured with `--steps 1` builds first:
-- *Shared preambles:* the statements several functions or shaders begin with, first and in one order.
-- *Field order:* the fields of structs and uniform blocks in one order wherever they appear.
-- *Terms:* the terms of a `/*@REORDER*/` sum or product by the same rule as statements.
-- *Page order:* the shaders that share the most code next to each other.
-- *Several starts,* polished differently and chosen between late instead of after the first round. One start 39 bits smaller
-  gave core_critical 6–8 bytes more on all three seeds.
-
-### 5. Faster candidates
-
-- **The coding the search starts from** takes 1.5 s on eight threads. 24 chains of half the length save 0.7 s, but the pages
-  were 2.4 ±1.3 bytes bigger over 44 builds: worth another try only with more seeds.
-- **Relax together the paths that share their last distances** in the window's parse: about 5% of a carry.
-- **The polish's last round,** which only confirms that nothing helps any more, is about half of a polish.
-
-*Decide* on time alone where the codings stay the same.
+Every global of such a script counts as a property that may be the object's, which rules out most orders and operand flips. The script's own names, which the object
+doesn't have, could be freed.
 
 ## Smaller or less certain
 
-- **Calls of small functions as a choice,** like the locals: the call or its body at each use.
-- **`_` and `$` as names.** Both are legal (`$` only in the script) and not used.
+- **Shader locals as module variables:** `float a=e;` in several functions as `a=e;`, with `a` declared once. Before a search it takes 4–11 bytes off three
+  examples. With one it isn't measured, nor is what it does to the shaders' speed.
+- **Shader numbers printed as nearby ones,** within a tolerance the author sets: 30–60 bytes on knits_n_sips, about a byte on the others. It changes the picture,
+  so it needs a comparison of the frames.
+- **Page groups swapped in the consistent start:** a byte a page at most.
+- **Script locals that are never live together under one name,** as `reuse` does for the shaders: 2–3 bytes on five examples.
 - **The guess for PPMd,** and the new moves in the ZIP's walks. They share the freer names: in short searches 23 bytes a
   page smaller, but feenikslintu and incendium 10–32 bigger.
 - **Rare symbols removed in the final stage,** aimed at the costliest ones: perhaps half a byte.
-- **Other hidden similarity:** operand order, statement order and alternatives also hide repeated code
-  from the clone detector. The same approach (a canonical form, then align the copies) would apply.
 
 ## Features
 
