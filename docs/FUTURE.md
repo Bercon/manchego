@@ -44,7 +44,7 @@ ends of one highway_4k build the walks' cost and the final size have rank correl
 ### 2. Many starts for 1 KB intros
 
 The start is the same for every seed. From 16 to 32 different ones kornell_box came out 8–12 bytes smaller, on one seed; fluid_dynamics_101 didn't. A small page's
-walks are cheap, so it can afford them. 4 KB pages can't.
+walks are cheap, so it can afford them. 4 KB pages can't, or can they? Lets say we run 10min, what is best use of that time to come out with the smallest intro when Brotli encoded (which is super fast I think?).
 
 ### 3. Turns in long builds
 
