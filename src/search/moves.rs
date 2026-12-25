@@ -68,16 +68,16 @@ impl MoveKind {
     /// The name in the move statistics.
     pub fn name(self) -> &'static str {
         [
-            "decls", "module names", "local names", "fields", "statements", "choices", "operands", "commas", "field set", "js names", "alias key",
-            "page groups", "object keys", "short names", "letters", "copies", "clusters", "inlines",
+            "decls", "module names", "local names", "fields", "statements", "choices", "operands", "commas", "field set", "js names",
+            "alias key", "page groups", "object keys", "short names", "letters", "copies", "clusters", "inlines",
         ][self as usize]
     }
 
     /// The manchego.yaml "opt.skip_moves" key.
     pub fn key(self) -> &'static str {
         [
-            "decls", "module_names", "local_names", "fields", "statements", "choices", "operands", "commas", "swizzles", "js_names", "aliases", "page", "keys",
-            "short_names", "letters", "copies", "clusters", "inlines",
+            "decls", "module_names", "local_names", "fields", "statements", "choices", "operands", "commas", "swizzles", "js_names",
+            "aliases", "page", "keys", "short_names", "letters", "copies", "clusters", "inlines",
         ][self as usize]
     }
 
@@ -109,11 +109,14 @@ impl MoveKind {
         use MoveKind::*;
         match lang {
             SiteLang::Shader => match self {
-                Decls | ModuleNames | LocalNames | Fields | Statements | Choices | Operands | FieldSet | Release | Letters | Copies | Clusters | Inlines => true,
+                Decls | ModuleNames | LocalNames | Fields | Statements | Choices | Operands | FieldSet | Release | Letters | Copies
+                | Clusters | Inlines => true,
                 Commas => !wgsl,
                 JsNames | Alias | Page | Keys => false,
             },
-            SiteLang::Js => matches!(self, Decls | LocalNames | Statements | Choices | Operands | Commas | Keys | JsNames | Release | Copies | Clusters),
+            SiteLang::Js => {
+                matches!(self, Decls | LocalNames | Statements | Choices | Operands | Commas | Keys | JsNames | Release | Copies | Clusters)
+            }
         }
     }
 
@@ -171,7 +174,9 @@ impl PairKind {
             PairKind::ModuleRank => MoveKind::ModuleNames,
             PairKind::LocalGroups | PairKind::LocalMove => MoveKind::LocalNames,
             PairKind::Fields => MoveKind::Fields,
-            PairKind::Stmt(_) | PairKind::Forced(_) | PairKind::Terms(_) | PairKind::ForcedMove(_) | PairKind::TermsMove(_) => MoveKind::Statements,
+            PairKind::Stmt(_) | PairKind::Forced(_) | PairKind::Terms(_) | PairKind::ForcedMove(_) | PairKind::TermsMove(_) => {
+                MoveKind::Statements
+            }
             PairKind::Decls | PairKind::DeclMove => MoveKind::Decls,
             PairKind::Js | PairKind::JsRename => MoveKind::JsNames,
             PairKind::Give(kind) => kind,

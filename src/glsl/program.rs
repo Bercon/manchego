@@ -1,8 +1,8 @@
 //! The shader parts (common, then the programs) as one module (parse_program) and back
 //! (split_program), and the short names the renaming hands out.
 
-use crate::glsl::ast::{tree_eq, Id, Lang, Module, ModuleInfo, Node, Section};
-use crate::glsl::parse::{parse, preprocess, Result};
+use crate::glsl::ast::{Id, Lang, Module, ModuleInfo, Node, Section, tree_eq};
+use crate::glsl::parse::{Result, parse, preprocess};
 use crate::glsl::print::{print_decls, print_module, print_module_pretty};
 use crate::glsl::resolve::is_taken;
 use std::collections::HashMap;
@@ -119,9 +119,10 @@ fn one_statement_choice(m: &mut Module, options: &[Id]) -> Option<Id> {
     let first = one[0];
     let slot = |m: &Module, s: Id| -> Option<Id> {
         let same = match (m.node(first), m.node(s)) {
-            (Node::VarDecl { kind: k1, name: n1, ty: t1, init: Some(_), .. }, Node::VarDecl { kind: k2, name: n2, ty: t2, init: Some(_), .. }) => {
-                k1 == k2 && n1 == n2 && m.type_key(*t1) == m.type_key(*t2)
-            }
+            (
+                Node::VarDecl { kind: k1, name: n1, ty: t1, init: Some(_), .. },
+                Node::VarDecl { kind: k2, name: n2, ty: t2, init: Some(_), .. },
+            ) => k1 == k2 && n1 == n2 && m.type_key(*t1) == m.type_key(*t2),
             (Node::Assign { lhs: l1, op: o1, .. }, Node::Assign { lhs: l2, op: o2, .. }) => o1 == o2 && tree_eq(m, *l1, m, *l2, false),
             (Node::Return { expr: Some(_) }, Node::Return { expr: Some(_) }) => true,
             _ => false,
@@ -151,7 +152,11 @@ fn one_statement_choice(m: &mut Module, options: &[Id]) -> Option<Id> {
 /// with @compute, @vertex or @fragment), called main / main_<part> inside the module like GLSL's
 /// main; substituted_letters: ModuleInfo::substituted_letters.
 pub fn parse_program_lang(lang: Lang, sources: &[(&str, &str)], substituted_letters: &str) -> Result<Module> {
-    let info = ModuleInfo { parts: sources.iter().map(|s| s.0.to_string()).collect(), substituted_letters: substituted_letters.to_string(), ..ModuleInfo::default() };
+    let info = ModuleInfo {
+        parts: sources.iter().map(|s| s.0.to_string()).collect(),
+        substituted_letters: substituted_letters.to_string(),
+        ..ModuleInfo::default()
+    };
     let mut m = Module { info: Arc::new(info), lang, ..Module::default() };
     let mut groups = 0u32;
     for (k, &(part_name, text)) in sources.iter().enumerate() {
@@ -200,7 +205,10 @@ pub fn parse_program_lang(lang: Lang, sources: &[(&str, &str)], substituted_lett
         let s = m.section(d).unwrap();
         if let Some(prev) = seen.get(&name) {
             if *prev == s {
-                return Err(format!("'{name}' is declared twice in {} (one declaration per name: no overloads or prototypes)", part_name(&m, s)));
+                return Err(format!(
+                    "'{name}' is declared twice in {} (one declaration per name: no overloads or prototypes)",
+                    part_name(&m, s)
+                ));
             }
             return Err(format!(
                 "'{name}' is declared in both {} and {}: the shaders are minimized as one program, so give it one name per part or move it to common.glsl",
@@ -281,7 +289,12 @@ pub fn split_program(m: &mut Module, mode: PrintMode, comments: Option<&HashMap<
 
 /// split_program with every entry point printed as `entry` (the report's print with the source's
 /// names calls WGSL's `main`); None: as the page has it.
-pub fn split_program_entry(m: &mut Module, mode: PrintMode, comments: Option<&HashMap<Id, String>>, entry_as: Option<&str>) -> Result<Vec<String>> {
+pub fn split_program_entry(
+    m: &mut Module,
+    mode: PrintMode,
+    comments: Option<&HashMap<Id, String>>,
+    entry_as: Option<&str>,
+) -> Result<Vec<String>> {
     let n = part_count(m);
     let mut out = Vec::with_capacity(n);
     for k in 0..n {
@@ -425,9 +438,9 @@ pub fn names_for(m: &Module) -> &'static [String] {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_program, split_program, PrintMode};
-    use crate::glsl::types::{type_of, ScopedTypes};
+    use super::{PrintMode, parse_program, split_program};
     use crate::glsl::ast::Node;
+    use crate::glsl::types::{ScopedTypes, type_of};
 
     #[test]
     fn uniform_arrays() {
@@ -446,7 +459,12 @@ mod tests {
     #[test]
     fn programs_with_uniforms() {
         let post = "uniform sampler2D S;void main(){gl_FragColor=texture2D(S,gl_FragCoord.xy);}";
-        let mut m = parse_program(&[("common", "precision highp float;"), ("scene", "uniform float T;void main(){gl_FragColor=vec4(T);}"), ("post", post)]).unwrap();
+        let mut m = parse_program(&[
+            ("common", "precision highp float;"),
+            ("scene", "uniform float T;void main(){gl_FragColor=vec4(T);}"),
+            ("post", post),
+        ])
+        .unwrap();
         let code = split_program(&mut m, PrintMode::Checked, None).unwrap();
         assert_eq!(code.len(), 3);
         assert_eq!(code[2], post);
@@ -467,7 +485,9 @@ precision highp float;uniform sampler2D A;";
         assert_eq!(code, ["precision highp float;uniform sampler2D A;", scene, post]);
         split_program(&mut m, PrintMode::Pretty, None).unwrap();
         let env = ScopedTypes::new(&m, &m.decls);
-        let call = (0..m.nodes.len() as u32).find(|&n| matches!(m.node(n), Node::Call { callee, .. } if m.type_name(*callee) == "texture")).unwrap();
+        let call = (0..m.nodes.len() as u32)
+            .find(|&n| matches!(m.node(n), Node::Call { callee, .. } if m.type_name(*callee) == "texture"))
+            .unwrap();
         assert_eq!(type_of(&env, &m, call).as_deref(), Some("vec4"));
         for bad in ["layout(location=9)out vec4 O;void main(){}", "layout(binding=0)out vec4 O;void main(){}"] {
             assert!(parse_program(&[("common", ""), ("scene", bad)]).is_err(), "{bad}");

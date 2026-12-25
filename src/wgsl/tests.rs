@@ -81,7 +81,9 @@ fn literals() {
 
 #[test]
 fn templates_and_alternatives() {
-    let out = round_trip("fn f(p: vec3f) -> f32 { var a = array<f32, 2>(1., 2.); let b = bitcast<u32>(p.x); return (a[0] * p.x /*| p.x * a[0] */) + f32(b); }");
+    let out = round_trip(
+        "fn f(p: vec3f) -> f32 { var a = array<f32, 2>(1., 2.); let b = bitcast<u32>(p.x); return (a[0] * p.x /*| p.x * a[0] */) + f32(b); }",
+    );
     assert_eq!(out, "fn f(p:vec3f)->f32{var a=array<f32,2>(1.,2.);let b=bitcast<u32>(p.x);return a[0]*p.x+f32(b);}");
     naga_ok(&out).unwrap();
     // nested template lists closed by >>
@@ -129,7 +131,9 @@ fn incendium_shaders() {
         out + &rest
     };
     round_trip(&fill(&common));
-    for f in ["advect", "blur", "composite", "divergence", "gradient_subtract", "interpolate", "lighting", "music", "render", "restrict", "solve"] {
+    for f in [
+        "advect", "blur", "composite", "divergence", "gradient_subtract", "interpolate", "lighting", "music", "render", "restrict", "solve",
+    ] {
         let src = read(&format!("{dir}/{f}.wgsl")).unwrap();
         // the ALTERNATIVE lines declare a name twice: fine for the parser
         round_trip(&fill(&src));
@@ -141,11 +145,15 @@ fn incendium_shaders() {
 /// common + part.
 #[test]
 fn incendium_example() {
-    use crate::glsl::minify::{minify_program, Program};
+    use crate::glsl::minify::{Program, minify_program};
     use crate::search::state::SearchState;
     let project = crate::project::Project::load(std::path::Path::new("examples/incendium/manchego.yaml")).unwrap();
     let sources = project.sources().unwrap();
-    let program = Program { lang: project.api.lang(), substituted_letters: project.substituted_letters.clone(), script_names: project.script_names().unwrap() };
+    let program = Program {
+        lang: project.api.lang(),
+        substituted_letters: project.substituted_letters.clone(),
+        script_names: project.script_names().unwrap(),
+    };
     assert_eq!(program.script_names, ["velocity_out", "smoke_out", "tmp"]);
     let m = minify_program(&program, &sources, &["dce", "inline", "simplify", "reuse"], None, 1, false).unwrap();
     let start = SearchState::new(m, true, true).unwrap();
@@ -170,11 +178,15 @@ fn incendium_example() {
 /// random search moves.
 #[test]
 fn feenikslintu_example() {
-    use crate::glsl::minify::{minify_program, Program};
+    use crate::glsl::minify::{Program, minify_program};
     use crate::search::state::SearchState;
     let project = crate::project::Project::load(std::path::Path::new("examples/feenikslintu/manchego.yaml")).unwrap();
     let sources = project.sources().unwrap();
-    let program = Program { lang: project.api.lang(), substituted_letters: project.substituted_letters.clone(), script_names: project.script_names().unwrap() };
+    let program = Program {
+        lang: project.api.lang(),
+        substituted_letters: project.substituted_letters.clone(),
+        script_names: project.script_names().unwrap(),
+    };
     let m = minify_program(&program, &sources, &["dce", "inline", "simplify", "reuse"], None, 1, false).unwrap();
     let start = SearchState::new(m, true, true).unwrap();
     let mut moved = start.clone();
@@ -192,7 +204,7 @@ const Z_INCENDIUM: &str = "1,2,3";
 
 /// z: what the script puts for a Z left in the code (feenikslintu: its Bezier points, vec3s).
 fn incendium_validate(sources: &[(String, String)], s: &mut crate::search::state::SearchState, z: &str) {
-    use crate::glsl::program::{split_program, PrintMode};
+    use crate::glsl::program::{PrintMode, split_program};
     s.apply_names();
     s.verify().unwrap();
     let names: Vec<(String, String)> = s.uniforms();
@@ -216,8 +228,10 @@ fn incendium_validate(sources: &[(String, String)], s: &mut crate::search::state
         // naga's validator doesn't take them yet: its parse (which types every expression) must
         // pass, its validation may fail only on them
         match naga_ok(&text) {
-            Err(e) if !e.contains("InvalidArgumentPointerSpace") => panic!("{part}: {e}
-{text}"),
+            Err(e) if !e.contains("InvalidArgumentPointerSpace") => panic!(
+                "{part}: {e}
+{text}"
+            ),
             _ => {}
         }
     }
@@ -226,8 +240,8 @@ fn incendium_validate(sources: &[(String, String)], s: &mut crate::search::state
 /// The passes on a one-part WGSL program (the part's code after dce, inline, simplify and reuse
 /// and the renaming, both checked); naga accepts it.
 fn passes(src: &str) -> String {
-    use crate::glsl::minify::{minify_program, Program};
-    use crate::glsl::program::{split_program, PrintMode};
+    use crate::glsl::minify::{Program, minify_program};
+    use crate::glsl::program::{PrintMode, split_program};
     use crate::search::state::SearchState;
     match naga_ok(src) {
         Err(e) if !e.contains("InvalidArgumentPointerSpace") => panic!("source rejected by naga: {e}\n{src}"),
@@ -252,27 +266,39 @@ const BUF: &str = "@group(0)@binding(0)var<storage,read_write>A:array<f32>;\n";
 #[test]
 fn passes_keep_wgsl_types() {
     // a u32 parameter always given 256: substituted as 256u, not as an i32
-    let out = passes(&format!("{BUF}fn h(t:u32,p:vec3u)->u32{{var k=t;return p.x+p.y*k;}}@compute @workgroup_size(1) fn main(@builtin(global_invocation_id) g:vec3u){{A[h(256,g)]=1.;A[h(256,g+1)]=2.;}}"));
+    let out = passes(&format!(
+        "{BUF}fn h(t:u32,p:vec3u)->u32{{var k=t;return p.x+p.y*k;}}@compute @workgroup_size(1) fn main(@builtin(global_invocation_id) g:vec3u){{A[h(256,g)]=1.;A[h(256,g+1)]=2.;}}"
+    ));
     assert!(!out.contains("var") || out.contains("256u"), "{out}");
     // an abstract literal local keeps its default type
-    let out = passes(&format!("{BUF}@compute @workgroup_size(1) fn main(@builtin(global_invocation_id) g:vec3u){{var c=3;var s=0.;for(var i=0;i<c;i++){{s+=f32(i);}}A[g.x]=s*2.+f32(c);}}"));
+    let out = passes(&format!(
+        "{BUF}@compute @workgroup_size(1) fn main(@builtin(global_invocation_id) g:vec3u){{var c=3;var s=0.;for(var i=0;i<c;i++){{s+=f32(i);}}A[g.x]=s*2.+f32(c);}}"
+    ));
     assert!(out.contains("s*2+") || out.contains("*2+"), "{out}");
     // a function returning an abstract literal isn't substituted where its type would change
-    let out = passes(&format!("{BUF}fn k()->f32{{return 2;}}@compute @workgroup_size(1) fn main(@builtin(global_invocation_id) g:vec3u){{var x=k();x+=.5;A[g.x]=x;}}"));
+    let out = passes(&format!(
+        "{BUF}fn k()->f32{{return 2;}}@compute @workgroup_size(1) fn main(@builtin(global_invocation_id) g:vec3u){{var x=k();x+=.5;A[g.x]=x;}}"
+    ));
     assert!(!out.contains("var a=2;") && !out.contains("=2;a+="), "{out}");
 }
 
 #[test]
 fn passes_on_pointers_and_constructors() {
     // a pointer argument substitutes: (*p)[i] becomes the buffer itself
-    let out = passes(&format!("{BUF}fn r(p:ptr<storage,array<f32>,read_write>,i:u32)->f32{{return (*p)[i]+(*p)[i+1];}}@compute @workgroup_size(1) fn main(@builtin(global_invocation_id) g:vec3u){{A[0]=r(&A,g.x);}}"));
+    let out = passes(&format!(
+        "{BUF}fn r(p:ptr<storage,array<f32>,read_write>,i:u32)->f32{{return (*p)[i]+(*p)[i+1];}}@compute @workgroup_size(1) fn main(@builtin(global_invocation_id) g:vec3u){{A[0]=r(&A,g.x);}}"
+    ));
     assert!(!out.contains("*&") && !out.contains("(*"), "{out}");
     // vec3f(0.) is vec3f(); a concrete component fixes vec3f( to vec3(
-    let out = passes(&format!("{BUF}@compute @workgroup_size(1) fn main(@builtin(global_invocation_id) g:vec3u){{var v=vec3f(0.);var x=A[g.x];v+=vec3f(x,1.,2.);A[g.y]=v.y+v.z;}}"));
+    let out = passes(&format!(
+        "{BUF}@compute @workgroup_size(1) fn main(@builtin(global_invocation_id) g:vec3u){{var v=vec3f(0.);var x=A[g.x];v+=vec3f(x,1.,2.);A[g.y]=v.y+v.z;}}"
+    ));
     assert!(out.contains("vec3f()") || !out.contains("vec3f(0"), "{out}");
-    assert!(out.contains("vec3(") , "{out}");
+    assert!(out.contains("vec3("), "{out}");
     // a write through a pointer parameter is a side effect: the call stays
-    let out = passes(&format!("{BUF}fn w(p:ptr<function,f32>){{*p+=1.;}}@compute @workgroup_size(1) fn main(@builtin(global_invocation_id) g:vec3u){{var s=A[g.x];w(&s);w(&s);A[g.x]=s;}}"));
+    let out = passes(&format!(
+        "{BUF}fn w(p:ptr<function,f32>){{*p+=1.;}}@compute @workgroup_size(1) fn main(@builtin(global_invocation_id) g:vec3u){{var s=A[g.x];w(&s);w(&s);A[g.x]=s;}}"
+    ));
     assert!(out.contains("+=1") || out.matches("+1").count() >= 2, "{out}");
 }
 
@@ -289,13 +315,16 @@ fn typed_folds_loop_bounds_and_constant_calls() {
     let out = passes(&main("var s=0.;for(var i=0;i<10;i++){if(i>=4){break;}s+=A[i];}A[g.x]=s;"));
     assert!(out.contains("<4"), "{out}");
     // a call of constants: an f32 parameter computes as f32 (3/2 would be 1)
-    let out = passes(&format!("{BUF}fn h(x:f32)->f32{{return x/2;}}@compute @workgroup_size(1) fn main(@builtin(global_invocation_id) g:vec3u){{A[g.x]=h(3)+A[1];A[g.y]=h(5)+A[2];}}"));
+    let out = passes(&format!(
+        "{BUF}fn h(x:f32)->f32{{return x/2;}}@compute @workgroup_size(1) fn main(@builtin(global_invocation_id) g:vec3u){{A[g.x]=h(3)+A[1];A[g.y]=h(5)+A[2];}}"
+    ));
     assert!(out.contains("1.5") && out.contains("2.5"), "{out}");
     // with matrices, a * of two vectors or scalars still swaps; a matrix product doesn't
     let src = main("let m=mat2x2f(A[0],A[1],A[2],A[3]);let v=vec2f(A[4],A[5]);let w=m*v;A[g.x]=w.x*A[6]+dot(v,v)*w.y;");
     passes(&src);
     let program = crate::glsl::minify::Program { lang: crate::glsl::ast::Lang::Wgsl, ..Default::default() };
-    let m = crate::glsl::minify::minify_program(&program, &[("common".into(), String::new()), ("main".into(), src)], &[], None, 1, false).unwrap();
+    let m = crate::glsl::minify::minify_program(&program, &[("common".into(), String::new()), ("main".into(), src)], &[], None, 1, false)
+        .unwrap();
     let ops = crate::search::state::swappable_binaries(&m);
     let muls = ops.iter().filter(|&&n| matches!(m.node(n), crate::glsl::ast::Node::Binary { op: "*", .. })).count();
     assert_eq!(muls, 2, "the two scalar products, not m*v");
@@ -303,7 +332,9 @@ fn typed_folds_loop_bounds_and_constant_calls() {
 
 #[test]
 fn passes_keep_loops_and_switches() {
-    passes(&format!("{BUF}@compute @workgroup_size(1) fn main(@builtin(global_invocation_id) g:vec3u){{var s=0.;var i=0u;loop{{s+=A[i];continuing{{i++;break if i>=g.x;}}}}switch g.y{{case 0u,1u{{s*=2.;}}default{{s=0.;}}}}A[0]=s;}}"));
+    passes(&format!(
+        "{BUF}@compute @workgroup_size(1) fn main(@builtin(global_invocation_id) g:vec3u){{var s=0.;var i=0u;loop{{s+=A[i];continuing{{i++;break if i>=g.x;}}}}switch g.y{{case 0u,1u{{s*=2.;}}default{{s=0.;}}}}A[0]=s;}}"
+    ));
 }
 
 #[test]
@@ -317,8 +348,14 @@ fn parse_table() {
         ("fn f(a:bool){ if a { } else if !a { } else { } }", "fn f(a:bool){if a{}else if!a{}else{}}"),
         ("fn f(a:bool){ loop { if a { break; } continuing { break if a; } } }", "fn f(a:bool){loop{if a{break;}continuing{break if a;}}}"),
         ("fn f(a:i32){ var b=a; b++; b--; b+=1; b<<=1u; b>>=1u; }", "fn f(a:i32){var b=a;b++;b--;b+=1;b<<=1u;b>>=1u;}"),
-        ("fn f(){ var c=0; for(;;){break;} for(var i=0;i<2;i++){c+=i;} while c>0 {c--;} }", "fn f(){var c=0;for(;;){break;}for(var i=0;i<2;i++){c+=i;}while c>0{c--;}}"),
-        ("fn f(x:i32){ switch(x){ case 1, 2: { let y=2; var z=y; } case default { } } }", "fn f(x:i32){switch x{case 1,2{let y=2;var z=y;}default{}}}"),
+        (
+            "fn f(){ var c=0; for(;;){break;} for(var i=0;i<2;i++){c+=i;} while c>0 {c--;} }",
+            "fn f(){var c=0;for(;;){break;}for(var i=0;i<2;i++){c+=i;}while c>0{c--;}}",
+        ),
+        (
+            "fn f(x:i32){ switch(x){ case 1, 2: { let y=2; var z=y; } case default { } } }",
+            "fn f(x:i32){switch x{case 1,2{let y=2;var z=y;}default{}}}",
+        ),
         ("fn f(x:i32){ switch x { case 1, default: {} } }", "fn f(x:i32){switch x{case 1,default{}}}"),
         ("fn f(p:ptr<function,i32>){ *p=1; let q=&*p; }", "fn f(p:ptr<function,i32>){*p=1;let q=&*p;}"),
         ("fn f(){ var a:array<array<f32,2>,2>; a[0][1]=1.; }", "fn f(){var a:array<array<f32,2>,2>;a[0][1]=1.;}"),
@@ -333,13 +370,19 @@ fn parse_table() {
         ("@group(0) alias A=f32;", "error: WGSL line 1 near \"alias\": attributes on an alias"),
         ("let x=1;", "error: WGSL line 1 near \"let\": expected a module-scope declaration"),
         ("@foo(+) fn f(){}", "error: WGSL line 1 near \"+\": expected an attribute argument"),
-        ("var<private> a: array<f32, 1.5>;", "error: WGSL line 1 near \"1.5\": a template argument must be a type, a word or an integer literal"),
+        (
+            "var<private> a: array<f32, 1.5>;",
+            "error: WGSL line 1 near \"1.5\": a template argument must be a type, a word or an integer literal",
+        ),
         ("fn f(){ override a=1; }", "error: WGSL line 1 near \"override\": expected an expression"),
         ("fn f(){ var a; }", "error: WGSL line 1 near \";\": a declaration needs a type or an initializer"),
         ("fn f(){", "error: WGSL line 1 near \"\": unexpected end"),
         ("fn f(){ for(var i=0;i<2;let j=1){} }", "error: WGSL line 1 near \")\": a for update can't declare"),
         ("fn f(){ 1+2; }", "error: WGSL line 1 near \"+\": expected a declaration, assignment, increment or call statement"),
-        ("fn f(a:i32)->i32{ return (a /*| a a */); }", "error: WGSL line 1 near \"a\": an alternative comment must hold exactly one expression"),
+        (
+            "fn f(a:i32)->i32{ return (a /*| a a */); }",
+            "error: WGSL line 1 near \"a\": an alternative comment must hold exactly one expression",
+        ),
         ("fn f()->i32{ return vec2<i32>; }", "error: WGSL line 1 near \";\": a template list without a call"),
         ("fn f()->i32{ return ); }", "error: WGSL line 1 near \")\": expected an expression"),
         ("fn f(x:i32){ switch x { default, case 3 { } } }", "error: WGSL line 1 near \",\": expected \"{\""),
@@ -361,7 +404,11 @@ fn probe() {
     let Some(path) = std::env::var_os("PROBE_IN") else { return };
     for c in std::fs::read_to_string(path).unwrap().lines().filter(|l| !l.is_empty()) {
         let got = parse(c).and_then(|m| print_module(&m, &m.decls, None, true)).unwrap_or_else(|e| format!("error: {e}"));
-        let naga = if got.starts_with("error") { String::new() } else { naga_ok(&got).err().map_or(String::new(), |e| format!(" NAGA {}", e.lines().next().unwrap_or(""))) };
+        let naga = if got.starts_with("error") {
+            String::new()
+        } else {
+            naga_ok(&got).err().map_or(String::new(), |e| format!(" NAGA {}", e.lines().next().unwrap_or("")))
+        };
         println!("PROBE ({c:?}, {got:?}),{naga}");
     }
 }
@@ -370,7 +417,8 @@ fn probe() {
 #[test]
 fn sorted_runs() {
     use crate::search::state::SearchState;
-    let src = format!("{BUF}@compute @workgroup_size(1) fn main(@builtin(global_invocation_id) g:vec3u){{let x=A[g.x];let y=A[g.y];A[0]=x+y;}}");
+    let src =
+        format!("{BUF}@compute @workgroup_size(1) fn main(@builtin(global_invocation_id) g:vec3u){{let x=A[g.x];let y=A[g.y];A[0]=x+y;}}");
     let mut s = SearchState::new(parse(&src).unwrap(), true, false).unwrap();
     assert!(!s.a.stmt_runs.is_empty());
     for rule in 0..4 {
@@ -384,10 +432,12 @@ fn sorted_runs() {
 /// every output. Other uses, and suffixed literals, keep the int counter.
 #[test]
 fn float_loops() {
-    use crate::glsl::minify::{minify_program, Program};
-    use crate::glsl::program::{split_program, PrintMode};
+    use crate::glsl::minify::{Program, minify_program};
+    use crate::glsl::program::{PrintMode, split_program};
     use crate::glsl::simplify;
-    let main = |body: &str| format!("{BUF}@compute @workgroup_size(1) fn main(@builtin(global_invocation_id) g:vec3u){{var s=A[g.x];{body}A[g.y]=s;}}");
+    let main = |body: &str| {
+        format!("{BUF}@compute @workgroup_size(1) fn main(@builtin(global_invocation_id) g:vec3u){{var s=A[g.x];{body}A[g.y]=s;}}")
+    };
     let first = |body: &str| -> String {
         let program = Program { lang: crate::glsl::ast::Lang::Wgsl, ..Program::default() };
         let sources = vec![("common".to_string(), String::new()), ("main".to_string(), main(body))];
@@ -430,7 +480,15 @@ fn values_wait_for_writes_at_a_distance() {
         (many, print_module(&m, &m.decls, None, false).unwrap())
     };
     let load = "textureLoad(o,vec2(1)).x";
-    for (value, write) in [("x*u.x", "*q=2.;"), ("x*u.x", "add(q);"), ("x*u.x", "add(&x);"), ("*q*u.x", "x=2.;"), ("*q*u.x", "*q=2.;"), (load, "textureStore(o,vec2(1),vec4(2.));"), (load, "put();")] {
+    for (value, write) in [
+        ("x*u.x", "*q=2.;"),
+        ("x*u.x", "add(q);"),
+        ("x*u.x", "add(&x);"),
+        ("*q*u.x", "x=2.;"),
+        ("*q*u.x", "*q=2.;"),
+        (load, "textureStore(o,vec2(1),vec4(2.));"),
+        (load, "put();"),
+    ] {
         for (uses, n) in [("vec4f(a,a,x,1)", 1), ("vec4f(a,0,x,1)", 0)] {
             let (many, text) = run(&format!("let a={value};{write}return {uses};"));
             assert!(many == 0 && text.contains("let a="), "{value} {write} {uses}: {many} {text}");

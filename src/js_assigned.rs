@@ -3,7 +3,7 @@
 //! a declared one is undefined.
 
 use oxc::ast::ast::*;
-use oxc::ast_visit::{walk, Visit};
+use oxc::ast_visit::{Visit, walk};
 use oxc::semantic::{ScopeFlags, Scoping, SymbolId};
 use oxc::span::GetSpan;
 use std::collections::HashSet;

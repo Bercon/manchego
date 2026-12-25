@@ -117,11 +117,7 @@ impl Bootstrap {
         let Some((short, any)) = self.tcp() else {
             return if self == Bootstrap::Safe { SAFE.len() * 8 + body } else { (1 + meta_len(META_EXPLORER)) * 8 + stream_bits };
         };
-        if short.len() + (body + 3).div_ceil(8) <= CMD_BUFFER {
-            short.len() * 8 + body + 3
-        } else {
-            any.len() * 8 + body
-        }
+        if short.len() + (body + 3).div_ceil(8) <= CMD_BUFFER { short.len() * 8 + body + 3 } else { any.len() * 8 + body }
     }
 
     /// For a page whose stream the short TCP header doesn't fit, as for its line break pair: a stream
@@ -137,7 +133,9 @@ impl Bootstrap {
         }
         let size = cost.div_ceil(8);
         (size..size + any.len() - short.len()).find_map(|size| {
-            let wanted = |s: &[u8]| fits(short, s).is_some_and(|body| short.len() + body.len() <= size && decode_open(&body).is_some_and(|v| v == page.data));
+            let wanted = |s: &[u8]| {
+                fits(short, s).is_some_and(|body| short.len() + body.len() <= size && decode_open(&body).is_some_and(|v| v == page.data))
+            };
             recode::another(page, coding, meter, (size * 8 - (cost - bits)) as u32, wanted)
         })
     }
@@ -302,10 +300,12 @@ pub fn launcher(br_name: &str) -> String {
     let line = line.replace("Headers.Add('Content-Encoding:br');", "Headers.Add('Content-Encoding:br');$r.ContentType='text/html';");
     assert!(line.contains("ContentType"), "LAUNCH sets Content-Encoding");
     assert!(line.contains(&file), "LAUNCH reads '%~f0'");
-    format!("@echo off
+    format!(
+        "@echo off
 rem Serves {br_name} on http://[::1]:9999/ with Content-Encoding: br and opens the browser there.
 {line}
-")
+"
+    )
 }
 
 /// The metadata block's length for a script starting ',' + c: 2 * c + 1.
@@ -316,13 +316,15 @@ fn meta_len(script: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::compress::{compress_page, page_bytes, stream, test_pages as pages, Mode};
+    use crate::compress::{Mode, compress_page, page_bytes, stream, test_pages as pages};
 
     #[test]
     fn launcher_serves_the_br_beside_it() {
         let l = launcher("it's.html.br");
-        assert!(l.starts_with("@echo off
-"));
+        assert!(l.starts_with(
+            "@echo off
+"
+        ));
         assert!(l.contains("powershell($h=[Net.HttpListener]"));
         assert!(l.contains("(gc '%~dp0it''s.html.br' -En 3)"));
         assert!(!l.contains("%~f0") && !l.contains(",f 2>nul"));
@@ -418,7 +420,8 @@ mod tests {
     #[test]
     fn pairs_are_avoided() {
         let pages: Vec<Vec<u8>> = pages().into_iter().filter(|p| p.len() > 6000).collect();
-        let pages: Vec<Vec<u8>> = pages.iter().flat_map(|p| (0..30).map(move |k| [&p[..], format!("<!--{k}-->").as_bytes()].concat())).collect();
+        let pages: Vec<Vec<u8>> =
+            pages.iter().flat_map(|p| (0..30).map(move |k| [&p[..], format!("<!--{k}-->").as_bytes()].concat())).collect();
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
         let pairs = crate::search::optimizer::par_map(&pages, threads, |data| {
             let page = recode::Page::new(data);

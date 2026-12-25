@@ -269,7 +269,17 @@ pub const EARLY_STOP: usize = 8;
 
 impl Default for SearchConfig {
     fn default() -> SearchConfig {
-        SearchConfig { cost: SearchCost::Coded, steps: Steps::Count(20_000), seed: 0, walks: None, queue: Queue::Auto, threads: None, polish: Polish::Auto, mildest_ascent: None, early_stop: EARLY_STOP }
+        SearchConfig {
+            cost: SearchCost::Coded,
+            steps: Steps::Count(20_000),
+            seed: 0,
+            walks: None,
+            queue: Queue::Auto,
+            threads: None,
+            polish: Polish::Auto,
+            mildest_ascent: None,
+            early_stop: EARLY_STOP,
+        }
     }
 }
 
@@ -341,8 +351,12 @@ impl<'de> Deserialize<'de> for Queue {
         let v = Yaml::deserialize(d)?;
         match &v {
             Yaml::String(s) if s.trim().eq_ignore_ascii_case("auto") => Ok(Queue::Auto),
-            Yaml::Number(n) => n.as_u64().map(|q| Queue::Count(q as usize)).ok_or_else(|| serde::de::Error::custom("search.queue: auto or a whole number")),
-            Yaml::String(s) => s.trim().parse().map(Queue::Count).map_err(|_| serde::de::Error::custom("search.queue: auto or a whole number")),
+            Yaml::Number(n) => {
+                n.as_u64().map(|q| Queue::Count(q as usize)).ok_or_else(|| serde::de::Error::custom("search.queue: auto or a whole number"))
+            }
+            Yaml::String(s) => {
+                s.trim().parse().map(Queue::Count).map_err(|_| serde::de::Error::custom("search.queue: auto or a whole number"))
+            }
             _ => Err(serde::de::Error::custom("search.queue: auto or a whole number")),
         }
     }
@@ -519,7 +533,15 @@ pub enum ExportClock {
 
 impl Default for ExportConfig {
     fn default() -> ExportConfig {
-        ExportConfig { kind: ExportType::Intro, fps: 60.0, duration: None, width: 1920, height: 1080, start: ExportStart::Audio, clock: ExportClock::Chrome }
+        ExportConfig {
+            kind: ExportType::Intro,
+            fps: 60.0,
+            duration: None,
+            width: 1920,
+            height: 1080,
+            start: ExportStart::Audio,
+            clock: ExportClock::Chrome,
+        }
     }
 }
 

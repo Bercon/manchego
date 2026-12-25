@@ -116,7 +116,9 @@ impl SearchState {
             PairKind::Forced(k) | PairKind::ForcedMove(k) => {
                 let a = self.a.clone();
                 let (block, members) = &a.forced[k];
-                order_members(&mut self.module, *block, members, |segs| if matches!(kind, PairKind::Forced(_)) { segs.swap(i, j) } else { relocate(segs, i, j) });
+                order_members(&mut self.module, *block, members, |segs| {
+                    if matches!(kind, PairKind::Forced(_)) { segs.swap(i, j) } else { relocate(segs, i, j) }
+                });
             }
             PairKind::Terms(k) => swap_terms(&mut self.module, self.a.terms[k][i], self.a.terms[k][j]),
             PairKind::TermsMove(k) => move_term(&mut self.module, &self.a.terms[k], i, j),

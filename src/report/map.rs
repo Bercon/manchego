@@ -41,7 +41,8 @@ pub type Match = Option<(usize, bool)>;
 pub fn key(kind: Kind, text: &str) -> String {
     match kind {
         Kind::Num => {
-            let t = if text.starts_with("0x") || text.starts_with("0X") { text } else { text.trim_end_matches(['u', 'i', 'f', 'h', 'U', 'F']) };
+            let t =
+                if text.starts_with("0x") || text.starts_with("0X") { text } else { text.trim_end_matches(['u', 'i', 'f', 'h', 'U', 'F']) };
             match t.parse::<f64>() {
                 Ok(v) => format!("#{v}"),
                 Err(_) => text.to_string(),
@@ -49,7 +50,11 @@ pub fn key(kind: Kind, text: &str) -> String {
         }
         Kind::Str => {
             let b = text.as_bytes();
-            if b.len() >= 2 && matches!(b[0], b'`' | b'"' | b'\'') && b[b.len() - 1] == b[0] { format!("\"{}", &text[1..text.len() - 1]) } else { text.to_string() }
+            if b.len() >= 2 && matches!(b[0], b'`' | b'"' | b'\'') && b[b.len() - 1] == b[0] {
+                format!("\"{}", &text[1..text.len() - 1])
+            } else {
+                text.to_string()
+            }
         }
         _ => text.to_string(),
     }
@@ -94,8 +99,25 @@ pub fn seed_extend(readable: &[String], source: &[(String, SrcTok)]) -> Vec<Matc
             n
         };
         let goes_on = |p: usize| next.is_some_and(|q| p >= q && p < q + 16 && doc(p) == doc(q.min(s.len() - 1)));
-        let candidates: Vec<usize> = if places.len() > MAX_PLACES { places.iter().copied().filter(|&p| goes_on(p)).collect() } else { places.clone() };
-        let best = candidates.into_iter().map(|p| (reach(p) * 4 + if Some(p) == next { 8 } else if goes_on(p) { 4 } else { 0 } + if source[p].1.own { 2 } else { 0 }, p)).max_by_key(|&(score, p)| (score, std::cmp::Reverse(p)));
+        let candidates: Vec<usize> =
+            if places.len() > MAX_PLACES { places.iter().copied().filter(|&p| goes_on(p)).collect() } else { places.clone() };
+        let best = candidates
+            .into_iter()
+            .map(|p| {
+                (
+                    reach(p) * 4
+                        + if Some(p) == next {
+                            8
+                        } else if goes_on(p) {
+                            4
+                        } else {
+                            0
+                        }
+                        + if source[p].1.own { 2 } else { 0 },
+                    p,
+                )
+            })
+            .max_by_key(|&(score, p)| (score, std::cmp::Reverse(p)));
         let Some((_, p)) = best else {
             j += 1;
             continue;
@@ -123,7 +145,9 @@ pub fn seed_extend(readable: &[String], source: &[(String, SrcTok)]) -> Vec<Matc
         count.entry(x).or_insert((0, p)).0 += 1;
     }
     for (j, m) in out.iter_mut().enumerate() {
-        if m.is_none() && let Some(&(1, p)) = count.get(&r[j]) {
+        if m.is_none()
+            && let Some(&(1, p)) = count.get(&r[j])
+        {
             *m = Some((p, true));
         }
     }
@@ -179,17 +203,22 @@ pub fn seed_extend(readable: &[String], source: &[(String, SrcTok)]) -> Vec<Matc
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::report::lex::lex_text;
     use crate::report::Lang;
+    use crate::report::lex::lex_text;
 
     fn keys(text: &str, lang: Lang) -> Vec<(String, (usize, usize))> {
-        lex_text(text, lang).iter().filter(|t| !matches!(t.kind, Kind::Ws | Kind::Comment)).map(|t| (key(t.kind, &text[t.start..t.end]), (t.start, t.end))).collect()
+        lex_text(text, lang)
+            .iter()
+            .filter(|t| !matches!(t.kind, Kind::Ws | Kind::Comment))
+            .map(|t| (key(t.kind, &text[t.start..t.end]), (t.start, t.end)))
+            .collect()
     }
 
     /// The source text each readable token matched ("~" in front: approximate).
     fn matched(readable: &str, source: &str) -> Vec<String> {
         let r = keys(readable, Lang::Glsl);
-        let s: Vec<(String, SrcTok)> = keys(source, Lang::Glsl).into_iter().map(|(k, (a, b))| (k, SrcTok { doc: 0, start: a, end: b, own: true })).collect();
+        let s: Vec<(String, SrcTok)> =
+            keys(source, Lang::Glsl).into_iter().map(|(k, (a, b))| (k, SrcTok { doc: 0, start: a, end: b, own: true })).collect();
         let rk: Vec<String> = r.iter().map(|x| x.0.clone()).collect();
         seed_extend(&rk, &s)
             .into_iter()

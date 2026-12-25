@@ -28,12 +28,12 @@
 //! - choices: a number with an exponent written without one (`1e3` / `1000`, literal_spellings),
 //!   a string in the other quotes (`'a'` / `"a"` / `` `a` ``).
 
-use crate::annotations::{marker, AutoSite, Group, GroupKind, SiteKind};
+use crate::annotations::{AutoSite, Group, GroupKind, SiteKind, marker};
 use crate::glsl::parse::Result;
 use crate::page::ALIAS_SENTINELS;
 use oxc::allocator::{Allocator, Vec as ArenaVec};
 use oxc::ast::ast::*;
-use oxc::ast_visit::{walk, Visit};
+use oxc::ast_visit::{Visit, walk};
 use oxc::parser::Parser;
 use oxc::semantic::{ScopeFlags, ScopeId, Scoping, SemanticBuilder, SymbolId};
 use oxc::span::{GetSpan, SourceType, Span};
@@ -223,7 +223,15 @@ impl Cx<'_> {
                     return (false, false);
                 }
                 let reads = prop.starts_with("create")
-                    || matches!(prop, "getUniformLocation" | "getAttribLocation" | "getBindGroupLayout" | "getPreferredCanvasFormat" | "getContext" | "now")
+                    || matches!(
+                        prop,
+                        "getUniformLocation"
+                            | "getAttribLocation"
+                            | "getBindGroupLayout"
+                            | "getPreferredCanvasFormat"
+                            | "getContext"
+                            | "now"
+                    )
                     || self.pure_calls.contains(prop);
                 if reads { (true, false) } else { (true, true) }
             }
@@ -236,7 +244,11 @@ impl Cx<'_> {
     /// What `new callee(..)` does to the heap: typed arrays and the plain constructors create.
     fn new_call(&self, callee: &Expression) -> (bool, bool) {
         match callee.without_parentheses() {
-            Expression::Identifier(id) if self.is_global(id) && (id.name.ends_with("Array") || matches!(id.name.as_str(), "Object" | "Map" | "Set")) => (false, false),
+            Expression::Identifier(id)
+                if self.is_global(id) && (id.name.ends_with("Array") || matches!(id.name.as_str(), "Object" | "Map" | "Set")) =>
+            {
+                (false, false)
+            }
             c => self.call(c),
         }
     }
@@ -513,7 +525,9 @@ impl Finder<'_, '_, '_> {
                     }
                     x => items.push(Item { span: span_of(x.span()), fx: self.cx.fx_expr(x), expr: true }),
                 },
-                Statement::VariableDeclaration(d) if matches!(d.kind, VariableDeclarationKind::Var | VariableDeclarationKind::Let | VariableDeclarationKind::Const) => {
+                Statement::VariableDeclaration(d)
+                    if matches!(d.kind, VariableDeclarationKind::Var | VariableDeclarationKind::Let | VariableDeclarationKind::Const) =>
+                {
                     let fx = self.cx.fx_of(d.span, |v| v.visit_variable_declaration(d));
                     items.push(Item { span: self.trimmed(d.span), fx, expr: false });
                 }
@@ -577,7 +591,14 @@ impl Finder<'_, '_, '_> {
     fn operands(&mut self, it: &BinaryExpression) {
         use BinaryOperator as B;
         let (sep, flipped) = match it.operator {
-            B::Multiplication | B::BitwiseAnd | B::BitwiseOR | B::BitwiseXOR | B::Equality | B::Inequality | B::StrictEquality | B::StrictInequality => (it.operator.as_str(), None),
+            B::Multiplication
+            | B::BitwiseAnd
+            | B::BitwiseOR
+            | B::BitwiseXOR
+            | B::Equality
+            | B::Inequality
+            | B::StrictEquality
+            | B::StrictInequality => (it.operator.as_str(), None),
             B::Addition if numeric(&it.left) && numeric(&it.right) => ("+", None),
             B::LessThan => ("<", Some(">")),
             B::GreaterThan => (">", Some("<")),
@@ -649,7 +670,8 @@ impl Finder<'_, '_, '_> {
                 let q = raw.as_bytes()[0];
                 // a template right after an expression (or a word) would be a tagged template
                 let before = self.cx.js[..s.span.start as usize].trim_end().bytes().last();
-                let tag = before.is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$' | b')' | b']' | b'}' | b'\'' | b'"' | b'`'));
+                let tag = before
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$' | b')' | b']' | b'}' | b'\'' | b'"' | b'`'));
                 let mut alts = vec![raw.to_string()];
                 for o in *b"\"'`" {
                     if o != q && !(o == b'`' && tag) {
@@ -766,16 +788,29 @@ fn numeric(e: &Expression) -> bool {
     match e {
         Expression::NumericLiteral(_) => true,
         Expression::ParenthesizedExpression(p) => numeric(&p.expression),
-        Expression::UnaryExpression(u) => matches!(u.operator, UnaryOperator::UnaryNegation | UnaryOperator::UnaryPlus | UnaryOperator::BitwiseNot),
+        Expression::UnaryExpression(u) => {
+            matches!(u.operator, UnaryOperator::UnaryNegation | UnaryOperator::UnaryPlus | UnaryOperator::BitwiseNot)
+        }
         Expression::BinaryExpression(b) => match b.operator {
             B::Addition => numeric(&b.left) && numeric(&b.right),
-            B::Subtraction | B::Multiplication | B::Division | B::Remainder | B::Exponential | B::BitwiseAnd | B::BitwiseOR | B::BitwiseXOR | B::ShiftLeft | B::ShiftRight
+            B::Subtraction
+            | B::Multiplication
+            | B::Division
+            | B::Remainder
+            | B::Exponential
+            | B::BitwiseAnd
+            | B::BitwiseOR
+            | B::BitwiseXOR
+            | B::ShiftLeft
+            | B::ShiftRight
             | B::ShiftRightZeroFill => true,
             _ => false,
         },
         Expression::ConditionalExpression(c) => numeric(&c.consequent) && numeric(&c.alternate),
         Expression::StaticMemberExpression(m) => matches!(&m.object, Expression::Identifier(o) if o.name == "Math"),
-        Expression::CallExpression(c) => matches!(&c.callee, Expression::StaticMemberExpression(m) if matches!(&m.object, Expression::Identifier(o) if o.name == "Math")),
+        Expression::CallExpression(c) => {
+            matches!(&c.callee, Expression::StaticMemberExpression(m) if matches!(&m.object, Expression::Identifier(o) if o.name == "Math"))
+        }
         _ => false,
     }
 }
@@ -819,7 +854,9 @@ pub(crate) fn mark_sites(js: &str, base: usize, mut sites: Vec<Site>) -> Found {
         }
         let alts = &s.site.alts;
         if alts.is_empty() {
-            if s.members.len() < 2 || s.members.windows(2).enumerate().any(|(i, w)| w[0].1 > w[1].0 || js[w[0].1..w[1].0].trim() != s.site.gap(i)) {
+            if s.members.len() < 2
+                || s.members.windows(2).enumerate().any(|(i, w)| w[0].1 > w[1].0 || js[w[0].1..w[1].0].trim() != s.site.gap(i))
+            {
                 return false;
             }
         } else if s.members.len() != 1 || alts.len() < 2 || js[s.start()..s.end()] != alts[0] {
@@ -829,12 +866,16 @@ pub(crate) fn mark_sites(js: &str, base: usize, mut sites: Vec<Site>) -> Found {
     };
     sites.retain(fits);
     // outer sites first, then in source order: the numbering doesn't depend on the finders' order
-    sites.sort_by(|a, b| (a.start(), std::cmp::Reverse(a.end())).cmp(&(b.start(), std::cmp::Reverse(b.end()))).then(format!("{a:?}").cmp(&format!("{b:?}"))));
+    sites.sort_by(|a, b| {
+        (a.start(), std::cmp::Reverse(a.end())).cmp(&(b.start(), std::cmp::Reverse(b.end()))).then(format!("{a:?}").cmp(&format!("{b:?}")))
+    });
     sites.dedup_by(|a, b| a.members == b.members);
     // properly nested: a site inside another lies within one of its members
     let mut kept: Vec<Site> = Vec::new();
     for s in sites {
-        let ok = kept.iter().all(|o| s.start() >= o.end() || s.end() <= o.start() || o.members.iter().any(|&(a, b)| s.start() >= a && s.end() <= b));
+        let ok = kept
+            .iter()
+            .all(|o| s.start() >= o.end() || s.end() <= o.start() || o.members.iter().any(|&(a, b)| s.start() >= a && s.end() <= b));
         if ok {
             kept.push(s);
         }
@@ -941,7 +982,11 @@ mod tests {
     fn drops_sites_that_cross_or_hold_markers() {
         let js = "a;/*@0.1@*/b;c";
         // across the author's marker
-        let found = mark_sites(js, 1, vec![site(SiteKind::Statements, ";", None, &[span(js, "a"), (js.find('b').unwrap(), js.find('b').unwrap() + 1)])]);
+        let found = mark_sites(
+            js,
+            1,
+            vec![site(SiteKind::Statements, ";", None, &[span(js, "a"), (js.find('b').unwrap(), js.find('b').unwrap() + 1)])],
+        );
         assert!(found.groups.is_empty() && found.text == js);
         // a separator that isn't the site's
         let js = "a,b";
@@ -949,10 +994,11 @@ mod tests {
         assert!(found.groups.is_empty());
         // overlapping without nesting: the outer one wins
         let js = "a*b*c";
-        let found = mark_sites(js, 0, vec![
-            site(SiteKind::Operands, "*", None, &[(0, 3), (4, 5)]),
-            site(SiteKind::Operands, "*", None, &[(2, 3), (4, 5)]),
-        ]);
+        let found = mark_sites(
+            js,
+            0,
+            vec![site(SiteKind::Operands, "*", None, &[(0, 3), (4, 5)]), site(SiteKind::Operands, "*", None, &[(2, 3), (4, 5)])],
+        );
         assert_eq!(found.groups.len(), 1);
     }
 

@@ -1,9 +1,9 @@
 //! A Brotli stream's choices read back (RFC 7932).
 
-use super::codes::{codes, symbol_bits, LENGTH_ORDER};
+use super::codes::{LENGTH_ORDER, codes, symbol_bits};
 use super::dictionary::word_bytes;
 use super::maps::clusters;
-use super::symbols::{context, distance_alphabet, distance_context, BLOCK, COPY, FIRST_RING, INSERT};
+use super::symbols::{BLOCK, COPY, FIRST_RING, INSERT, context, distance_alphabet, distance_context};
 use super::{Blocks, Coding, Copy, Word};
 
 struct Reader<'a> {
@@ -42,7 +42,10 @@ impl Decoder {
     fn new(lengths: &[u8]) -> Decoder {
         let used: Vec<usize> = (0..lengths.len()).filter(|&s| lengths[s] != 0).collect();
         let values = codes(lengths);
-        Decoder { single: (used.len() == 1).then(|| used[0]), table: used.iter().map(|&s| ((u32::from(lengths[s]), values[s]), s)).collect() }
+        Decoder {
+            single: (used.len() == 1).then(|| used[0]),
+            table: used.iter().map(|&s| ((u32::from(lengths[s]), values[s]), s)).collect(),
+        }
     }
     fn get(&self, r: &mut Reader) -> Option<usize> {
         if let Some(s) = self.single {
@@ -311,5 +314,15 @@ pub fn read(stream: &[u8], data: &[u8]) -> Option<Coding> {
             b.push((0, 0));
         }
     }
-    (pos == data.len()).then_some(Coding { postfix, direct, copies, literal_blocks, command_blocks, distance_blocks, modes, literal_map, distance_map })
+    (pos == data.len()).then_some(Coding {
+        postfix,
+        direct,
+        copies,
+        literal_blocks,
+        command_blocks,
+        distance_blocks,
+        modes,
+        literal_map,
+        distance_map,
+    })
 }

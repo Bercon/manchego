@@ -186,7 +186,13 @@ pub(super) fn short_number(text: &str) -> String {
     }
     let (whole, frac) = text.split_once('.').unwrap();
     let (whole, frac) = (whole.trim_start_matches('0'), frac.trim_end_matches('0'));
-    let w = if !whole.is_empty() { whole } else if !frac.is_empty() { "" } else { "0" };
+    let w = if !whole.is_empty() {
+        whole
+    } else if !frac.is_empty() {
+        ""
+    } else {
+        "0"
+    };
     format!("{w}.{frac}")
 }
 
@@ -223,8 +229,14 @@ pub(super) fn eval(expr: &str, constants: &[(String, f64)]) -> Result<f64> {
             loop {
                 self.ws();
                 match self.s.get(self.i) {
-                    Some(b'+') => { self.i += 1; v += self.product()?; }
-                    Some(b'-') => { self.i += 1; v -= self.product()?; }
+                    Some(b'+') => {
+                        self.i += 1;
+                        v += self.product()?;
+                    }
+                    Some(b'-') => {
+                        self.i += 1;
+                        v -= self.product()?;
+                    }
                     _ => return Ok(v),
                 }
             }
@@ -234,8 +246,14 @@ pub(super) fn eval(expr: &str, constants: &[(String, f64)]) -> Result<f64> {
             loop {
                 self.ws();
                 match self.s.get(self.i) {
-                    Some(b'*') => { self.i += 1; v *= self.atom()?; }
-                    Some(b'/') => { self.i += 1; v /= self.atom()?; }
+                    Some(b'*') => {
+                        self.i += 1;
+                        v *= self.atom()?;
+                    }
+                    Some(b'/') => {
+                        self.i += 1;
+                        v /= self.atom()?;
+                    }
                     _ => return Ok(v),
                 }
             }
@@ -254,7 +272,10 @@ pub(super) fn eval(expr: &str, constants: &[(String, f64)]) -> Result<f64> {
                     self.i += 1;
                     Ok(v)
                 }
-                Some(b'-') => { self.i += 1; Ok(-self.atom()?) }
+                Some(b'-') => {
+                    self.i += 1;
+                    Ok(-self.atom()?)
+                }
                 Some(c) if c.is_ascii_digit() || *c == b'.' => {
                     while self.i < self.s.len() && (self.s[self.i].is_ascii_digit() || matches!(self.s[self.i], b'.' | b'e' | b'E')) {
                         self.i += 1;

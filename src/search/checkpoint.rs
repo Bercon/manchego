@@ -9,7 +9,7 @@
 //! costs what it cost when saved, so a checkpoint of another project, other settings or another
 //! version of the code is refused rather than searched from a wrong state.
 
-use crate::glsl::ast::{intern_dyn, Id, Node};
+use crate::glsl::ast::{Id, Node, intern_dyn};
 use crate::search::state::SearchState;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -51,11 +51,23 @@ pub struct SavedCurrent {
 /// A tree node the moves change: its new contents.
 #[derive(Serialize, Deserialize)]
 pub enum SavedNode {
-    Block { stmts: Vec<Id>, comma: bool },
-    Choice { options: Vec<Id>, hidden: bool },
-    Binary { op: String, left: Id, right: Id },
+    Block {
+        stmts: Vec<Id>,
+        comma: bool,
+    },
+    Choice {
+        options: Vec<Id>,
+        hidden: bool,
+    },
+    Binary {
+        op: String,
+        left: Id,
+        right: Id,
+    },
     /// a declaration, printed or not
-    Decl { gone: bool },
+    Decl {
+        gone: bool,
+    },
 }
 
 /// A state as its difference from the search's start.

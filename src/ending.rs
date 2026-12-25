@@ -6,8 +6,8 @@
 //!
 //! After the search and the spare bytes (`spare`), on the page they ended with.
 
-use crate::recode::{self, word_bytes, Care, Coding, Copy, Effort, Meter, Page, Word};
-use crate::report::{lex::lex_page, Lang};
+use crate::recode::{self, Care, Coding, Copy, Effort, Meter, Page, Word, word_bytes};
+use crate::report::{Lang, lex::lex_page};
 use crate::search::optimizer::par_map;
 use std::sync::LazyLock;
 
@@ -146,7 +146,15 @@ mod tests {
         for other in ["<html>\n<p>x", "<script>a()</script><p>", "<p onclick=f()>", "</script>"] {
             assert!(ends(other, 0).is_empty(), "{other}");
         }
-        for (after, no) in [("\n", true), ("\n\n<script ", true), ("<script type=", true), ("<", false), ("<script", false), ("<script>", false), ("x", false)] {
+        for (after, no) in [
+            ("\n", true),
+            ("\n\n<script ", true),
+            ("<script type=", true),
+            ("<", false),
+            ("<script", false),
+            ("<script>", false),
+            ("x", false),
+        ] {
             assert_eq!(dropped(after), no || after.starts_with("<script type"), "{after}");
         }
     }
@@ -154,7 +162,10 @@ mod tests {
     /// The end chosen makes the page smaller, by a coding of the page it makes.
     #[test]
     fn an_end_saves_bits() {
-        let page = format!("<html>\n<canvas id=c><script>(()=>{{{}}})()</script>", (0..30).map(|k| format!("a[{}]=Math.sin({k}*b);", k * 7 % 13)).collect::<String>());
+        let page = format!(
+            "<html>\n<canvas id=c><script>(()=>{{{}}})()</script>",
+            (0..30).map(|k| format!("a[{}]=Math.sin({k}*b);", k * 7 % 13)).collect::<String>()
+        );
         let coding = recode::improve(&Page::new(page.as_bytes()), &[Coding::plain()], Effort { chains: 4, steps: 4_000 });
         let one = shorter(&page, 0, &coding, 1).expect("smaller");
         let four = shorter(&page, 0, &coding, 4).expect("smaller");

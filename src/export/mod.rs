@@ -110,7 +110,8 @@ pub fn export(page: &[u8], cfg: &ExportConfig, req: &Request, stop: &dyn Fn() ->
         // --audio alone: no frame to run
         return if audio.made { Ok(()) } else { Err("--audio: the intro made no audio to write".into()) };
     }
-    let seconds = cfg.duration.or(audio.seconds).ok_or("export: no duration (export.duration or --export.duration) and no audio to take it from")?;
+    let seconds =
+        cfg.duration.or(audio.seconds).ok_or("export: no duration (export.duration or --export.duration) and no audio to take it from")?;
     export_all_frames(&mut page, cfg, req, video_args.as_deref(), audio.path.as_deref(), seconds, stop)
 }
 
@@ -203,7 +204,13 @@ fn export_picture(page: &mut cdp::Page, cfg: &ExportConfig, req: &Request, stop:
     let png = page.screenshot()?;
     let path = req.dir.as_ref().unwrap().join(format!("{}.png", req.name));
     write(&path, &png)?;
-    let why = if k >= most { "duration up" } else if stop() { "stopped" } else { "it stopped asking for frames" };
+    let why = if k >= most {
+        "duration up"
+    } else if stop() {
+        "stopped"
+    } else {
+        "it stopped asking for frames"
+    };
     println!("Export: wrote {} after {k} frames ({why})", path.display());
     Ok(())
 }
@@ -318,7 +325,15 @@ fn export_all_frames(
 /// --export-frames: every frame run up to the last one asked for, only those captured.
 fn export_frames(page: &mut cdp::Page, cfg: &ExportConfig, dir: &Path, frames: &[u64], stop: &dyn Fn() -> bool) -> Result<()> {
     let last_frame = *frames.last().unwrap();
-    println!("Export: {} frames of the first {} ({:.2} s at {} fps), {}x{}", frames.len(), last_frame + 1, (last_frame + 1) as f64 / cfg.fps, cfg.fps, cfg.width, cfg.height);
+    println!(
+        "Export: {} frames of the first {} ({:.2} s at {} fps), {}x{}",
+        frames.len(),
+        last_frame + 1,
+        (last_frame + 1) as f64 / cfg.fps,
+        cfg.fps,
+        cfg.width,
+        cfg.height
+    );
     let t = Instant::now();
     let mut last = Instant::now();
     let mut wanted = frames.iter().peekable();
@@ -492,7 +507,11 @@ fn serve(stream: TcpStream, page: &[u8], audio: &Mutex<Option<Vec<u8>>>) -> std:
         }
         _ => ("404 Not Found", "text/plain", b"not found"),
     };
-    write!(w, "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", body.len())?;
+    write!(
+        w,
+        "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        body.len()
+    )?;
     w.write_all(body)?;
     w.flush()
 }
@@ -514,16 +533,9 @@ impl Browser {
         std::fs::create_dir_all(&profile).map_err(|e| format!("{}: {e}", profile.display()))?;
         let mut c = Command::new(&exe);
         c.arg("--remote-debugging-port=0").arg(format!("--user-data-dir={}", profile.display())).args([
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--disable-background-timer-throttling",
-            "--disable-backgrounding-occluded-windows",
-            "--disable-renderer-backgrounding",
-            "--hide-scrollbars",
-            "--mute-audio",
-            "--autoplay-policy=no-user-gesture-required",
-            "--force-device-scale-factor=1",
-            "--enable-unsafe-webgpu",
+            "--no-first-run", "--no-default-browser-check", "--disable-background-timer-throttling",
+            "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--hide-scrollbars", "--mute-audio",
+            "--autoplay-policy=no-user-gesture-required", "--force-device-scale-factor=1", "--enable-unsafe-webgpu",
         ]);
         c.arg(format!("--window-size={},{}", cfg.width, cfg.height));
         if !req.headed {
@@ -708,7 +720,7 @@ mod tests {
     /// A page of a DevTools that isn't a browser: `answer` gives the result (or the whole message,
     /// with "error" in it) for each method and expression. Events come before every answer.
     fn fake_page(answer: impl Fn(&str, &str) -> serde_json::Value + Send + 'static) -> cdp::Page {
-        use serde_json::{json, Value};
+        use serde_json::{Value, json};
         use tungstenite::Message;
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -740,7 +752,9 @@ mod tests {
         use serde_json::json;
         let mut page = fake_page(|method, expression| match (method, expression) {
             ("Runtime.evaluate", "1+1") => json!({"result": {"value": 2}}),
-            ("Runtime.evaluate", "x") => json!({"exceptionDetails": {"text": "Uncaught", "exception": {"description": "ReferenceError: x"}}}),
+            ("Runtime.evaluate", "x") => {
+                json!({"exceptionDetails": {"text": "Uncaught", "exception": {"description": "ReferenceError: x"}}})
+            }
             ("Page.captureScreenshot", _) => json!({"data": "UE5H"}),
             _ => json!({"error": {"message": "no such method"}}),
         });

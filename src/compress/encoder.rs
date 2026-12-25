@@ -3,8 +3,8 @@
 
 use super::pool::Pool;
 use crate::glsl::parse::Result;
-use brotli::enc::backward_references::BrotliEncoderMode;
 use brotli::enc::BrotliEncoderParams;
+use brotli::enc::backward_references::BrotliEncoderMode;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -80,7 +80,11 @@ impl Encoder {
 
 impl std::fmt::Display for Encoder {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        write!(f, "zopfli_passes {}, zopfli_candidates {}, refine_iterations {}", self.zopfli_passes, self.zopfli_candidates, self.refine_iterations)?;
+        write!(
+            f,
+            "zopfli_passes {}, zopfli_candidates {}, refine_iterations {}",
+            self.zopfli_passes, self.zopfli_candidates, self.refine_iterations
+        )?;
         let s = Encoder::STOCK;
         if self.splitter_rounds != s.splitter_rounds {
             write!(f, ", splitter_rounds {}", self.splitter_rounds)?;
@@ -196,11 +200,13 @@ fn drive(data: &[u8], params: BrotliEncoderParams) -> Vec<u8> {
     let mut out = Vec::with_capacity(data.len() / 2);
     let mut buf = [0u8; 4096];
     let mut total = Some(0);
-    for (op, input) in [(Op::BROTLI_OPERATION_FLUSH, &[][..]), (Op::BROTLI_OPERATION_PROCESS, data), (Op::BROTLI_OPERATION_FINISH, &[][..])] {
+    for (op, input) in [(Op::BROTLI_OPERATION_FLUSH, &[][..]), (Op::BROTLI_OPERATION_PROCESS, data), (Op::BROTLI_OPERATION_FINISH, &[][..])]
+    {
         let (mut avail_in, mut in_off) = (input.len(), 0);
         loop {
             let (mut avail_out, mut out_off) = (buf.len(), 0);
-            let ok = state.compress_stream(op, &mut avail_in, input, &mut in_off, &mut avail_out, &mut buf, &mut out_off, &mut total, &mut nop);
+            let ok =
+                state.compress_stream(op, &mut avail_in, input, &mut in_off, &mut avail_out, &mut buf, &mut out_off, &mut total, &mut nop);
             assert!(ok, "brotli: compress_stream failed");
             out.extend_from_slice(&buf[..out_off]);
             let done = match op {

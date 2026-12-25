@@ -66,8 +66,12 @@ fn event(v: &Value) {
             eprintln!("Export: page exception: {text}");
         }
         Some("Runtime.consoleAPICalled") if v["params"]["type"] == "error" => {
-            let args: Vec<String> =
-                v["params"]["args"].as_array().into_iter().flatten().map(|a| a["value"].as_str().map_or_else(|| a["description"].to_string(), String::from)).collect();
+            let args: Vec<String> = v["params"]["args"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|a| a["value"].as_str().map_or_else(|| a["description"].to_string(), String::from))
+                .collect();
             eprintln!("Export: console error: {}", args.join(" "));
         }
         _ => {}

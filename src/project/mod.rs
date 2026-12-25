@@ -19,8 +19,8 @@ mod tests;
 mod values;
 
 pub use config::{
-    ExperimentalConfig, ExportClock, ExportConfig, ExportStart, ExportType, MidPolishLetters, Polish, Queue, SearchConfig, SearchCost, Steps, AUTO_QUEUE_LONG, AUTO_QUEUE_STEPS,
-    AUTO_WIDE_STEPS, MILDEST_ASCENT, MILDEST_ASCENT_WIDE,
+    AUTO_QUEUE_LONG, AUTO_QUEUE_STEPS, AUTO_WIDE_STEPS, ExperimentalConfig, ExportClock, ExportConfig, ExportStart, ExportType,
+    MILDEST_ASCENT, MILDEST_ASCENT_WIDE, MidPolishLetters, Polish, Queue, SearchConfig, SearchCost, Steps,
 };
 pub use sources::read_text;
 pub use values::float_repr;
@@ -34,7 +34,7 @@ use config::{AliasesConfig, Config, Ordered};
 use overrides::apply_overrides;
 use serde_yaml_ng::Value as Yaml;
 use std::path::{Path, PathBuf};
-use values::{word, Values};
+use values::{Values, word};
 
 /// A shader part: its file, with the files it includes (`/*@INCLUDE "file"*/`) put in place
 /// (None: a common part the project doesn't have).
@@ -136,7 +136,8 @@ fn unique_list(key: &str, items: &[String], check: impl Fn(&str) -> Result<()>) 
 }
 
 fn js_ident(s: &str) -> bool {
-    s.bytes().next().is_some_and(|b| b.is_ascii_alphabetic() || b == b'_' || b == b'$') && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'$')
+    s.bytes().next().is_some_and(|b| b.is_ascii_alphabetic() || b == b'_' || b == b'$')
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'$')
 }
 
 impl Project {
@@ -320,7 +321,12 @@ fn alias_config(c: &AliasesConfig) -> Result<AliasConfig> {
     if c.candidates == 0 {
         return Err("webgl_aliases.candidates: at least 1".into());
     }
-    Ok(AliasConfig { mode: AliasMode::parse(&c.mode)?, letters: AliasLetters::parse(&letters)?, loop_var: c.loop_var.clone(), candidates: c.candidates })
+    Ok(AliasConfig {
+        mode: AliasMode::parse(&c.mode)?,
+        letters: AliasLetters::parse(&letters)?,
+        loop_var: c.loop_var.clone(),
+        candidates: c.candidates,
+    })
 }
 
 /// A short_name_release value: a share of the moves, under 1, and only with keep_short_names.

@@ -6,10 +6,10 @@
 //! rarely the best of those. Each round costs every change at once (in threads), then makes the
 //! improving ones best first, each kept only if the .cmd still gets smaller with the ones before it.
 
-use crate::glsl::ast::Node;
-use crate::search::optimizer::{par_map, CostFn};
 use crate::annotations::GroupKind;
+use crate::glsl::ast::Node;
 use crate::search::edits::{flip_operands, swap_choice, toggle_comma};
+use crate::search::optimizer::{CostFn, par_map};
 use crate::search::state::{MoveKind, PairKind, PolishLetters, SearchState};
 
 #[derive(Clone, Debug)]
@@ -145,11 +145,7 @@ pub fn polish(state: &mut SearchState, cost: &dyn CostFn, threads: usize, wide: 
 /// polished state; usize::MAX where not valid there), for the mildest ascent.
 pub fn polish_last(state: &mut SearchState, cost: &dyn CostFn, threads: usize, wide: bool) -> (usize, Vec<(Move, usize)>) {
     let c = descend(state, cost, threads, false, false, None);
-    if wide {
-        descend(state, cost, threads, true, false, None)
-    } else {
-        c
-    }
+    if wide { descend(state, cost, threads, true, false, None) } else { c }
 }
 
 /// One mildest ascent: the move made, the cost after it, after the quick polish from there, and
@@ -168,7 +164,8 @@ pub struct Ascent {
 /// The polish leaves a state no single change improves; one step uphill and down again reaches
 /// the neighbouring optima. In order of the worsening; deterministic.
 pub fn mildest_ascent(state: &SearchState, now: usize, last: &[(Move, usize)], cost: &dyn CostFn, threads: usize, k: usize) -> Vec<Ascent> {
-    let mut worse: Vec<(usize, usize)> = last.iter().enumerate().filter(|(_, (_, c))| *c > now && *c != usize::MAX).map(|(i, (_, c))| (*c, i)).collect();
+    let mut worse: Vec<(usize, usize)> =
+        last.iter().enumerate().filter(|(_, (_, c))| *c > now && *c != usize::MAX).map(|(i, (_, c))| (*c, i)).collect();
     worse.sort();
     worse
         .into_iter()
@@ -178,7 +175,8 @@ pub fn mildest_ascent(state: &SearchState, now: usize, last: &[(Move, usize)], c
             if !apply(&mut s, &last[i].0) {
                 return None;
             }
-            let held: std::collections::HashSet<String> = moves(&s).iter().filter(|mv| part_changed(mv, state, &s)).map(|mv| format!("{mv:?}")).collect();
+            let held: std::collections::HashSet<String> =
+                moves(&s).iter().filter(|mv| part_changed(mv, state, &s)).map(|mv| format!("{mv:?}")).collect();
             descend(&mut s, cost, threads, false, false, Some(&held));
             let polished = polish(&mut s, cost, threads, false);
             Some(Ascent { mv: last[i].0.clone(), raised, polished, state: s })
@@ -205,7 +203,14 @@ fn part_changed(mv: &Move, a: &SearchState, b: &SearchState) -> bool {
 /// Greedy descent: every change costed at once, then the improving ones made best first, each
 /// kept only if the cost still falls with the ones before it; until none helps. The final cost, and
 /// the last round's moves with their costs; the moves in `held` (by `{:?}`) left out.
-fn descend(state: &mut SearchState, cost: &dyn CostFn, threads: usize, wide: bool, groups_only: bool, held: Option<&std::collections::HashSet<String>>) -> (usize, Vec<(Move, usize)>) {
+fn descend(
+    state: &mut SearchState,
+    cost: &dyn CostFn,
+    threads: usize,
+    wide: bool,
+    groups_only: bool,
+    held: Option<&std::collections::HashSet<String>>,
+) -> (usize, Vec<(Move, usize)>) {
     let mut best = cost.cost(state);
     loop {
         let mut ms = if groups_only { group_moves_of(state) } else { moves(state) };

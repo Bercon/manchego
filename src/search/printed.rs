@@ -131,7 +131,11 @@ impl SearchState {
                 q.nodes = m.nodes.clone();
                 p
             }
-            None => Arc::new(Printed { nodes: m.nodes.clone(), cond_parens: m.cond_parens, decls: (0..a.layout.ids.len() as u32).map(|k| print(m, a, k)).collect() }),
+            None => Arc::new(Printed {
+                nodes: m.nodes.clone(),
+                cond_parens: m.cond_parens,
+                decls: (0..a.layout.ids.len() as u32).map(|k| print(m, a, k)).collect(),
+            }),
         });
     }
 

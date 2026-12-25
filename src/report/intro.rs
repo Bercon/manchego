@@ -6,7 +6,7 @@ use super::layers::{heat_layers, trace_layers};
 use super::links::{parameter_links, region_links};
 use super::{Lang, Layer, LayerData, Link, NameSpan, Report};
 use crate::glsl::parse::Result;
-use crate::page::{readable_script, PageSources};
+use crate::page::{PageSources, readable_script};
 
 /// What the build knows about the page it made.
 pub struct Intro<'a> {
@@ -59,7 +59,8 @@ pub type PartSpan = (usize, usize, usize);
 /// Where each shader part is in `page`, made with `make` from the parts' code. None when the page made with
 /// sentinels isn't the page without them (a part's code isn't where a template literal keeps it).
 pub fn shader_spans(page: &str, code: &[String], make: impl Fn(&[String]) -> Result<String>) -> Result<Option<Vec<PartSpan>>> {
-    let marked: Vec<String> = code.iter().enumerate().map(|(k, c)| if c.is_empty() { c.clone() } else { format!("{}{c}{CLOSE}", open(k)) }).collect();
+    let marked: Vec<String> =
+        code.iter().enumerate().map(|(k, c)| if c.is_empty() { c.clone() } else { format!("{}{c}{CLOSE}", open(k)) }).collect();
     // as the payload has it (the line break after <html>)
     let marked = String::from_utf8(crate::compress::page_bytes(&make(&marked)?)).map_err(|e| e.to_string())?;
     let mut clean = String::with_capacity(marked.len());
@@ -164,7 +165,12 @@ pub fn intro_report(i: &Intro) -> Result<Report> {
     let mut links: Vec<(usize, Link)> = Vec::new();
     for r in 0..report.regions.len() {
         let region = &report.regions[r];
-        let part = spans.iter().copied().flatten().position(|&(s, e, _)| s == region.start && e == region.end).map(|n| spans.as_ref().unwrap()[n].2);
+        let part = spans
+            .iter()
+            .copied()
+            .flatten()
+            .position(|&(s, e, _)| s == region.start && e == region.end)
+            .map(|n| spans.as_ref().unwrap()[n].2);
         let readable = match (region.lang, part) {
             (Lang::Glsl | Lang::Wgsl, Some(k)) => Some((i.readable.map_or(i.code[k].as_str(), |rd| rd[k].as_str()), i.shader_lang)),
             (Lang::Js, _) => script.as_deref().ok().map(|s| (s, Lang::Js)),
@@ -175,7 +181,9 @@ pub fn intro_report(i: &Intro) -> Result<Report> {
         }
         match region_links(&report, r, readable) {
             Some(v) => links.extend(v),
-            None => report.notes.push(format!("The {}'s tokens couldn't be paired with its readable print: it has no links to the source.", region.label)),
+            None => report
+                .notes
+                .push(format!("The {}'s tokens couldn't be paired with its readable print: it has no links to the source.", region.label)),
         }
     }
     let params = parameter_links(&report, &links);

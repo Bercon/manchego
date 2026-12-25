@@ -1,12 +1,14 @@
 //! A coding with its symbols counted, so that a change of the parse costs only what it touches.
 
+use super::codes::{MAX, Tables};
 use super::finest::Reach;
 use super::held::{Codes, Fit, Held};
-use super::codes::{Tables, MAX};
 use super::maps::{clusters, map_form};
 use super::parse::{Offers, View, Window};
-use super::symbols::{command_symbol, context_at, copy_code, distance_alphabet, distance_context, insert_code, turned, COPY, FIRST_RING, INSERT};
-use super::tally::{map_key, number_bits, sent_map, split_bits, Histogram, Seen, Split, HEADER, MARKS};
+use super::symbols::{
+    COPY, FIRST_RING, INSERT, command_symbol, context_at, copy_code, distance_alphabet, distance_context, insert_code, turned,
+};
+use super::tally::{HEADER, Histogram, MARKS, Seen, Split, map_key, number_bits, sent_map, split_bits};
 use super::{Care, Coding, Copy, Page};
 
 /// The copies `from..to` of a parse made way for `new`.
@@ -63,7 +65,13 @@ impl Places {
             literal_entry.extend(contexts.iter().map(|&x| (t * 64) as u16 + u16::from(x)));
             literal_tree.extend(contexts.iter().map(|&x| map[x as usize & 63]));
         }
-        Places { literal_block, literal_entry, literal_tree, command_block: block_at(&c.command_blocks), distance_block: block_at(&c.distance_blocks) }
+        Places {
+            literal_block,
+            literal_entry,
+            literal_tree,
+            command_block: block_at(&c.command_blocks),
+            distance_block: block_at(&c.distance_blocks),
+        }
     }
 
     /// What `Window::parse` asks of `from..=to`, in the places of an earlier page: the rest of them
@@ -209,7 +217,16 @@ type Tail = Option<(u8, usize)>;
 /// The symbols of one command and its copy, from `pos` on with `ring`; returns the ring after.
 #[expect(clippy::too_many_arguments)]
 #[inline(always)]
-fn command_uses(places: &impl Blocked, c: &Coding, x: &Copy, pos: u32, ring: &[u32; 4], more: bool, mut each: impl FnMut(Use), extra: &mut i32) -> [u32; 4] {
+fn command_uses(
+    places: &impl Blocked,
+    c: &Coding,
+    x: &Copy,
+    pos: u32,
+    ring: &[u32; 4],
+    more: bool,
+    mut each: impl FnMut(Use),
+    extra: &mut i32,
+) -> [u32; 4] {
     let sign = if more { 1 } else { -1 };
     let insert = insert_code(x.at - pos);
     let said = x.said();
@@ -230,7 +247,14 @@ fn command_uses(places: &impl Blocked, c: &Coding, x: &Copy, pos: u32, ring: &[u
 
 fn literal_uses(places: &Places, data: &[u8], from: u32, to: u32, more: bool, uses: &mut Vec<Use>) {
     for p in from as usize..to as usize {
-        uses.push(Use { kind: 0, tree: places.literal_tree[p], block: places.literal_block[p], symbol: u16::from(data[p]), entry: places.literal_entry[p], more });
+        uses.push(Use {
+            kind: 0,
+            tree: places.literal_tree[p],
+            block: places.literal_block[p],
+            symbol: u16::from(data[p]),
+            entry: places.literal_entry[p],
+            more,
+        });
     }
 }
 
@@ -454,7 +478,8 @@ impl State {
             self.lengths[kind].push(vec![0; alphabet]);
             self.held[kind].push(Held::default());
         }
-        let map = |c: &mut Coding, e: usize, t: u8| std::mem::replace(if k == 0 { &mut c.literal_map[e] } else { &mut c.distance_map[e] }, t);
+        let map =
+            |c: &mut Coding, e: usize, t: u8| std::mem::replace(if k == 0 { &mut c.literal_map[e] } else { &mut c.distance_map[e] }, t);
         let mut old: Vec<(usize, u8)> = Vec::with_capacity(new.len());
         w.touched.clear();
         for &(e, t) in new {
@@ -706,25 +731,53 @@ impl State {
     fn measure_map(&mut self, k: usize, w: &mut Work) {
         let (map, per, kind) = (self.c.map(k), [64, 4][k], 2 * k);
         let split = self.split(kind);
-        let used: Vec<bool> = split.types.iter().flat_map(|&t| self.n.in_entry[k][t as usize * per..(t as usize + 1) * per].iter().map(|&n| n > 0)).collect();
+        let used: Vec<bool> =
+            split.types.iter().flat_map(|&t| self.n.in_entry[k][t as usize * per..(t as usize + 1) * per].iter().map(|&n| n > 0)).collect();
         let mut out = Vec::new();
         sent_map(map, &split.types, per, &used, &mut self.used[k], &mut out);
         let trees = self.used[k].len();
-        self.map_bits[k] = number_bits(trees) + if trees > 1 { w.seen.get(map_key(&out, trees, Care::Quick), || map_form(&mut w.tables, &out, trees, Care::Quick).0) } else { 0 };
+        self.map_bits[k] = number_bits(trees)
+            + if trees > 1 {
+                w.seen.get(map_key(&out, trees, Care::Quick), || map_form(&mut w.tables, &out, trees, Care::Quick).0)
+            } else {
+                0
+            };
     }
 
     fn total(&self) -> u32 {
         let trees = |kind: usize, used: &[u8]| -> u32 { used.iter().map(|&t| self.tree_bits[kind][t as usize]).sum() };
         // the command types in use: their trees go by the split
-        let commands: u32 = if self.n.in_block[1].len() == 1 { self.tree_bits[1][self.c.command_blocks[0].1 as usize] } else { self.split(1).types.iter().map(|&t| self.tree_bits[1][t as usize]).sum() };
+        let commands: u32 = if self.n.in_block[1].len() == 1 {
+            self.tree_bits[1][self.c.command_blocks[0].1 as usize]
+        } else {
+            self.split(1).types.iter().map(|&t| self.tree_bits[1][t as usize]).sum()
+        };
         let types = if self.n.in_block[0].len() == 1 { 1 } else { self.split(0).types.len() as u32 };
-        HEADER + self.n.extra + self.split_bits.iter().sum::<u32>() + 2 + 4 + 2 * types + self.map_bits.iter().sum::<u32>() + trees(0, &self.used[0]) + commands + trees(2, &self.used[1])
+        HEADER
+            + self.n.extra
+            + self.split_bits.iter().sum::<u32>()
+            + 2
+            + 4
+            + 2 * types
+            + self.map_bits.iter().sum::<u32>()
+            + trees(0, &self.used[0])
+            + commands
+            + trees(2, &self.used[1])
     }
 
     /// The window of the page from the end of copy `from - 1` to the start of copy `to` parsed
     /// again (`Window::parse`) at the code lengths now.
     #[expect(clippy::too_many_arguments)]
-    pub fn parse_again(&self, page: &Page, from: usize, to: usize, noise: (u32, u64), offers: &mut impl Offers, w: &mut Window, e: &mut Edit) {
+    pub fn parse_again(
+        &self,
+        page: &Page,
+        from: usize,
+        to: usize,
+        noise: (u32, u64),
+        offers: &mut impl Offers,
+        w: &mut Window,
+        e: &mut Edit,
+    ) {
         let copies = &self.c.copies;
         let start = if from == 0 { 0 } else { copies[from - 1].end() as usize };
         let end = copies.get(to).map_or(page.data.len(), |c| c.at as usize);
@@ -844,7 +897,8 @@ impl State {
         }
         // a map is sent otherwise only if an entry came into use or went out of it
         for (k, kind) in [(0, 0), (1, 2)] {
-            let turned = self.n.in_block[kind].len() > 1 || w.uses.iter().any(|u| u.kind == kind as u8 && self.n.in_entry[k][u.entry as usize] <= 1);
+            let turned =
+                self.n.in_block[kind].len() > 1 || w.uses.iter().any(|u| u.kind == kind as u8 && self.n.in_entry[k][u.entry as usize] <= 1);
             if turned {
                 self.measure_map(k, w);
             }

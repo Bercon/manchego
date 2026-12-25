@@ -1,7 +1,7 @@
 //! The GLSL ES preprocessor (preprocess) and the comment stripper.
 
-use super::tokens::{line_count, parse_literal, tokenize, Kind, Tok};
 use super::Result;
+use super::tokens::{Kind, Tok, line_count, parse_literal, tokenize};
 use std::collections::HashMap;
 
 /// `//` comments dropped, block comments become their newlines (or a space); keep_alternatives:
@@ -179,7 +179,11 @@ fn macro_args(c: &[char], open: usize) -> Option<(Vec<String>, usize)> {
             ')' => {
                 depth -= 1;
                 if depth == 0 {
-                    let args = if args.len() == 1 && args[0].trim().is_empty() { vec![] } else { args.iter().map(|a| a.trim().to_string()).collect() };
+                    let args = if args.len() == 1 && args[0].trim().is_empty() {
+                        vec![]
+                    } else {
+                        args.iter().map(|a| a.trim().to_string()).collect()
+                    };
                     return Some((args, k + 1));
                 }
             }

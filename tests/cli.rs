@@ -215,7 +215,10 @@ fn unread_settings_are_warned_of() {
 fn search_checkpoints_and_resume() {
     let dir = project("search");
     let build = dir.join("build");
-    let r = runs(&dir, &["--steps", "40", "--threads", "2", "--checkpoints", "cp", "--debug", "moves,profile,history,walks,no-cost-cache", "--verbose"]);
+    let r = runs(
+        &dir,
+        &["--steps", "40", "--threads", "2", "--checkpoints", "cp", "--debug", "moves,profile,history,walks,no-cost-cache", "--verbose"],
+    );
     assert!(r.out.contains("Starting search: 2 walks at queue 1"), "{}", r.out);
     let history = read(build.join("data/history.csv"));
     assert!(history.lines().count() > 1 && build.join("data/search.svg").is_file(), "{history}");

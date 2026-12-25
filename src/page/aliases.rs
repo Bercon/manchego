@@ -3,7 +3,7 @@
 //! browsers' orders (orders.rs) are renamed to it.
 
 use super::strip::is_word;
-use super::{build_page, has_with_context, resolve_blocks, JsNames, PageSources};
+use super::{JsNames, PageSources, build_page, has_with_context, resolve_blocks};
 use crate::api::Api;
 use crate::glsl::parse::Result;
 
@@ -205,9 +205,7 @@ pub fn safe_methods(used: &[String], at: &[usize], mode: AliasMode, api: Api) ->
                 }
                 AliasMode::Chrome => wins(chrome, u, at),
                 AliasMode::ChromeFirefox => wins(chrome, u, at) && wins(firefox, u, at),
-                AliasMode::ChromeFirefoxSafari => {
-                    wins(chrome, u, at) && wins(firefox, u, at) && wins(api.safari_order(), u, at)
-                }
+                AliasMode::ChromeFirefoxSafari => wins(chrome, u, at) && wins(firefox, u, at) && wins(api.safari_order(), u, at),
             }
         })
         .cloned()
@@ -332,7 +330,8 @@ pub fn alias_candidates(src: &PageSources, code: &[String], uniforms: &[(String,
     let names: std::collections::HashSet<String> = if js.contains(WEBGL_WITH) || has_with_context(&js, &context) {
         let bare = drop_webgl_with(&js);
         let sn = src.names_of(&bare, &context)?;
-        let mut fixed: std::collections::HashSet<String> = sn.reserved.iter().filter(|n| !crate::js::JS_KEYWORDS.contains(&n.as_str())).cloned().collect();
+        let mut fixed: std::collections::HashSet<String> =
+            sn.reserved.iter().filter(|n| !crate::js::JS_KEYWORDS.contains(&n.as_str())).cloned().collect();
         if sn.names.is_empty() {
             fixed.extend(crate::js::identifiers(&bare)?);
         }
@@ -401,7 +400,9 @@ mod tests {
         assert!(WEBGL1.iter().all(|n| WEBGL2.contains(n)));
         // and its own aliases: with WebGL 2's names, Chrome's j[0]+j[6] gives getExtension's key
         // to getInternalformatParameter (why Newton Protocol's 2019 release no longer runs)
-        assert!(!safe_methods(&["getExtension".to_string()], &[0, 6], AliasMode::Chrome, Api::WebGl2).contains(&"getExtension".to_string()));
+        assert!(
+            !safe_methods(&["getExtension".to_string()], &[0, 6], AliasMode::Chrome, Api::WebGl2).contains(&"getExtension".to_string())
+        );
         assert!(safe_methods(&["getExtension".to_string()], &[0, 6], AliasMode::Chrome, Api::WebGl1).contains(&"getExtension".to_string()));
         assert!(SAFARI2.iter().all(|n| WEBGL2.contains(n)));
         assert_eq!(SAFARI2.len(), WEBGL2.len() - 4);

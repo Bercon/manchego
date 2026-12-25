@@ -1,11 +1,11 @@
 //! The report's viewer (viewer.js) in a real browser, on reports of `minimal`. Without Chrome or Edge
 //! these tests pass without checking anything, and say so.
 
-use super::{layers, Packer, Report};
-use crate::build::{build, Options};
+use super::{Packer, Report, layers};
+use crate::build::{Options, build};
 use crate::export::Tab;
 use crate::project::Project;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// What the tests do in the page. `pane(k)` is the k-th pane, `type` waits until what it typed is
 /// searched, `errors` has what the viewer threw.
@@ -40,7 +40,10 @@ fn a_brotli_report() {
     tab.eval(TOOLS);
     assert_eq!(tab.eval("id('title').textContent"), json!("Minimal"));
     // the page is all there, pretty and raw, and its files are listed
-    assert_eq!(tab.eval("[panes(), data.page.length > 0, bare(pane(0).querySelector('.code').textContent) === bare(data.page)]"), json!([3, true, true]));
+    assert_eq!(
+        tab.eval("[panes(), data.page.length > 0, bare(pane(0).querySelector('.code').textContent) === bare(data.page)]"),
+        json!([3, true, true])
+    );
     assert_eq!(tab.eval("bare(pane(1).querySelector('.code').textContent) === bare(data.page)"), json!(true));
     let files = tab.eval("id('files').textContent");
     assert!(["intro.html", "intro.js", "scene.glsl", "parameters.yaml"].iter().all(|f| text(&files).contains(f)), "{files}");
@@ -68,7 +71,10 @@ fn a_brotli_report() {
 
     // the names: short, both, original
     assert_eq!(tab.eval("bare(pane(0).textContent).includes('u_time')"), json!(false));
-    assert_eq!(tab.eval("id('names').querySelector('[data-v=orig]').click(), bare(pane(0).textContent).includes('uniformfloatu_time;')"), json!(true));
+    assert_eq!(
+        tab.eval("id('names').querySelector('[data-v=orig]').click(), bare(pane(0).textContent).includes('uniformfloatu_time;')"),
+        json!(true)
+    );
     tab.eval("id('names').querySelector('[data-v=short]').click()");
 
     // Brotli's dictionary
@@ -115,7 +121,8 @@ fn a_ppmd_report() {
     tab.eval(TOOLS);
     assert_eq!(tab.eval("bare(pane(0).querySelector('.code').textContent) === bare(data.page)"), json!(true));
     // per context length, all the page's bytes
-    let bytes = tab.eval("[...document.querySelectorAll('.ctx tr')].slice(1).reduce((n, r) => n + +r.children[2].textContent.replace(/\\D/g, ''), 0)");
+    let bytes = tab
+        .eval("[...document.querySelectorAll('.ctx tr')].slice(1).reduce((n, r) => n + +r.children[2].textContent.replace(/\\D/g, ''), 0)");
     assert_eq!(bytes, json!(page.len()));
     let tip = tab.eval("mouse(token(0, 'fract') || pane(0).querySelector('.k-id'), 'mousemove'), id('tip').textContent");
     assert!(text(&tip).contains("guessed"), "{tip}");

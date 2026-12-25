@@ -15,15 +15,14 @@
 //! Alternative expressions (`x * x /*| pow2(x) */`) work as in GLSL: the comments end the whole
 //! expression.
 
-use crate::glsl::ast::{intern_dyn, Id, Lang, Literal, Module, Node, Section};
+use crate::glsl::ast::{Id, Lang, Literal, Module, Node, Section, intern_dyn};
 use crate::glsl::dec::Dec;
-use crate::glsl::parse::{count, exponent, line_of, Kind, Result, Tok, ASSIGN_OPS};
+use crate::glsl::parse::{ASSIGN_OPS, Kind, Result, Tok, count, exponent, line_of};
 
 /// The reserved words that are keywords (they can't be names).
 pub const KEYWORDS: &[&str] = &[
-    "alias", "break", "case", "const", "const_assert", "continue", "continuing", "default", "diagnostic", "discard",
-    "else", "enable", "false", "fn", "for", "if", "let", "loop", "override", "requires", "return", "struct", "switch",
-    "true", "var", "while",
+    "alias", "break", "case", "const", "const_assert", "continue", "continuing", "default", "diagnostic", "discard", "else", "enable",
+    "false", "fn", "for", "if", "let", "loop", "override", "requires", "return", "struct", "switch", "true", "var", "while",
 ];
 
 /// Identifiers that take a template list when followed by '<' (in types and calls).
@@ -37,9 +36,8 @@ fn is_templated(name: &str) -> bool {
 const WORD_ATTRS: &[&str] = &["builtin", "interpolate", "diagnostic"];
 
 const OPS: &[&str] = &[
-    ">>=", "<<=", "->", "&&", "||", "==", "!=", "<=", ">=", "<<", ">>", "++", "--", "+=", "-=", "*=", "/=", "%=", "&=",
-    "|=", "^=", "-", "+", "*", "/", "%", "&", "|", "^", "~", "!", "<", ">", "=", "(", ")", "[", "]", "{", "}", ",", ";",
-    ":", ".", "@",
+    ">>=", "<<=", "->", "&&", "||", "==", "!=", "<=", ">=", "<<", ">>", "++", "--", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "-",
+    "+", "*", "/", "%", "&", "|", "^", "~", "!", "<", ">", "=", "(", ")", "[", "]", "{", "}", ",", ";", ":", ".", "@",
 ];
 
 /// The length and kind of the number at i.
@@ -346,7 +344,9 @@ impl<'a> Parser<'a> {
                             self.i += 1;
                             args.push(crate::glsl::print::format_literal(&parse_literal(&tok)?));
                         }
-                        Kind::Ident => return self.error("an attribute's arguments must be literals (a declared name isn't renamed there)"),
+                        Kind::Ident => {
+                            return self.error("an attribute's arguments must be literals (a declared name isn't renamed there)");
+                        }
                         _ => return self.error("expected an attribute argument"),
                     }
                     if !self.at(")") {

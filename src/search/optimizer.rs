@@ -7,13 +7,13 @@
 
 use crate::project::MidPolishLetters;
 use crate::rng::Rng;
-use crate::search::profile::{time, Step};
+use crate::search::profile::{Step, time};
 use crate::search::state::{MoveKind, PolishLetters, SearchState};
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::io::Write;
-use std::sync::mpsc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -237,11 +237,13 @@ impl Pool {
                     let rx = task_rx.clone();
                     let tx = done_tx.clone();
                     let cost = cost.clone();
-                    std::thread::spawn(move || loop {
-                        let task = rx.lock().unwrap().recv();
-                        let Ok(task) = task else { return };
-                        if tx.send(candidate(cost.as_ref(), remutate, task)).is_err() {
-                            return;
+                    std::thread::spawn(move || {
+                        loop {
+                            let task = rx.lock().unwrap().recv();
+                            let Ok(task) = task else { return };
+                            if tx.send(candidate(cost.as_ref(), remutate, task)).is_err() {
+                                return;
+                            }
                         }
                     })
                 })
@@ -416,7 +418,13 @@ pub fn run(state: SearchState, pool: &Pool, o: &Options) -> Run {
         if let Some(kind) = kind {
             let st = &mut stats[kind as usize];
             st.0 += 1;
-            st.1 += if (cand_cost as f64) < new { 1.0 } else if cand_cost as f64 == new { 0.5 } else { 0.0 };
+            st.1 += if (cand_cost as f64) < new {
+                1.0
+            } else if cand_cost as f64 == new {
+                0.5
+            } else {
+                0.0
+            };
             st.2 += ((cand_cost as f64) < new) as usize;
             st.3 += (cand_cost as f64 == new) as usize;
         }
@@ -461,7 +469,12 @@ pub fn run(state: SearchState, pool: &Pool, o: &Options) -> Run {
             let rate = g as f64 / began.elapsed().as_secs_f64();
             let of = if o.steps > 0 { format!("/{}", o.steps) } else { String::new() };
             let left = remaining(o.steps.saturating_sub(g), rate);
-            eprint!("\r  step {g}{of} B:{} C:{} M:{} ({rate:.0} steps/s{left})   ", best_cost.div_ceil(o.unit), cur.div_ceil(o.unit), (rule.cost_max as usize).div_ceil(o.unit));
+            eprint!(
+                "\r  step {g}{of} B:{} C:{} M:{} ({rate:.0} steps/s{left})   ",
+                best_cost.div_ceil(o.unit),
+                cur.div_ceil(o.unit),
+                (rule.cost_max as usize).div_ceil(o.unit)
+            );
             let _ = std::io::stderr().flush();
         }
         if o.restart > 0 && g - last_improved >= o.restart {
@@ -476,7 +489,14 @@ pub fn run(state: SearchState, pool: &Pool, o: &Options) -> Run {
         for (k, s) in stats.iter().enumerate() {
             if s.0 > 0 {
                 let pct = |n: f64| 100.0 * n / s.0 as f64;
-                eprintln!("  {:<13} {:>7} {:>6.2}% {:>6.2}% {:>6.2}%", MoveKind::ALL[k].name(), s.0, pct(s.1), pct(s.2 as f64), pct(s.3 as f64));
+                eprintln!(
+                    "  {:<13} {:>7} {:>6.2}% {:>6.2}% {:>6.2}%",
+                    MoveKind::ALL[k].name(),
+                    s.0,
+                    pct(s.1),
+                    pct(s.2 as f64),
+                    pct(s.3 as f64)
+                );
             }
         }
     }
@@ -506,9 +526,18 @@ fn remaining(steps: usize, rate: f64) -> String {
 pub fn announce_walks(o: &Options) {
     if o.progress {
         let w = o.walks.max(1);
-        let steps = if o.steps > 0 { format!("{} steps each", o.steps) } else { "until Ctrl+C (the build then writes the best so far)".to_string() };
+        let steps = if o.steps > 0 {
+            format!("{} steps each", o.steps)
+        } else {
+            "until Ctrl+C (the build then writes the best so far)".to_string()
+        };
         let threads = if w == 1 { o.threads } else { (o.threads / w).max(1) };
-        println!("Starting search: {w} walk{} at queue {} ({threads} thread{} each), {steps}", if w == 1 { "" } else { "s" }, o.queue_length, if threads == 1 { "" } else { "s" });
+        println!(
+            "Starting search: {w} walk{} at queue {} ({threads} thread{} each), {steps}",
+            if w == 1 { "" } else { "s" },
+            o.queue_length,
+            if threads == 1 { "" } else { "s" }
+        );
     }
 }
 
@@ -594,7 +623,8 @@ fn run_walk(state: SearchState, pool: &Pool, o: &Options) -> Run {
     let mut r = run_restarts(state, pool, &first);
     for k in 1..WALK_PARTS {
         // a part's end is a checkpoint only where the steps make one
-        if r.checkpoints.last().is_some_and(|c| c.0 == r.steps) && (o.checkpoint_every == 0 || !r.steps.is_multiple_of(o.checkpoint_every)) {
+        if r.checkpoints.last().is_some_and(|c| c.0 == r.steps) && (o.checkpoint_every == 0 || !r.steps.is_multiple_of(o.checkpoint_every))
+        {
             r.checkpoints.pop();
         }
         if stopped() {
@@ -733,8 +763,12 @@ fn run_restarts(state: SearchState, pool: &Pool, o: &Options) -> Run {
         });
         episode += 1;
         if o.progress {
-            eprint!("
-  episode {episode}: {} (best {})          ", log.last().unwrap(), total.as_ref().unwrap().best_cost);
+            eprint!(
+                "
+  episode {episode}: {} (best {})          ",
+                log.last().unwrap(),
+                total.as_ref().unwrap().best_cost
+            );
             let _ = std::io::stderr().flush();
         }
     }
@@ -761,16 +795,17 @@ pub fn par_map<T: Sync, R: Send>(items: &[T], threads: usize, f: impl Fn(&T) -> 
     let out: Vec<Mutex<Option<R>>> = items.iter().map(|_| Mutex::new(None)).collect();
     std::thread::scope(|s| {
         for _ in 0..threads.max(1).min(items.len().max(1)) {
-            s.spawn(|| loop {
-                let i = next.fetch_add(1, Ordering::Relaxed);
-                if i >= items.len() {
-                    return;
+            s.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    if i >= items.len() {
+                        return;
+                    }
+                    let r = f(&items[i]);
+                    *out[i].lock().unwrap() = Some(r);
                 }
-                let r = f(&items[i]);
-                *out[i].lock().unwrap() = Some(r);
             });
         }
     });
     out.into_iter().map(|m| m.into_inner().unwrap().unwrap()).collect()
 }
-

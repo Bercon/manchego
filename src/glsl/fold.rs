@@ -2,14 +2,14 @@
 //! vector arithmetic, swizzle constructors, swizzles of swizzles and of literal constructors,
 //! literal chains, builtins of float literals, c ? x : x).
 
-use crate::glsl::ast::{is_stmt_choice, tree_eq, Id, Literal, Module, Node};
+use crate::glsl::ast::{Id, Literal, Module, Node, is_stmt_choice, tree_eq};
 use crate::glsl::dce::{arith_value, is_float_one, is_long, lit, signed_node};
-use crate::glsl::dec::{shortest_f32, Dec};
+use crate::glsl::dec::{Dec, shortest_f32};
 use crate::glsl::effects::Effects;
 use crate::glsl::parse::is_builtin_type;
 use crate::glsl::print::format_literal;
 use crate::glsl::tree::{map_expr_children, map_stmt_exprs};
-use crate::glsl::types::{canonical_name, declared_type, spelled, swizzle_indices, type_of, ScopedTypes};
+use crate::glsl::types::{ScopedTypes, canonical_name, declared_type, spelled, swizzle_indices, type_of};
 
 fn zero_literal(m: &Module, e: Id) -> bool {
     matches!(m.node(e), Node::Literal(l) if l.hex_text.is_none() && l.value.is_zero())
@@ -77,8 +77,12 @@ impl Folder {
             return true;
         }
         match m.node(e) {
-            Node::Call { callee, args } => is_builtin_type(&canonical_name(m, m.type_name(*callee))) && !args.is_empty() && args.iter().all(|&a| zero_literal(m, a)),
-            Node::Binary { op: "*", left, right } => (self.is_zero(m, *left) && self.pure(m, *right)) || (self.is_zero(m, *right) && self.pure(m, *left)),
+            Node::Call { callee, args } => {
+                is_builtin_type(&canonical_name(m, m.type_name(*callee))) && !args.is_empty() && args.iter().all(|&a| zero_literal(m, a))
+            }
+            Node::Binary { op: "*", left, right } => {
+                (self.is_zero(m, *left) && self.pure(m, *right)) || (self.is_zero(m, *right) && self.pure(m, *left))
+            }
             _ => false,
         }
     }
@@ -104,9 +108,10 @@ impl Folder {
             return self.fold(left);
         }
         if matches!(op, "+" | "-" | "*")
-            && let Some(n) = Self::vector_arith(m, e, &whole) {
-                return self.fold(n);
-            }
+            && let Some(n) = Self::vector_arith(m, e, &whole)
+        {
+            return self.fold(n);
+        }
         if whole == "float" || whole.starts_with("vec") || whole.starts_with("mat") {
             let folded = match op {
                 "+" | "-" => self.sum_chain(m, e),
@@ -124,10 +129,11 @@ impl Folder {
 
     fn terms(&self, m: &Module, e: Id, sign: i32, out: &mut Vec<(i32, Id)>) -> bool {
         if let Node::Binary { op, left, right } = m.node(e)
-            && (*op == "+" || *op == "-") {
-                let rs = if *op == "+" { sign } else { -sign };
-                return self.terms(m, *left, sign, out) && self.terms(m, *right, rs, out);
-            }
+            && (*op == "+" || *op == "-")
+        {
+            let rs = if *op == "+" { sign } else { -sign };
+            return self.terms(m, *left, sign, out) && self.terms(m, *right, rs, out);
+        }
         out.push((sign, e));
         self.ty(m, e).is_some()
     }
@@ -266,11 +272,13 @@ impl Folder {
             return Some(vec![l; n]);
         }
         if let Node::Call { callee, args } = m.node(e)
-            && canonical_name(m, m.type_name(*callee)) == format!("vec{n}") && (args.len() == 1 || args.len() == n) {
-                let lits: Option<Vec<Literal>> = args.iter().map(|&a| float_component(m, a)).collect();
-                let lits = lits?;
-                return Some(if lits.len() == 1 { vec![lits[0].clone(); n] } else { lits });
-            }
+            && canonical_name(m, m.type_name(*callee)) == format!("vec{n}")
+            && (args.len() == 1 || args.len() == n)
+        {
+            let lits: Option<Vec<Literal>> = args.iter().map(|&a| float_component(m, a)).collect();
+            let lits = lits?;
+            return Some(if lits.len() == 1 { vec![lits[0].clone(); n] } else { lits });
+        }
         None
     }
 
@@ -313,8 +321,20 @@ impl Folder {
         }
         let v: Vec<f64> = lits.iter().map(|l| l.value.to_f32() as f64).collect();
         let r = match name.as_str() {
-            "min" => if v[1] < v[0] { v[1] } else { v[0] },
-            "max" => if v[1] > v[0] { v[1] } else { v[0] },
+            "min" => {
+                if v[1] < v[0] {
+                    v[1]
+                } else {
+                    v[0]
+                }
+            }
+            "max" => {
+                if v[1] > v[0] {
+                    v[1]
+                } else {
+                    v[0]
+                }
+            }
             "abs" => v[0].abs(),
             "floor" => v[0].floor(),
             "ceil" => v[0].ceil(),
@@ -323,7 +343,13 @@ impl Folder {
                 let lo = if v[1] > v[0] { v[1] } else { v[0] };
                 if v[2] < lo { v[2] } else { lo }
             }
-            "step" => if v[1] < v[0] { 0.0 } else { 1.0 },
+            "step" => {
+                if v[1] < v[0] {
+                    0.0
+                } else {
+                    1.0
+                }
+            }
             "sign" => ((v[0] > 0.0) as i32 - (v[0] < 0.0) as i32) as f64,
             _ => unreachable!(),
         };
@@ -348,10 +374,13 @@ impl Folder {
                 return self.fold(args[0]);
             }
             if let Some(t) = t
-                && t.starts_with("vec") && t[t.len() - 1..].parse::<usize>().unwrap_or(0) > n && self.pure(m, args[0]) {
-                    let x = m.add(Node::Member { expr: args[0], name: "xyzw"[..n].to_string() });
-                    return self.fold(x);
-                }
+                && t.starts_with("vec")
+                && t[t.len() - 1..].parse::<usize>().unwrap_or(0) > n
+                && self.pure(m, args[0])
+            {
+                let x = m.add(Node::Member { expr: args[0], name: "xyzw"[..n].to_string() });
+                return self.fold(x);
+            }
             return e;
         }
         let mut base: Option<Id> = None;
@@ -360,7 +389,8 @@ impl Folder {
             let Node::Member { expr, name: mname } = m.node(a) else { return e };
             let idx = swizzle_indices(mname);
             let bt = self.ty(m, *expr);
-            let ok = idx.is_some() && bt.as_deref().is_some_and(|t| t.starts_with("vec")) && base.is_none_or(|b| tree_eq(m, *expr, m, b, false));
+            let ok =
+                idx.is_some() && bt.as_deref().is_some_and(|t| t.starts_with("vec")) && base.is_none_or(|b| tree_eq(m, *expr, m, b, false));
             if !ok {
                 return e;
             }
@@ -390,29 +420,35 @@ impl Folder {
                 let n: usize = cname[3..].parse().unwrap();
                 let lits: Vec<Option<Literal>> = args.iter().map(|&a| float_component(m, a)).collect();
                 if let Some(idx) = idx
-                    && (*idx.iter().max().unwrap() as usize) < n && (lits.len() == 1 || lits.len() == n) && lits.iter().all(|x| x.is_some()) {
-                        let picked: Vec<Literal> = idx.iter().map(|&k| lits[if lits.len() == 1 { 0 } else { k as usize }].clone().unwrap()).collect();
-                        if picked.len() == 1 {
-                            let x = signed_node(m, &picked[0]);
-                            return self.fold(x);
-                        }
-                        let args: Vec<Literal> = if picked.iter().all(|p| *p == picked[0]) { vec![picked[0].clone()] } else { picked.clone() };
-                        let ids: Vec<Id> = args.iter().map(|p| signed_node(m, p)).collect();
-                        let callee = m.add(Node::Type { name: spelled(m, &format!("vec{}", picked.len())), precision: "" });
-                        let x = m.add(Node::Call { callee, args: ids });
+                    && (*idx.iter().max().unwrap() as usize) < n
+                    && (lits.len() == 1 || lits.len() == n)
+                    && lits.iter().all(|x| x.is_some())
+                {
+                    let picked: Vec<Literal> =
+                        idx.iter().map(|&k| lits[if lits.len() == 1 { 0 } else { k as usize }].clone().unwrap()).collect();
+                    if picked.len() == 1 {
+                        let x = signed_node(m, &picked[0]);
                         return self.fold(x);
                     }
+                    let args: Vec<Literal> = if picked.iter().all(|p| *p == picked[0]) { vec![picked[0].clone()] } else { picked.clone() };
+                    let ids: Vec<Id> = args.iter().map(|p| signed_node(m, p)).collect();
+                    let callee = m.add(Node::Type { name: spelled(m, &format!("vec{}", picked.len())), precision: "" });
+                    let x = m.add(Node::Call { callee, args: ids });
+                    return self.fold(x);
+                }
             }
         }
         if let Node::Member { expr: inner_base, name: inner_name } = m.node(expr).clone() {
             let (outer, inner) = (swizzle_indices(&name), swizzle_indices(&inner_name));
             let bt = self.ty(m, inner_base);
             if let (Some(outer), Some(inner), Some(bt)) = (outer, inner, bt)
-                && crate::glsl::types::vec_size(&bt) > 1 && (*outer.iter().max().unwrap() as usize) < inner.len() {
-                    let letters: String = outer.iter().map(|&k| b"xyzw"[inner[k as usize] as usize] as char).collect();
-                    let x = m.add(Node::Member { expr: inner_base, name: letters });
-                    return self.fold(x);
-                }
+                && crate::glsl::types::vec_size(&bt) > 1
+                && (*outer.iter().max().unwrap() as usize) < inner.len()
+            {
+                let letters: String = outer.iter().map(|&k| b"xyzw"[inner[k as usize] as usize] as char).collect();
+                let x = m.add(Node::Member { expr: inner_base, name: letters });
+                return self.fold(x);
+            }
         }
         e
     }

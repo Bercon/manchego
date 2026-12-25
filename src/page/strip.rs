@@ -22,9 +22,9 @@ enum Kind {
 }
 
 const PUNCT: &[&str] = &[
-    ">>>=", "...", "===", "!==", "**=", "<<=", ">>=", ">>>", "?.", "??=", "&&=", "||=", "=>", "==", "!=", "<=", ">=", "&&",
-    "||", "??", "++", "--", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "**", "<<", ">>", "{", "}", "(", ")", "[", "]",
-    ";", ",", "<", ">", "+", "-", "*", "/", "%", "&", "|", "^", "!", "~", "?", ":", "=", ".", "@", "#",
+    ">>>=", "...", "===", "!==", "**=", "<<=", ">>=", ">>>", "?.", "??=", "&&=", "||=", "=>", "==", "!=", "<=", ">=", "&&", "||", "??",
+    "++", "--", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "**", "<<", ">>", "{", "}", "(", ")", "[", "]", ";", ",", "<", ">", "+",
+    "-", "*", "/", "%", "&", "|", "^", "!", "~", "?", ":", "=", ".", "@", "#",
 ];
 
 fn punct_sorted() -> &'static [&'static str] {
@@ -59,9 +59,10 @@ fn match_token(s: &[u8], pos: usize) -> Option<(Kind, usize)> {
         return Some((Kind::LineComment, e));
     }
     if s[pos..].starts_with(b"/*")
-        && let Some(k) = find(&s[pos + 2..], b"*/") {
-            return Some((Kind::BlockComment, pos + 2 + k + 2));
-        }
+        && let Some(k) = find(&s[pos + 2..], b"*/")
+    {
+        return Some((Kind::BlockComment, pos + 2 + k + 2));
+    }
     if c == b'"' || c == b'\'' {
         let mut e = pos + 1;
         while e < s.len() {
@@ -101,7 +102,10 @@ fn find(h: &[u8], n: &[u8]) -> Option<usize> {
 fn match_number(s: &[u8], pos: usize) -> Option<usize> {
     let at = |i: usize| s.get(i).copied().unwrap_or(0);
     let mut e;
-    if at(pos) == b'0' && matches!(at(pos + 1), b'x' | b'X' | b'b' | b'B' | b'o' | b'O') && (at(pos + 2).is_ascii_hexdigit() || at(pos + 2) == b'_') {
+    if at(pos) == b'0'
+        && matches!(at(pos + 1), b'x' | b'X' | b'b' | b'B' | b'o' | b'O')
+        && (at(pos + 2).is_ascii_hexdigit() || at(pos + 2) == b'_')
+    {
         e = pos + 2;
         while at(e).is_ascii_hexdigit() || at(e) == b'_' {
             e += 1;
@@ -192,7 +196,8 @@ struct Tok<'a> {
     newline: bool,
 }
 
-const EXPR_KEYWORDS: &[&str] = &["return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do", "else", "yield", "await"];
+const EXPR_KEYWORDS: &[&str] =
+    &["return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do", "else", "yield", "await"];
 const RESTRICTED: &[&str] = &["return", "break", "continue", "throw", "yield"];
 const HEADER_KEYWORDS: &[&str] = &["for", "if", "while", "with", "catch", "switch"];
 const BLOCK_KEYWORDS: &[&str] = &["else", "do", "try", "finally"];
@@ -223,7 +228,10 @@ fn tokens(source: &str) -> Result<Vec<Tok<'_>>> {
         if kind == Kind::Punct && (text == "/" || text == "/=") {
             let regex_here = match out.last() {
                 None => true,
-                Some(p) => (p.kind == Kind::Punct && !matches!(p.text, ")" | "]" | "}")) || (p.kind == Kind::Word && EXPR_KEYWORDS.contains(&p.text)),
+                Some(p) => {
+                    (p.kind == Kind::Punct && !matches!(p.text, ")" | "]" | "}"))
+                        || (p.kind == Kind::Word && EXPR_KEYWORDS.contains(&p.text))
+                }
             };
             if regex_here {
                 // a regular expression literal, kept verbatim (like a string): up to the closing
@@ -303,7 +311,12 @@ pub fn strip(source: &str) -> Result<String> {
     if source.contains("/*@") {
         // spaced, so a marker never becomes part of a name next to it
         let words = source.replace("/*@", " $MK").replace("@*/", "$ ");
-        let words = words.split("$MK").enumerate().map(|(k, p)| if k == 0 { p.to_string() } else { p.replacen('.', "_", 1) }).collect::<Vec<_>>().join("$MK");
+        let words = words
+            .split("$MK")
+            .enumerate()
+            .map(|(k, p)| if k == 0 { p.to_string() } else { p.replacen('.', "_", 1) })
+            .collect::<Vec<_>>()
+            .join("$MK");
         let out = strip_tokens(&words)?;
         let mut back = String::with_capacity(out.len());
         let mut rest = out.as_str();
@@ -339,10 +352,9 @@ fn strip_tokens(source: &str) -> Result<String> {
                 }
             }
             "{" => braces.push(prev.is_some_and(|p| header_close[k - 1] || (p.kind == Kind::Word && BLOCK_KEYWORDS.contains(&p.text)))),
-            "}"
-                if braces.pop().ok_or("JS strip: unbalanced }")? => {
-                    block_close[k] = true;
-                }
+            "}" if braces.pop().ok_or("JS strip: unbalanced }")? => {
+                block_close[k] = true;
+            }
             _ => {}
         }
     }

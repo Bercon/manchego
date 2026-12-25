@@ -145,7 +145,15 @@ pub fn tidy(tables: &mut Tables, map: &mut Vec<u8>, trees: &mut Vec<u8>, used: &
             }
             1 | 2 => {
                 let (a, b) = (rand.below(many), rand.below(many));
-                next.iter_mut().for_each(|v| *v = if *v as usize == a { b as u8 } else if *v as usize == b { a as u8 } else { *v });
+                next.iter_mut().for_each(|v| {
+                    *v = if *v as usize == a {
+                        b as u8
+                    } else if *v as usize == b {
+                        a as u8
+                    } else {
+                        *v
+                    }
+                });
                 swapped = Some((a, b));
             }
             x if !free.is_empty() => {

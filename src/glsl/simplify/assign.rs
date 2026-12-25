@@ -1,7 +1,7 @@
 //! Assignments: self-assignments dropped, `a = a + b` as `a += b`, `a += 1` as `a++`.
 
 use super::analysis::Ctx;
-use crate::glsl::ast::{tree_eq, Id, Module, Node};
+use crate::glsl::ast::{Id, Module, Node, tree_eq};
 use crate::glsl::dec::Dec;
 use crate::glsl::effects::{has_writes, walk};
 use crate::glsl::resolve::Resolver;
@@ -13,12 +13,14 @@ pub fn drop_self_assign(m: &mut Module) -> bool {
         for block in blocks(m, fbody(m, f)) {
             for (k, s) in stmts_of(m, block).into_iter().enumerate() {
                 if let Node::Assign { lhs, op: "=", rhs } = m.node(s)
-                    && matches!(m.node(*lhs), Node::Ident { .. }) && tree_eq(m, *rhs, m, *lhs, false) {
-                        let mut st = stmts_of(m, block);
-                        st.remove(k);
-                        set_stmts(m, block, st);
-                        return true;
-                    }
+                    && matches!(m.node(*lhs), Node::Ident { .. })
+                    && tree_eq(m, *rhs, m, *lhs, false)
+                {
+                    let mut st = stmts_of(m, block);
+                    st.remove(k);
+                    set_stmts(m, block, st);
+                    return true;
+                }
             }
         }
     }
@@ -27,7 +29,8 @@ pub fn drop_self_assign(m: &mut Module) -> bool {
 
 pub fn compound_assign(m: &mut Module) -> bool {
     let ctx = Ctx::new(m);
-    let has_matrix = m.decls.iter().any(|&d| walk(m, d).iter().any(|&n| matches!(m.node(n), Node::Type { name, .. } if name.starts_with("mat"))));
+    let has_matrix =
+        m.decls.iter().any(|&d| walk(m, d).iter().any(|&n| matches!(m.node(n), Node::Type { name, .. } if name.starts_with("mat"))));
     let decls = m.decls.clone();
     let r = Resolver::new(m, &decls).expect("simplify: resolve");
     let mut counter_type: HashMap<Id, String> = HashMap::new();

@@ -5,7 +5,7 @@
 //! one, and the bits of a change by it are those of the change.
 
 use super::codes::Tables;
-use super::finest::{finest, uses, Reach};
+use super::finest::{Reach, finest, uses};
 
 /// A code: its lengths, the bits of its description and how often that uses each code length
 /// symbol. Empty: none.
@@ -119,7 +119,8 @@ mod tests {
     fn a_held_code_follows_its_counts() {
         let mut rand = Rng::new(5);
         let mut tables = Tables::default();
-        let mut counts: Vec<u32> = (0..256).map(|_| if rand.below(3) == 0 { 1 + rand.below(40) as u32 / (1 + rand.below(9) as u32) } else { 0 }).collect();
+        let mut counts: Vec<u32> =
+            (0..256).map(|_| if rand.below(3) == 0 { 1 + rand.below(40) as u32 / (1 + rand.below(9) as u32) } else { 0 }).collect();
         let mut held = Held::default().choose(&counts, Reach::One, &mut tables);
         let mut fitted = 0;
         for _ in 0..2_000 {

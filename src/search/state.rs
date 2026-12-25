@@ -21,7 +21,7 @@ use crate::glsl::resolve::binding_partition;
 use crate::js::ScriptNames;
 use crate::search::choices::FIELD_SETS;
 use crate::search::edits::set_any_name;
-use crate::search::names::{Fixed, AS_WRITTEN};
+use crate::search::names::{AS_WRITTEN, Fixed};
 use crate::search::odds::Odds;
 use crate::search::printed::Printed;
 use std::collections::{HashMap, HashSet};
@@ -297,7 +297,11 @@ impl SearchState {
             annotations
                 .groups
                 .iter()
-                .map(|g| PageGroup { kind: g.kind, members: g.options(), site: if g.found { MoveKind::of_site(g.auto.as_ref().unwrap().kind) } else { MoveKind::Page } })
+                .map(|g| PageGroup {
+                    kind: g.kind,
+                    members: g.options(),
+                    site: if g.found { MoveKind::of_site(g.auto.as_ref().unwrap().kind) } else { MoveKind::Page },
+                })
                 .collect(),
         );
         self.page_choices = Arc::new(annotations.identity());
@@ -356,17 +360,13 @@ impl SearchState {
     /// Ungrouped locals, each function's in this order.
     fn set_local_ranks(&mut self, ranks: &[Vec<usize>]) {
         let depth = ranks.iter().map(|r| r.len()).max().unwrap_or(0);
-        self.local_groups = Arc::new((0..depth).flat_map(|i| ranks.iter().enumerate().filter_map(move |(f, r)| r.get(i).map(|&k| vec![(f, k)]))).collect());
+        self.local_groups =
+            Arc::new((0..depth).flat_map(|i| ranks.iter().enumerate().filter_map(move |(f, r)| r.get(i).map(|&k| vec![(f, k)]))).collect());
     }
 
     /// (original uniform name, current name)
     pub fn uniforms(&self) -> Vec<(String, String)> {
-        self.a
-            .uniform_syms
-            .iter()
-            .zip(&self.a.uniform_original)
-            .map(|(&k, orig)| (orig.clone(), self.name_in(k).to_string()))
-            .collect()
+        self.a.uniform_syms.iter().zip(&self.a.uniform_original).map(|(&k, orig)| (orig.clone(), self.name_in(k).to_string())).collect()
     }
 
     pub fn restore_names(&mut self) {

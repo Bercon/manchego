@@ -18,7 +18,7 @@
 //! another clustering, for the search's restarts.
 
 use super::state::SearchState;
-use crate::glsl::program::{split_program, PrintMode};
+use crate::glsl::program::{PrintMode, split_program};
 use crate::rng::Rng;
 use std::collections::{BTreeMap, HashMap};
 
@@ -171,9 +171,10 @@ pub fn clone_groups(state: &SearchState, rand: Option<&mut Rng>) -> Vec<Vec<(usi
         }
         let mut order: Vec<((usize, usize), f64)> = between.into_iter().collect();
         order.sort_by(|p, q| q.1.partial_cmp(&p.1).unwrap().then(p.0.cmp(&q.0)));
-        let merge = order.into_iter().map(|(c, _)| c).find(|&(cu, cv)| {
-            !members[cu].iter().any(|&s| members[cv].iter().any(|&t| func_of[s] == func_of[t]))
-        });
+        let merge = order
+            .into_iter()
+            .map(|(c, _)| c)
+            .find(|&(cu, cv)| !members[cu].iter().any(|&s| members[cv].iter().any(|&t| func_of[s] == func_of[t])));
         let Some((cu, cv)) = merge else { break };
         let moved = std::mem::take(&mut members[cv]);
         for &s in &moved {
@@ -192,7 +193,9 @@ pub fn clone_groups(state: &SearchState, rand: Option<&mut Rng>) -> Vec<Vec<(usi
             groups.push(m);
         }
     }
-    let uses = |g: &Vec<(usize, usize)>| g.iter().map(|&(_, s)| crate::search::inlines::printed_uses(&a.in_links, &a.locals[s].nodes)).sum::<usize>();
+    let uses = |g: &Vec<(usize, usize)>| {
+        g.iter().map(|&(_, s)| crate::search::inlines::printed_uses(&a.in_links, &a.locals[s].nodes)).sum::<usize>()
+    };
     groups.sort_by_key(|g| std::cmp::Reverse(uses(g)));
     groups
 }
@@ -261,13 +264,16 @@ mod tests {
 
     #[test]
     fn tokens_of_printed_code() {
-        assert_eq!(tokens("var b=vec3i(g)+.5;x.yz-=1e3"), vec!["var", "b", "=", "vec3i", "(", "g", ")", "+", ".5", ";", "x", ".", "yz", "-", "=", "1e3"]);
+        assert_eq!(
+            tokens("var b=vec3i(g)+.5;x.yz-=1e3"),
+            vec!["var", "b", "=", "vec3i", "(", "g", ")", "+", ".5", ";", "x", ".", "yz", "-", "=", "1e3"]
+        );
     }
 
     /// The partners of the examples' variables come in one order: the search picks from them by place.
     #[test]
     fn partners_are_the_same_each_time() {
-        use crate::build::{prepare, setup_search, Options};
+        use crate::build::{Options, prepare, setup_search};
         for example in ["highway_4k", "core_critical"] {
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples").join(example).join("manchego.yaml");
             let project = crate::project::Project::load(&path).unwrap();

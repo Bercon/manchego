@@ -15,11 +15,11 @@
 //! valid and its own inverse, and any valid names can be reached by chains. A local that isn't declared,
 //! as its value is written out (inlines.rs), stands in no chain's way: it takes a third name.
 
-use crate::glsl::ast::{children, is_stmt_choice, Id, Lang, Module, Node};
+use crate::glsl::ast::{Id, Lang, Module, Node, children, is_stmt_choice};
 use crate::glsl::effects::walk;
 use crate::glsl::resolve::Resolver;
 use crate::rng::Rng;
-use crate::search::names::{Fixed, Holes, AS_WRITTEN};
+use crate::search::names::{AS_WRITTEN, Fixed, Holes};
 use crate::search::state::{MoveKind, SearchState};
 use std::collections::HashMap;
 
@@ -100,18 +100,30 @@ impl<'m> Scopes<'m> {
     fn hides(&self, decl: Id, nodes: &[Id]) -> bool {
         let scope = self.of(decl);
         let own = if self.m.lang == Lang::Wgsl { walk(self.m, decl) } else { Vec::new() };
-        nodes.iter().filter(|n| !own[1.min(own.len())..].contains(n)).filter_map(|n| self.at.get(n)).any(|&at| self.around(at).any(|s| s == scope))
+        nodes
+            .iter()
+            .filter(|n| !own[1.min(own.len())..].contains(n))
+            .filter_map(|n| self.at.get(n))
+            .any(|&at| self.around(at).any(|s| s == scope))
     }
 
     /// Whether two declarations are in two options of one alternative, which the page never has both of.
     fn apart(&self, x: Id, y: Id) -> bool {
-        self.around(self.at[&x]).any(|s| self.option[s].is_some() && self.around(self.at[&y]).any(|t| t != s && self.option[t] == self.option[s]))
+        self.around(self.at[&x])
+            .any(|s| self.option[s].is_some() && self.around(self.at[&y]).any(|t| t != s && self.option[t] == self.option[s]))
     }
 }
 
 /// Per hole of the shaders those that may not have its name. `functions`: as in the resolver's list of them
 /// the node, the module symbols that its locals keep off, and whether they do so in all of it.
-pub fn conflicts(m: &Module, r: &Resolver, h: &Holes, functions: &[(Id, &[usize], bool)], signature: &[Option<usize>], fields: &[Vec<Id>]) -> Vec<Vec<u32>> {
+pub fn conflicts(
+    m: &Module,
+    r: &Resolver,
+    h: &Holes,
+    functions: &[(Id, &[usize], bool)],
+    signature: &[Option<usize>],
+    fields: &[Vec<Id>],
+) -> Vec<Vec<u32>> {
     let mut near: Vec<Vec<u32>> = vec![Vec::new(); h.entry];
     let mut add = |x: usize, y: usize| {
         near[x].push(y as u32);
@@ -181,7 +193,13 @@ impl SearchState {
     /// The kind of the moves that change a hole's name.
     pub(crate) fn kind_of(&self, hole: usize) -> MoveKind {
         let h = &self.a.holes;
-        if hole < h.local(0) { MoveKind::ModuleNames } else if hole < h.field(0) { MoveKind::LocalNames } else { MoveKind::Fields }
+        if hole < h.local(0) {
+            MoveKind::ModuleNames
+        } else if hole < h.field(0) {
+            MoveKind::LocalNames
+        } else {
+            MoveKind::Fields
+        }
     }
 
     /// The share of the names, the script's too, that the search can change.
@@ -269,7 +287,8 @@ impl SearchState {
     pub fn given_moves(&self, kind: MoveKind) -> Vec<(usize, u32)> {
         let fixed = Fixed::new(self);
         let singles = &self.a.holes.singles;
-        let mut names: Vec<u32> = self.names.iter().copied().filter(|&n| n != AS_WRITTEN).chain(singles.iter().map(|&n| n as u32)).collect();
+        let mut names: Vec<u32> =
+            self.names.iter().copied().filter(|&n| n != AS_WRITTEN).chain(singles.iter().map(|&n| n as u32)).collect();
         names.sort_unstable();
         names.dedup();
         let mut out = Vec::new();
@@ -285,7 +304,8 @@ impl SearchState {
             for &n in names.iter().filter(|&&n| n != self.names[hole]) {
                 // most often it is a chain of one; the others are found from their first hole
                 let alone = near[n as usize] != hole;
-                let may = if alone { self.may_have(hole, n) } else { self.chain(&fixed, hole, n, |x| x < hole && holes.contains(&x)).is_some() };
+                let may =
+                    if alone { self.may_have(hole, n) } else { self.chain(&fixed, hole, n, |x| x < hole && holes.contains(&x)).is_some() };
                 if may {
                     out.push((hole, n));
                 }
@@ -305,7 +325,11 @@ impl SearchState {
         let to = match rand.below(4) {
             0 | 1 => {
                 let near: Vec<u32> = self.a.conflicts[hole].iter().copied().filter(|&x| holes.contains(&(x as usize))).collect();
-                if near.is_empty() { self.names[holes.start + rand.below(holes.len())] } else { self.names[near[rand.below(near.len())] as usize] }
+                if near.is_empty() {
+                    self.names[holes.start + rand.below(holes.len())]
+                } else {
+                    self.names[near[rand.below(near.len())] as usize]
+                }
             }
             2 => self.names[rand.below(self.names.len())],
             _ => self.a.holes.singles[rand.below(self.a.holes.singles.len())] as u32,
@@ -319,8 +343,17 @@ impl SearchState {
     pub(crate) fn trade_letters(&mut self, p: usize, q: usize) {
         let fixed = self.fixed_names();
         let (x, y) = (self.a.holes.singles[p] as u32, self.a.holes.singles[q] as u32);
-        let of = |n: u32| if n == x { Some(y) } else if n == y { Some(x) } else { None };
-        let ok = (0..self.names.len()).all(|hole| of(self.names[hole]).is_none_or(|to| !self.holds(&fixed, hole) && self.may_have(hole, to)));
+        let of = |n: u32| {
+            if n == x {
+                Some(y)
+            } else if n == y {
+                Some(x)
+            } else {
+                None
+            }
+        };
+        let ok =
+            (0..self.names.len()).all(|hole| of(self.names[hole]).is_none_or(|to| !self.holds(&fixed, hole) && self.may_have(hole, to)));
         if ok {
             self.names.iter_mut().for_each(|n| *n = of(*n).unwrap_or(*n));
         }
@@ -349,7 +382,7 @@ impl SearchState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::build::{prepare, setup_search, Options};
+    use crate::build::{Options, prepare, setup_search};
     use crate::glsl::print::print_decls;
     use crate::glsl::program::parse_program;
     use crate::project::Project;
@@ -428,7 +461,8 @@ mod tests {
     #[test]
     fn given_names_stay_valid() {
         let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
-        let mut projects: Vec<_> = std::fs::read_dir(examples).unwrap().map(|d| d.unwrap().path().join("manchego.yaml")).filter(|p| p.exists()).collect();
+        let mut projects: Vec<_> =
+            std::fs::read_dir(examples).unwrap().map(|d| d.unwrap().path().join("manchego.yaml")).filter(|p| p.exists()).collect();
         projects.sort();
         crate::search::optimizer::par_map(&projects, 4, |path| {
             let project = Project::load(path).unwrap();
@@ -452,7 +486,10 @@ mod tests {
                 match rand.below(6) {
                     0 => {
                         let moves = s.pair_moves();
-                        let names: Vec<_> = moves.iter().filter(|m| m.0.move_kind() != MoveKind::Decls && m.0.move_kind() != MoveKind::Statements).collect();
+                        let names: Vec<_> = moves
+                            .iter()
+                            .filter(|m| m.0.move_kind() != MoveKind::Decls && m.0.move_kind() != MoveKind::Statements)
+                            .collect();
                         let &(kind, i, j) = names[rand.below(names.len())];
                         assert!(!s.swap_pair(kind, i, j) || before != (s.names.clone(), s.js_names.clone()));
                     }
@@ -466,7 +503,14 @@ mod tests {
                         }
                     }
                     _ => {
-                        let kind = [MoveKind::ModuleNames, MoveKind::LocalNames, MoveKind::Fields, MoveKind::JsNames, MoveKind::Letters, MoveKind::Release][rand.below(6)];
+                        let kind = [
+                            MoveKind::ModuleNames,
+                            MoveKind::LocalNames,
+                            MoveKind::Fields,
+                            MoveKind::JsNames,
+                            MoveKind::Letters,
+                            MoveKind::Release,
+                        ][rand.below(6)];
                         s.apply_move(kind, &mut rand);
                     }
                 }

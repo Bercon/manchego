@@ -30,7 +30,8 @@ pub fn lex_page(page: &str, embedded: &[(usize, usize, Lang, String)]) -> (Vec<T
     }
     for r in 1..regions.len() {
         let Region { lang, start, end, .. } = regions[r];
-        let holes: Vec<(usize, usize)> = (1..regions.len()).filter(|&k| regions[k].parent == Some(r)).map(|k| (regions[k].start, regions[k].end)).collect();
+        let holes: Vec<(usize, usize)> =
+            (1..regions.len()).filter(|&k| regions[k].parent == Some(r)).map(|k| (regions[k].start, regions[k].end)).collect();
         let mut inner = Vec::new();
         match lang {
             Lang::Js => lex_js(page, start, end, &holes, &mut inner),
@@ -215,22 +216,22 @@ fn find_ci(hay: &str, needle: &str) -> Option<usize> {
 
 const JS_KEYWORDS: &[&str] = &[
     "async", "await", "break", "case", "catch", "class", "const", "continue", "debugger", "default", "delete", "do", "else", "export",
-    "extends", "false", "finally", "for", "function", "if", "import", "in", "instanceof", "let", "new", "null", "of", "return",
-    "static", "super", "switch", "this", "throw", "true", "try", "typeof", "undefined", "var", "void", "while", "with", "yield",
+    "extends", "false", "finally", "for", "function", "if", "import", "in", "instanceof", "let", "new", "null", "of", "return", "static",
+    "super", "switch", "this", "throw", "true", "try", "typeof", "undefined", "var", "void", "while", "with", "yield",
 ];
 
 const JS_BUILTINS: &[&str] = &[
-    "Math", "Array", "Float32Array", "Uint8Array", "Uint32Array", "Int32Array", "Float64Array", "Int16Array", "Uint16Array",
-    "Int8Array", "Uint8ClampedArray", "ArrayBuffer", "DataView", "Object", "String", "Number", "Date", "JSON", "Promise",
-    "AudioContext", "Audio", "Blob", "URL", "Image", "Map", "Set", "window", "document", "navigator", "performance", "console",
-    "requestAnimationFrame", "setTimeout", "setInterval", "onclick", "onkeydown", "onload", "GPUBufferUsage", "GPUTextureUsage",
-    "GPUShaderStage", "GPUMapMode", "GPUColorWrite",
+    "Math", "Array", "Float32Array", "Uint8Array", "Uint32Array", "Int32Array", "Float64Array", "Int16Array", "Uint16Array", "Int8Array",
+    "Uint8ClampedArray", "ArrayBuffer", "DataView", "Object", "String", "Number", "Date", "JSON", "Promise", "AudioContext", "Audio",
+    "Blob", "URL", "Image", "Map", "Set", "window", "document", "navigator", "performance", "console", "requestAnimationFrame",
+    "setTimeout", "setInterval", "onclick", "onkeydown", "onload", "GPUBufferUsage", "GPUTextureUsage", "GPUShaderStage", "GPUMapMode",
+    "GPUColorWrite",
 ];
 
 /// Punctuators, longest first.
 const JS_PUNCT: &[&str] = &[
-    ">>>=", "...", "===", "!==", "**=", "<<=", ">>=", ">>>", "&&=", "||=", "??=", "=>", "==", "!=", "<=", ">=", "&&", "||", "??",
-    "?.", "++", "--", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "**", "<<", ">>",
+    ">>>=", "...", "===", "!==", "**=", "<<=", ">>=", ">>>", "&&=", "||=", "??=", "=>", "==", "!=", "<=", ">=", "&&", "||", "??", "?.",
+    "++", "--", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "**", "<<", ">>",
 ];
 
 /// Whether a '/' after this token starts a regular expression (not a division).
@@ -425,46 +426,43 @@ enum CLang {
 }
 
 const GLSL_KEYWORDS: &[&str] = &[
-    "attribute", "break", "case", "centroid", "const", "continue", "default", "discard", "do", "else", "false", "flat", "for",
-    "highp", "if", "in", "inout", "invariant", "layout", "location", "lowp", "mediump", "out", "precision", "return", "smooth",
-    "struct", "switch", "true", "uniform", "varying", "while",
+    "attribute", "break", "case", "centroid", "const", "continue", "default", "discard", "do", "else", "false", "flat", "for", "highp",
+    "if", "in", "inout", "invariant", "layout", "location", "lowp", "mediump", "out", "precision", "return", "smooth", "struct", "switch",
+    "true", "uniform", "varying", "while",
 ];
 
 const GLSL_TYPES: &[&str] = &[
-    "void", "bool", "int", "uint", "float", "vec2", "vec3", "vec4", "bvec2", "bvec3", "bvec4", "ivec2", "ivec3", "ivec4", "uvec2",
-    "uvec3", "uvec4", "mat2", "mat3", "mat4", "mat2x2", "mat2x3", "mat2x4", "mat3x2", "mat3x3", "mat3x4", "mat4x2", "mat4x3",
-    "mat4x4", "sampler2D", "sampler3D", "samplerCube", "sampler2DArray", "sampler2DShadow", "isampler2D", "usampler2D",
-    "isampler3D", "usampler3D",
+    "void", "bool", "int", "uint", "float", "vec2", "vec3", "vec4", "bvec2", "bvec3", "bvec4", "ivec2", "ivec3", "ivec4", "uvec2", "uvec3",
+    "uvec4", "mat2", "mat3", "mat4", "mat2x2", "mat2x3", "mat2x4", "mat3x2", "mat3x3", "mat3x4", "mat4x2", "mat4x3", "mat4x4", "sampler2D",
+    "sampler3D", "samplerCube", "sampler2DArray", "sampler2DShadow", "isampler2D", "usampler2D", "isampler3D", "usampler3D",
 ];
 
 const SHADER_BUILTINS: &[&str] = &[
     // GLSL and WGSL functions
-    "radians", "degrees", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh",
-    "pow", "exp", "log", "exp2", "log2", "sqrt", "inversesqrt", "inverseSqrt", "abs", "sign", "floor", "ceil", "fract", "mod", "min",
-    "max", "clamp", "mix", "step", "smoothstep", "length", "distance", "dot", "cross", "normalize", "reflect", "refract",
-    "faceforward", "faceForward", "trunc", "round", "roundEven", "isnan", "isinf", "matrixCompMult", "transpose", "inverse",
-    "determinant", "outerProduct", "lessThan", "lessThanEqual", "greaterThan", "greaterThanEqual", "equal", "notEqual", "any",
-    "all", "not", "texture2D", "texture2DLod", "textureCube", "texture", "textureLod", "texelFetch", "textureSize", "dFdx",
-    "dFdy", "fwidth", "dpdx", "dpdy", "floatBitsToInt", "floatBitsToUint", "intBitsToFloat", "uintBitsToFloat", "select",
-    "saturate", "fma", "arrayLength", "textureLoad", "textureStore", "textureSample", "textureSampleLevel", "textureDimensions",
-    "workgroupBarrier", "storageBarrier", "textureBarrier", "atomicAdd", "atomicSub", "atomicMax", "atomicMin", "atomicLoad",
-    "atomicStore", "atomicExchange", "atomicOr", "atomicAnd", "atomicXor", "bitcast", "pack4x8unorm", "unpack4x8unorm",
-    "countOneBits", "reverseBits", "extractBits", "insertBits", "firstLeadingBit", "firstTrailingBit", "quantizeToF16", "modf",
-    "frexp", "ldexp",
-    // GLSL variables
+    "radians", "degrees", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "pow",
+    "exp", "log", "exp2", "log2", "sqrt", "inversesqrt", "inverseSqrt", "abs", "sign", "floor", "ceil", "fract", "mod", "min", "max",
+    "clamp", "mix", "step", "smoothstep", "length", "distance", "dot", "cross", "normalize", "reflect", "refract", "faceforward",
+    "faceForward", "trunc", "round", "roundEven", "isnan", "isinf", "matrixCompMult", "transpose", "inverse", "determinant",
+    "outerProduct", "lessThan", "lessThanEqual", "greaterThan", "greaterThanEqual", "equal", "notEqual", "any", "all", "not", "texture2D",
+    "texture2DLod", "textureCube", "texture", "textureLod", "texelFetch", "textureSize", "dFdx", "dFdy", "fwidth", "dpdx", "dpdy",
+    "floatBitsToInt", "floatBitsToUint", "intBitsToFloat", "uintBitsToFloat", "select", "saturate", "fma", "arrayLength", "textureLoad",
+    "textureStore", "textureSample", "textureSampleLevel", "textureDimensions", "workgroupBarrier", "storageBarrier", "textureBarrier",
+    "atomicAdd", "atomicSub", "atomicMax", "atomicMin", "atomicLoad", "atomicStore", "atomicExchange", "atomicOr", "atomicAnd",
+    "atomicXor", "bitcast", "pack4x8unorm", "unpack4x8unorm", "countOneBits", "reverseBits", "extractBits", "insertBits",
+    "firstLeadingBit", "firstTrailingBit", "quantizeToF16", "modf", "frexp", "ldexp", // GLSL variables
     "gl_FragColor", "gl_FragCoord", "gl_FragData", "gl_Position", "gl_PointCoord", "gl_FrontFacing", "gl_FragDepth",
 ];
 
 const WGSL_KEYWORDS: &[&str] = &[
-    "alias", "break", "case", "const", "const_assert", "continue", "continuing", "default", "diagnostic", "discard", "else",
-    "enable", "false", "fn", "for", "if", "let", "loop", "override", "requires", "return", "struct", "switch", "true", "var",
-    "while", "function", "private", "workgroup", "uniform", "storage", "read", "write", "read_write",
+    "alias", "break", "case", "const", "const_assert", "continue", "continuing", "default", "diagnostic", "discard", "else", "enable",
+    "false", "fn", "for", "if", "let", "loop", "override", "requires", "return", "struct", "switch", "true", "var", "while", "function",
+    "private", "workgroup", "uniform", "storage", "read", "write", "read_write",
 ];
 
 fn is_wgsl_type(w: &str) -> bool {
     const BASE: &[&str] = &[
-        "bool", "f32", "f16", "i32", "u32", "array", "atomic", "ptr", "sampler", "sampler_comparison", "vec2", "vec3", "vec4",
-        "mat2x2", "mat2x3", "mat2x4", "mat3x2", "mat3x3", "mat3x4", "mat4x2", "mat4x3", "mat4x4",
+        "bool", "f32", "f16", "i32", "u32", "array", "atomic", "ptr", "sampler", "sampler_comparison", "vec2", "vec3", "vec4", "mat2x2",
+        "mat2x3", "mat2x4", "mat3x2", "mat3x3", "mat3x4", "mat4x2", "mat4x3", "mat4x4",
     ];
     if BASE.contains(&w) || w.starts_with("texture_") {
         return true;
@@ -474,10 +472,8 @@ fn is_wgsl_type(w: &str) -> bool {
     matches!(last, "f" | "i" | "u" | "h") && BASE[10..].contains(&head)
 }
 
-const C_PUNCT: &[&str] = &[
-    "<<=", ">>=", "->", "++", "--", "<<", ">>", "<=", ">=", "==", "!=", "&&", "||", "^^", "+=", "-=", "*=", "/=", "%=", "&=", "|=",
-    "^=",
-];
+const C_PUNCT: &[&str] =
+    &["<<=", ">>=", "->", "++", "--", "<<", ">>", "<=", ">=", "==", "!=", "&&", "||", "^^", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^="];
 
 fn lex_c(page: &str, from: usize, to: usize, lang: CLang, out: &mut Vec<Token>) {
     let b = page.as_bytes();
@@ -601,11 +597,18 @@ fn lex_yaml(text: &str, out: &mut Vec<Token>) {
             }
             i = (i + 1).min(b.len());
             Kind::Str
-        } else if delim(c) || matches!(c, b':' | b'-' | b'|' | b'>' | b'&' | b'*' | b'!') && b.get(i + 1).is_none_or(|n| n.is_ascii_whitespace() || delim(*n)) {
+        } else if delim(c)
+            || matches!(c, b':' | b'-' | b'|' | b'>' | b'&' | b'*' | b'!')
+                && b.get(i + 1).is_none_or(|n| n.is_ascii_whitespace() || delim(*n))
+        {
             i += 1;
             Kind::Punct
         } else {
-            while i < b.len() && !b[i].is_ascii_whitespace() && !delim(b[i]) && !(b[i] == b':' && b.get(i + 1).is_none_or(|n| n.is_ascii_whitespace() || delim(*n))) {
+            while i < b.len()
+                && !b[i].is_ascii_whitespace()
+                && !delim(b[i])
+                && !(b[i] == b':' && b.get(i + 1).is_none_or(|n| n.is_ascii_whitespace() || delim(*n)))
+            {
                 i += 1;
             }
             let word = &text[s..i];
@@ -634,7 +637,8 @@ mod tests {
 
     #[test]
     fn page_regions_cover_everything() {
-        let page = "<html>\n<canvas id=c><style>a{b:#fff}</style><script>g=`precision highp float;void main(){}`;x=a/2/b;r=/a\\/b/g</script>";
+        let page =
+            "<html>\n<canvas id=c><style>a{b:#fff}</style><script>g=`precision highp float;void main(){}`;x=a/2/b;r=/a\\/b/g</script>";
         let s = page.find("precision").unwrap();
         let e = page.find("}`").unwrap() + 1;
         let (toks, regions) = lex_page(page, &[(s, e, Lang::Glsl, "scene".into())]);
@@ -661,7 +665,12 @@ mod tests {
             let (toks, _) = lex_page(&page, &[]);
             let mut at = 0;
             for t in &toks {
-                assert!(t.start == at && t.end > t.start, "{}: a gap or overlap at byte {at}: {:?}", path.display(), &page[at.saturating_sub(40)..(at + 40).min(page.len())]);
+                assert!(
+                    t.start == at && t.end > t.start,
+                    "{}: a gap or overlap at byte {at}: {:?}",
+                    path.display(),
+                    &page[at.saturating_sub(40)..(at + 40).min(page.len())]
+                );
                 at = t.end;
             }
             assert_eq!(at, page.len(), "{}", path.display());
@@ -674,7 +683,16 @@ mod tests {
         let t = lex_text(y, Lang::Yaml);
         assert!(covers(&t, y.len()));
         let k = kinds(y, &t);
-        for want in [("# c", Kind::Comment), ("tokens", Kind::Attr), ("P_W", Kind::Attr), ("W/2", Kind::Ident), ("'a b'", Kind::Str), (".5", Kind::Num), ("true", Kind::Keyword), ("# end", Kind::Comment)] {
+        for want in [
+            ("# c", Kind::Comment),
+            ("tokens", Kind::Attr),
+            ("P_W", Kind::Attr),
+            ("W/2", Kind::Ident),
+            ("'a b'", Kind::Str),
+            (".5", Kind::Num),
+            ("true", Kind::Keyword),
+            ("# end", Kind::Comment),
+        ] {
             assert!(k.contains(&(want.0.into(), want.1)), "{want:?}: {k:?}");
         }
     }

@@ -32,7 +32,7 @@
 mod script;
 mod shader;
 
-pub use script::{from_alt_calls, from_debugger, group_spans, to_alt_calls, to_debugger, ALT_CALL};
+pub use script::{ALT_CALL, from_alt_calls, from_debugger, group_spans, to_alt_calls, to_debugger};
 pub use shader::shader_marks;
 
 use crate::glsl::parse::Result;
@@ -180,7 +180,9 @@ pub fn block_annotations(text: &str, file: &str) -> Result<(String, Vec<Pin>)> {
         let line = text[..at].matches('\n').count() + 1;
         let here = format!("{file}:{line}: /*@{body}*/");
         out.push_str(&text[pos..at]);
-        let upper = !word.is_empty() && word.starts_with(|c: char| c.is_ascii_uppercase()) && word.chars().all(|c| c.is_ascii_uppercase() || c == '_');
+        let upper = !word.is_empty()
+            && word.starts_with(|c: char| c.is_ascii_uppercase())
+            && word.chars().all(|c| c.is_ascii_uppercase() || c == '_');
         let known = WRITTEN.iter().find(|w| w.0 == word);
         if let Some(&(_, kw)) = known {
             if !arg.is_empty() {
@@ -205,7 +207,14 @@ pub fn block_annotations(text: &str, file: &str) -> Result<(String, Vec<Pin>)> {
         } else if word == "KEEP" || word == "NAME" {
             // the identifier just before
             let before = out.trim_end();
-            let ident: String = before.chars().rev().take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '$').collect::<Vec<_>>().into_iter().rev().collect();
+            let ident: String = before
+                .chars()
+                .rev()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '$')
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
             if ident.is_empty() || ident.starts_with(|c: char| c.is_ascii_digit()) {
                 return Err(format!("{here} names the identifier just before it, and there is none"));
             }
@@ -226,8 +235,12 @@ pub fn block_annotations(text: &str, file: &str) -> Result<(String, Vec<Pin>)> {
             }
             pins.push(pin);
         } else if upper {
-            return Err(format!("{here}: no such annotation (REORDER, AND, END_REORDER, ALTERNATIVE, OR, END_ALTERNATIVE, KEEP, NAME, WEBGL)"));
-        } else if WRITTEN.iter().any(|w| w.0.eq_ignore_ascii_case(word)) || ["keep", "name", "webgl"].iter().any(|w| w.eq_ignore_ascii_case(word)) {
+            return Err(format!(
+                "{here}: no such annotation (REORDER, AND, END_REORDER, ALTERNATIVE, OR, END_ALTERNATIVE, KEEP, NAME, WEBGL)"
+            ));
+        } else if WRITTEN.iter().any(|w| w.0.eq_ignore_ascii_case(word))
+            || ["keep", "name", "webgl"].iter().any(|w| w.eq_ignore_ascii_case(word))
+        {
             return Err(format!("{here}: annotations are upper case (/*@{}*/)", word.to_ascii_uppercase()));
         } else {
             out.push_str(&text[at..end]);
@@ -455,7 +468,10 @@ impl Annotations {
                     open.push((g, Vec::new(), Vec::new()));
                     continue;
                 }
-                let o = open.last_mut().filter(|o| o.0 == g && o.1.len() + 1 == i).ok_or_else(|| format!("annotations: marker {id} out of place"))?;
+                let o = open
+                    .last_mut()
+                    .filter(|o| o.0 == g && o.1.len() + 1 == i)
+                    .ok_or_else(|| format!("annotations: marker {id} out of place"))?;
                 o.1.push(std::mem::take(&mut o.2));
                 if i == self.groups[g].members {
                     let (g, members, _) = open.pop().unwrap();
@@ -501,7 +517,14 @@ impl Annotations {
         }
     }
 
-    fn write_group<S>(&self, g: usize, members: &[Vec<Piece<S>>], choices: &[Vec<usize>], slot: &impl Fn(&S, &mut String), out: &mut String) {
+    fn write_group<S>(
+        &self,
+        g: usize,
+        members: &[Vec<Piece<S>>],
+        choices: &[Vec<usize>],
+        slot: &impl Fn(&S, &mut String),
+        out: &mut String,
+    ) {
         let (group, order, start) = (&self.groups[g], &choices[g], out.len());
         let glued = |out: &mut String, s: &str| {
             let at = out.len();
@@ -658,7 +681,8 @@ mod tests {
     #[test]
     fn page_members_join_without_separator() {
         let mut m = Annotations::default();
-        let html = &"<div style=\"top:0;\n// #reorder\ncolor:#fff; // #and\nfont-size:9vh; // #endreorder\nleft:0\">".replace("// #", LINE_FORM);
+        let html =
+            &"<div style=\"top:0;\n// #reorder\ncolor:#fff; // #and\nfont-size:9vh; // #endreorder\nleft:0\">".replace("// #", LINE_FORM);
         let page = m.mark(html, false, "i.html").unwrap().replace('\n', "");
         assert_eq!(m.resolve(&page, &[vec![1, 0]]).unwrap(), "<div style=\"top:0;font-size:9vh;color:#fff;left:0\">");
     }
@@ -675,8 +699,15 @@ mod tests {
 
     #[test]
     fn block_form_and_name_annotations() {
-        let (text, pins) = block_annotations("/*@REORDER*/a=1; /*@AND*/b=2; /*@END_REORDER*/\nvar x /*@KEEP*/=1;var long_name/*@NAME q*/=2;/*@__PURE__*/f()", "t").unwrap();
-        assert_eq!(text.replace(LINE_FORM, "// #"), "// #reorder\na=1; // #and\nb=2; // #endreorder\n\nvar x =1;var long_name=2;/*@__PURE__*/f()");
+        let (text, pins) = block_annotations(
+            "/*@REORDER*/a=1; /*@AND*/b=2; /*@END_REORDER*/\nvar x /*@KEEP*/=1;var long_name/*@NAME q*/=2;/*@__PURE__*/f()",
+            "t",
+        )
+        .unwrap();
+        assert_eq!(
+            text.replace(LINE_FORM, "// #"),
+            "// #reorder\na=1; // #and\nb=2; // #endreorder\n\nvar x =1;var long_name=2;/*@__PURE__*/f()"
+        );
         assert_eq!(pins, vec![Pin { name: "x".into(), to: None }, Pin { name: "long_name".into(), to: Some("q".into()) }]);
         assert!(block_annotations("/*@KEEP*/x", "t").is_err());
         assert!(block_annotations("x/*@NAME 1+*/", "t").is_err());

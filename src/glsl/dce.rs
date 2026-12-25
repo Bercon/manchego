@@ -5,11 +5,11 @@
 //! side effect (effects.rs). Functions, constants and module names are known by name, the last
 //! declaration of a name winning.
 
-use crate::glsl::ast::{children, is_stmt_choice, tree_eq, Id, Lang, Literal, Module, Node};
-use crate::glsl::dec::{shortest_f32, Dec};
-use crate::glsl::effects::{walk, Effects};
+use crate::glsl::ast::{Id, Lang, Literal, Module, Node, children, is_stmt_choice, tree_eq};
+use crate::glsl::dec::{Dec, shortest_f32};
+use crate::glsl::effects::{Effects, walk};
 use crate::glsl::print::format_literal;
-use crate::glsl::resolve::{is_entry, Resolver};
+use crate::glsl::resolve::{Resolver, is_entry};
 use crate::glsl::tree::{map_expr_children, map_stmt_exprs};
 use std::collections::{HashMap, HashSet};
 
@@ -38,7 +38,8 @@ pub fn is_long(l: &Literal) -> bool {
 
 /// Printed length of a literal with a signed value.
 fn text_len(l: &Literal) -> usize {
-    format_literal(&Literal { value: l.value.abs(), is_float: l.is_float, hex_text: l.hex_text.clone() }).len() + l.value.is_negative() as usize
+    format_literal(&Literal { value: l.value.abs(), is_float: l.is_float, hex_text: l.hex_text.clone() }).len()
+        + l.value.is_negative() as usize
 }
 
 /// a op b of two literals with signed values, as a signed literal, or None when it doesn't fold
@@ -174,9 +175,10 @@ impl Pass {
         for &d in &m.decls {
             if let Node::VarDecl { kind: "const", name, init: Some(i), .. } = m.node(d)
                 && let Node::Literal(l) = m.node(*i)
-                    && !local_names.contains(name) {
-                        const_literals.insert(name.clone(), l.clone());
-                    }
+                && !local_names.contains(name)
+            {
+                const_literals.insert(name.clone(), l.clone());
+            }
         }
         let mut constant_funcs = HashMap::new();
         for (name, f) in &fx.funcs {
@@ -188,11 +190,14 @@ impl Pass {
                 Node::Literal(l) => m.lang == Lang::Glsl || crate::glsl::tree::wgsl_literal_fits(l, m.type_name(*ret)),
                 _ => is_bool(m, e, None),
             };
-            if params.is_empty() && !is_entry(name) && stmts.len() == 1
+            if params.is_empty()
+                && !is_entry(name)
+                && stmts.len() == 1
                 && let Node::Return { expr: Some(e) } = m.node(stmts[0])
-                    && fits(*e) {
-                        constant_funcs.insert(name.clone(), *e);
-                    }
+                && fits(*e)
+            {
+                constant_funcs.insert(name.clone(), *e);
+            }
         }
         Pass { fx, const_literals, constant_funcs, changed: false }
     }
@@ -268,7 +273,8 @@ impl Pass {
                     let n = signed_node(m, &r);
                     return self.fold(n);
                 }
-                if op == "/" && a.is_float
+                if op == "/"
+                    && a.is_float
                     && let (Node::Literal(x), Node::Literal(y)) = (m.node(l), m.node(r))
                     && let Some((x, y)) = reduced_fraction(&x.value, &y.value)
                 {
@@ -375,11 +381,7 @@ impl Pass {
     fn splice(&mut self, m: &mut Module, b: Id) -> Vec<Id> {
         self.block(m, b, &HashSet::new());
         let Node::Block { stmts, .. } = m.node(b) else { unreachable!() };
-        if stmts.iter().any(|&s| matches!(m.node(s), Node::VarDecl { .. })) {
-            vec![b]
-        } else {
-            stmts.clone()
-        }
+        if stmts.iter().any(|&s| matches!(m.node(s), Node::VarDecl { .. })) { vec![b] } else { stmts.clone() }
     }
 
     /// The statements replacing s.
@@ -522,9 +524,10 @@ impl Pass {
                     let d = sym.decl();
                     if sym.nodes.len() == 1
                         && let Node::VarDecl { init, .. } = m.node(d)
-                            && init.is_none_or(|i| self.pure(m, i)) {
-                                unused.insert(d);
-                            }
+                        && init.is_none_or(|i| self.pure(m, i))
+                    {
+                        unused.insert(d);
+                    }
                 }
             }
         }
@@ -548,8 +551,16 @@ impl Pass {
             }
         }
         for c in children(m.node(node)) {
-            if matches!(m.node(c), Node::Block { .. } | Node::If { .. } | Node::For { .. } | Node::While { .. } | Node::DoWhile { .. } | Node::Switch { .. } | Node::Loop { .. })
-                || is_stmt_choice(m, c)
+            if matches!(
+                m.node(c),
+                Node::Block { .. }
+                    | Node::If { .. }
+                    | Node::For { .. }
+                    | Node::While { .. }
+                    | Node::DoWhile { .. }
+                    | Node::Switch { .. }
+                    | Node::Loop { .. }
+            ) || is_stmt_choice(m, c)
             {
                 self.drop_decls(m, c, unused);
             }
@@ -570,8 +581,7 @@ impl Pass {
         }
         let mut reached: HashSet<String> = HashSet::new();
         // roots: the entry points and the names the script uses (`$name`s)
-        let mut todo: Vec<Id> =
-            order.iter().filter(|n| is_entry(n) || m.info.script_names.contains(n)).map(|n| names[n]).collect();
+        let mut todo: Vec<Id> = order.iter().filter(|n| is_entry(n) || m.info.script_names.contains(n)).map(|n| names[n]).collect();
         while let Some(d) = todo.pop() {
             let name = m.name(d).unwrap().to_string();
             if reached.contains(&name) {
@@ -580,13 +590,18 @@ impl Pass {
             reached.insert(name);
             for n in names_in(m, d) {
                 if let Some(&x) = names.get(&n)
-                    && !reached.contains(&n) {
-                        todo.push(x);
-                    }
+                    && !reached.contains(&n)
+                {
+                    todo.push(x);
+                }
             }
         }
-        let kept: Vec<Id> =
-            m.decls.iter().copied().filter(|&d| matches!(m.node(d), Node::Precision { .. }) || reached.contains(m.name(d).unwrap())).collect();
+        let kept: Vec<Id> = m
+            .decls
+            .iter()
+            .copied()
+            .filter(|&d| matches!(m.node(d), Node::Precision { .. }) || reached.contains(m.name(d).unwrap()))
+            .collect();
         if kept.len() != m.decls.len() {
             self.changed = true;
             m.decls = kept;
@@ -616,16 +631,20 @@ fn merge_nested(m: &Module, mut stmts: Vec<Id>, params: &HashSet<String>) -> Vec
     let mut k = 0;
     while k < stmts.len() {
         if let Node::Block { stmts: inner, .. } = m.node(stmts[k]) {
-            let names: HashSet<&str> = inner.iter().filter_map(|&x| match m.node(x) {
-                Node::VarDecl { name, .. } => Some(name.as_str()),
-                _ => None,
-            }).collect();
+            let names: HashSet<&str> = inner
+                .iter()
+                .filter_map(|&x| match m.node(x) {
+                    Node::VarDecl { name, .. } => Some(name.as_str()),
+                    _ => None,
+                })
+                .collect();
             let mut blocked: HashSet<String> = params.clone();
             for (j, &x) in stmts.iter().enumerate() {
                 if j != k
-                    && let Node::VarDecl { name, .. } = m.node(x) {
-                        blocked.insert(name.clone());
-                    }
+                    && let Node::VarDecl { name, .. } = m.node(x)
+                {
+                    blocked.insert(name.clone());
+                }
                 // a statement ALTERNATIVE's options print inline: their declarations are here too
                 if let Node::Choice { options, .. } = m.node(x)
                     && is_stmt_choice(m, x)

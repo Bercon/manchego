@@ -1,7 +1,7 @@
 //! The release page as a template, for the size search: stripped and minified once, then filled in for
 //! every candidate.
 
-use super::{build_page_with, rename_uniforms, Aliases, JsNames, PageSources};
+use super::{Aliases, JsNames, PageSources, build_page_with, rename_uniforms};
 use crate::annotations::Piece;
 use crate::glsl::parse::Result;
 
@@ -34,9 +34,14 @@ fn uniform_gaps(part: &str, uniforms: &[(String, String)]) -> Vec<Piece<Gap>> {
     }
     // renamed to their numbers between marks the page doesn't have
     let mark = ('\u{e000}'..).find(|&c| !part.contains(c)).unwrap();
-    let numbers: Vec<(String, String)> = uniforms.iter().enumerate().map(|(k, (old, _))| (old.clone(), format!("{mark}{k}{mark}"))).collect();
+    let numbers: Vec<(String, String)> =
+        uniforms.iter().enumerate().map(|(k, (old, _))| (old.clone(), format!("{mark}{k}{mark}"))).collect();
     let marked = rename_uniforms(part, &numbers);
-    marked.split(mark).enumerate().map(|(k, t)| if k % 2 == 0 { Piece::Text(t.to_string()) } else { Piece::Slot(Gap::Uniform(t.parse().unwrap())) }).collect()
+    marked
+        .split(mark)
+        .enumerate()
+        .map(|(k, t)| if k % 2 == 0 { Piece::Text(t.to_string()) } else { Piece::Slot(Gap::Uniform(t.parse().unwrap())) })
+        .collect()
 }
 
 impl PageTemplate {
@@ -97,7 +102,13 @@ impl PageTemplate {
     /// The page page_with gives, for the search's cost: `code(k, out)` adds the k-th part's code to
     /// `out`, `uniform` and `name` are the names of the uniforms new() was given (in their order)
     /// and of the script's variables.
-    pub fn write<'n>(&self, code: impl Fn(usize, &mut String), uniform: impl Fn(usize) -> &'n str, name: impl Fn(usize) -> &'n str, choices: &[Vec<usize>]) -> String {
+    pub fn write<'n>(
+        &self,
+        code: impl Fn(usize, &mut String),
+        uniform: impl Fn(usize) -> &'n str,
+        name: impl Fn(usize) -> &'n str,
+        choices: &[Vec<usize>],
+    ) -> String {
         let fill = |gap: &Gap, out: &mut String| match *gap {
             Gap::Code(k) => code(k, out),
             Gap::Name(k) => out.push_str(name(k)),
@@ -120,7 +131,8 @@ impl PageTemplate {
     }
 
     fn assemble(&self, code: &[String], uniforms: &[(String, String)], names: &[String]) -> String {
-        let mut out = String::with_capacity(self.parts.iter().map(|p| p.len()).sum::<usize>() + code.iter().map(|c| c.len()).sum::<usize>());
+        let mut out =
+            String::with_capacity(self.parts.iter().map(|p| p.len()).sum::<usize>() + code.iter().map(|c| c.len()).sum::<usize>());
         for (k, part) in self.parts.iter().enumerate() {
             if uniforms.is_empty() || !part.contains('`') {
                 out.push_str(part);

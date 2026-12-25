@@ -4,11 +4,11 @@
 use crate::glsl::ast::{Id, Lang, Module, Node};
 use crate::glsl::effects::walk;
 use crate::glsl::parse::Result;
-use crate::glsl::resolve::{is_entry, param_types, Resolver, Symbol};
-use crate::search::choices::{add_print_choices, field_set_count, is_swizzle_name, swappable_binaries, FIELD_SETS};
+use crate::glsl::resolve::{Resolver, Symbol, is_entry, param_types};
+use crate::search::choices::{FIELD_SETS, add_print_choices, field_set_count, is_swizzle_name, swappable_binaries};
 use crate::search::edits::any_name;
 use crate::search::given::conflicts;
-use crate::search::inlines::{add_links, find_links, in_links, printed_uses, Link};
+use crate::search::inlines::{Link, add_links, find_links, in_links, printed_uses};
 use crate::search::names::Holes;
 use crate::search::printed::Layout;
 use crate::search::runs::independent_runs;
@@ -91,9 +91,8 @@ impl Analysis {
         // (a name's uses for its rank: those in values that don't print yet aren't)
         let uses = |nodes: &[Id]| printed_uses(&in_links, nodes);
         let (script_syms, uniform_syms, uniform_original) = script_names(m, &r)?;
-        let mut module_rank: Vec<usize> = (0..r.module_syms.len())
-            .filter(|&k| !is_entry(&r.module_syms[k].name) && !script_syms.contains(&k))
-            .collect();
+        let mut module_rank: Vec<usize> =
+            (0..r.module_syms.len()).filter(|&k| !is_entry(&r.module_syms[k].name) && !script_syms.contains(&k)).collect();
         module_rank.sort_by_key(|&k| std::cmp::Reverse(uses(&r.module_syms[k].nodes)));
         let signature = signatures(m, &r);
 
@@ -102,7 +101,9 @@ impl Analysis {
         let functions: Vec<Id> = m.decls.iter().copied().filter(|&d| matches!(m.node(d), Node::Function { .. })).collect();
         let uses_substituted = |f: Id| {
             !m.info.substituted_letters.is_empty()
-                && walk(m, f).into_iter().any(|n| matches!(m.node(n), Node::Ident { name } if name.len() == 1 && m.info.substituted_letters.contains(name.as_str())))
+                && walk(m, f).into_iter().any(
+                    |n| matches!(m.node(n), Node::Ident { name } if name.len() == 1 && m.info.substituted_letters.contains(name.as_str())),
+                )
         };
         let mut local_ranks: Vec<Vec<usize>> = Vec::new();
         let mut func_refs = Vec::new();
@@ -143,7 +144,12 @@ impl Analysis {
 
         let deps = dependencies(m, &r);
         let link_uses: HashSet<Id> = links.iter().flat_map(|l| &l.uses).map(|u| u.choice).collect();
-        let choices = m.decls.iter().flat_map(|&d| walk(m, d)).filter(|n| matches!(m.node(*n), Node::Choice { .. }) && !link_uses.contains(n)).collect();
+        let choices = m
+            .decls
+            .iter()
+            .flat_map(|&d| walk(m, d))
+            .filter(|n| matches!(m.node(*n), Node::Choice { .. }) && !link_uses.contains(n))
+            .collect();
         let mut stmt_runs = if search { independent_runs(m, &r) } else { vec![] };
         // a forced group's members move: a run inside its span would lose its place
         stmt_runs.retain(|&(b, lo, hi)| {
@@ -162,7 +168,8 @@ impl Analysis {
 
         let holes = Holes::new(m, &r.module_syms, &r.locals, &field_groups, &signature);
         let conflicts = if search {
-            let all: Vec<(Id, &[usize], bool)> = functions.iter().zip(&func_refs).map(|(&f, refs)| (f, &refs[..], uses_substituted(f))).collect();
+            let all: Vec<(Id, &[usize], bool)> =
+                functions.iter().zip(&func_refs).map(|(&f, refs)| (f, &refs[..], uses_substituted(f))).collect();
             conflicts(m, &r, &holes, &all, &signature, &field_groups)
         } else {
             vec![Vec::new(); holes.entry]
@@ -186,7 +193,10 @@ impl Analysis {
             forced,
             has_conds: wgsl
                 && search
-                && m.decls.iter().flat_map(|&d| walk(m, d)).any(|n| matches!(m.node(n), Node::If { .. } | Node::While { .. } | Node::Switch { .. })),
+                && m.decls
+                    .iter()
+                    .flat_map(|&d| walk(m, d))
+                    .any(|n| matches!(m.node(n), Node::If { .. } | Node::While { .. } | Node::Switch { .. })),
             terms,
             operands,
             comma_blocks,
@@ -230,8 +240,7 @@ fn script_names(m: &Module, r: &Resolver) -> Result<(Vec<usize>, Vec<usize>, Vec
 /// Per module symbol the number of its parameter types if it is a function (Analysis::signature).
 fn signatures(m: &Module, r: &Resolver) -> Vec<Option<usize>> {
     let mut sig_ids: HashMap<Vec<String>, usize> = HashMap::new();
-    r
-        .module_syms
+    r.module_syms
         .iter()
         .map(|s| {
             matches!(m.node(s.decl()), Node::Function { .. }).then(|| {
@@ -288,12 +297,12 @@ fn fields_by_name(m: &Module, r: &Resolver, uses: impl Fn(&[Id]) -> usize) -> (H
     let kept_fields: HashSet<String> = field_names.iter().filter(|f| is_swizzle_name(f, m.lang)).cloned().collect();
     for &e in &r.members {
         if let Node::Member { name, .. } = m.node(e)
-            && let Some(v) = field_nodes.get_mut(name) {
-                v.push(e);
-            }
+            && let Some(v) = field_nodes.get_mut(name)
+        {
+            v.push(e);
+        }
     }
-    let mut field_groups: Vec<Vec<Id>> =
-        field_names.iter().filter(|f| !kept_fields.contains(*f)).map(|f| field_nodes[f].clone()).collect();
+    let mut field_groups: Vec<Vec<Id>> = field_names.iter().filter(|f| !kept_fields.contains(*f)).map(|f| field_nodes[f].clone()).collect();
     field_groups.sort_by_key(|g| std::cmp::Reverse(uses(g)));
     (kept_fields, field_groups)
 }
@@ -313,9 +322,11 @@ fn dependencies(m: &Module, r: &Resolver) -> HashMap<Id, Vec<Id>> {
         if m.lang == Lang::Glsl && !matches!(m.node(d), Node::Precision { .. }) {
             for n in walk(m, d) {
                 if let Some(&x) = node_decl.get(&n)
-                    && x != d && !refs.contains(&x) {
-                        refs.push(x);
-                    }
+                    && x != d
+                    && !refs.contains(&x)
+                {
+                    refs.push(x);
+                }
             }
         }
         deps.insert(d, refs);
@@ -429,7 +440,8 @@ fn whole_term_groups(m: &Module) -> Vec<Vec<Id>> {
         Node::Binary { op, .. } => *op,
         _ => "",
     };
-    m.info.term_groups
+    m.info
+        .term_groups
         .iter()
         .filter(|g| {
             g.iter().all(|b| live.contains(b))

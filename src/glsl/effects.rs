@@ -4,7 +4,7 @@
 //! ++ / -- inside an expression is a write, whatever it writes). Functions are known by name, the last
 //! declaration of a name winning.
 
-use crate::glsl::ast::{children, Id, Lang, Module, Node};
+use crate::glsl::ast::{Id, Lang, Module, Node, children};
 use crate::glsl::tree::{is_out, lhs_root};
 use std::collections::{HashMap, HashSet};
 
@@ -134,9 +134,10 @@ impl Effects {
                 let root = lhs_root(m, *lhs);
                 // by name: a local shadowing a global counts as a write (conservative)
                 if let Node::Ident { name } = m.node(root)
-                    && self.globals.contains(name) {
-                        *writes = true;
-                    }
+                    && self.globals.contains(name)
+                {
+                    *writes = true;
+                }
                 // WGSL: a write through a pointer (`*p = x`, `(*p)[i] = x`, `p[i] = x` with p a
                 // pointer parameter: any write to a parameter's root, parameters being immutable)
                 if matches!(m.node(root), Node::Unary { op: "*", .. }) {
@@ -162,9 +163,10 @@ impl Effects {
     pub fn pure(&self, m: &Module, e: Id) -> bool {
         let n = m.node(e);
         if let Node::Call { callee, .. } = n
-            && (self.impure.contains(m.type_name(*callee)) || (m.lang == Lang::Wgsl && wgsl_builtin_writes(m.type_name(*callee)))) {
-                return false;
-            }
+            && (self.impure.contains(m.type_name(*callee)) || (m.lang == Lang::Wgsl && wgsl_builtin_writes(m.type_name(*callee))))
+        {
+            return false;
+        }
         if matches!(n, Node::Assign { .. } | Node::IncDec { .. }) {
             return false;
         }

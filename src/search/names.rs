@@ -168,7 +168,9 @@ impl Fixed {
         let place = |name: &String| -> u32 {
             let k = match s.pinned.get(name) {
                 Some(to) => h.short.iter().position(|x| x == to),
-                None if s.keep_short && name.len() == 1 && !s.released_names.contains(name) => h.singles.iter().copied().find(|&k| h.short[k] == *name),
+                None if s.keep_short && name.len() == 1 && !s.released_names.contains(name) => {
+                    h.singles.iter().copied().find(|&k| h.short[k] == *name)
+                }
                 None => None,
             };
             k.map_or(AS_WRITTEN, |k| k as u32)
@@ -191,7 +193,10 @@ impl Fixed {
 
     /// Whether it is still what `s` fixes (the sets are shared until a move changes one).
     fn is_for(&self, s: &SearchState) -> bool {
-        Arc::ptr_eq(&self.pinned, &s.pinned) && Arc::ptr_eq(&self.kept_names, &s.kept_names) && Arc::ptr_eq(&self.released, &s.released_names) && self.keep_short == s.keep_short
+        Arc::ptr_eq(&self.pinned, &s.pinned)
+            && Arc::ptr_eq(&self.kept_names, &s.kept_names)
+            && Arc::ptr_eq(&self.released, &s.released_names)
+            && self.keep_short == s.keep_short
     }
 
     /// Whether the hole keeps the name it has, `n`.
@@ -349,7 +354,11 @@ impl SearchState {
             }
         }
         // a local that isn't printed (search::inlines) leaves its name to the others
-        let gone: Vec<usize> = if a.links.is_empty() { Vec::new() } else { a.link_locals.iter().copied().filter(|&s| self.module.gone(a.locals[s].decl())).collect() };
+        let gone: Vec<usize> = if a.links.is_empty() {
+            Vec::new()
+        } else {
+            a.link_locals.iter().copied().filter(|&s| self.module.gone(a.locals[s].decl())).collect()
+        };
         for (k, group) in self.local_groups.iter().enumerate() {
             if fixed.keep[h.locals + group[0].1] {
                 continue;
@@ -429,7 +438,9 @@ impl SearchState {
         let a = self.a.clone();
         let h = &a.holes;
         let nodes = a.locals.iter().map(|s| &s.nodes).enumerate().map(|(k, n)| (h.locals + k, n));
-        let nodes = nodes.chain(a.module_syms.iter().map(|s| &s.nodes).enumerate()).chain(a.field_groups.iter().enumerate().map(|(k, n)| (h.fields + k, n)));
+        let nodes = nodes
+            .chain(a.module_syms.iter().map(|s| &s.nodes).enumerate())
+            .chain(a.field_groups.iter().enumerate().map(|(k, n)| (h.fields + k, n)));
         for (hole, nodes) in nodes {
             if self.names[hole] != AS_WRITTEN {
                 let name = &h.short[self.names[hole] as usize];

@@ -2,7 +2,7 @@
 
 use super::analysis::Ctx;
 use super::is_ident;
-use crate::glsl::ast::{tree_eq, Id, Lang, Module, Node};
+use crate::glsl::ast::{Id, Lang, Module, Node, tree_eq};
 use crate::glsl::dce::{self, is_bool};
 use crate::glsl::effects::{has_writes, walk};
 use crate::glsl::fold::Folder;
@@ -39,10 +39,13 @@ pub(super) fn prune_params(m: &mut Module) -> bool {
             let all = walk(m, body);
             let refs: Vec<Id> = all.iter().copied().filter(|&n| is_ident(m, n, &pname)).collect();
             let shadowed = all.iter().any(|&n| matches!(m.node(n), Node::VarDecl { name, .. } if *name == pname));
-            let args: Vec<Id> = sites.iter().map(|&c| match m.node(c) {
-                Node::Call { args, .. } => args[i],
-                _ => unreachable!(),
-            }).collect();
+            let args: Vec<Id> = sites
+                .iter()
+                .map(|&c| match m.node(c) {
+                    Node::Call { args, .. } => args[i],
+                    _ => unreachable!(),
+                })
+                .collect();
             let drop_param = |m: &mut Module| {
                 if let Node::Function { params, .. } = m.node_mut(f) {
                     params.remove(i);
@@ -76,7 +79,11 @@ pub(super) fn prune_params(m: &mut Module) -> bool {
                 continue;
             }
             for &n in &refs {
-                let c = if m.lang == Lang::Wgsl && !is_bool(m, first, None) { wgsl_literal_as(m, first, &ptype).unwrap() } else { m.deep_copy(first) };
+                let c = if m.lang == Lang::Wgsl && !is_bool(m, first, None) {
+                    wgsl_literal_as(m, first, &ptype).unwrap()
+                } else {
+                    m.deep_copy(first)
+                };
                 replace_node(m, body, n, c);
             }
             drop_param(m);
@@ -166,9 +173,7 @@ fn wgsl_argument(m: &mut Module, param: Id, arg: Id) -> Option<Id> {
 fn expression_function(m: &Module, f: Id) -> bool {
     let Node::Function { params, body, .. } = m.node(f) else { return false };
     let st = stmts_of(m, *body);
-    st.len() == 1
-        && matches!(m.node(st[0]), Node::Return { expr: Some(e) } if !has_writes(m, *e))
-        && !params.iter().any(|&p| is_out(m, p))
+    st.len() == 1 && matches!(m.node(st[0]), Node::Return { expr: Some(e) } if !has_writes(m, *e)) && !params.iter().any(|&p| is_out(m, p))
 }
 
 pub(super) fn constant_calls(m: &mut Module) -> bool {
@@ -186,9 +191,10 @@ pub(super) fn constant_calls(m: &mut Module) -> bool {
                 continue;
             }
             if let Some(v) = evaluate_call(m, f, n)
-                && replace_node(m, body, n, v) {
-                    return true;
-                }
+                && replace_node(m, body, n, v)
+            {
+                return true;
+            }
         }
     }
     false

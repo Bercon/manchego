@@ -116,7 +116,13 @@ impl<N: Number> Variants<N> {
 
     /// Packer::pack's bits, and those to_end; None: a page too big for the numbers.
     #[allow(clippy::type_complexity)]
-    fn pack(&mut self, data: &[u8], order: usize, parent: Option<&std::sync::Arc<Packed>>, limit: f64) -> Option<Result<(f64, Vec<f64>), f64>> {
+    fn pack(
+        &mut self,
+        data: &[u8],
+        order: usize,
+        parent: Option<&std::sync::Arc<Packed>>,
+        limit: f64,
+    ) -> Option<Result<(f64, Vec<f64>), f64>> {
         if data.len() as u32 + 8 > N::CONTEXTS {
             return None;
         }

@@ -23,14 +23,14 @@ pub mod bootstrap;
 pub mod data;
 pub mod intro;
 mod layers;
-pub mod lex;
 pub mod layout;
+pub mod lex;
 mod links;
 pub mod map;
 #[cfg(test)]
 mod viewer_tests;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// The language of a region.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -299,7 +299,20 @@ impl Report {
             notes.push("Some of the page wasn't lexed (a report bug): it shows as plain text.".into());
         }
         layout::layout(page, &mut tokens, &regions);
-        Report { title: title.into(), packer: Packer::Brotli, page: page.into(), tokens, regions, stats: Vec::new(), notes, layers: Vec::new(), docs: Vec::new(), project: None, links: Vec::new(), coverage: Vec::new() }
+        Report {
+            title: title.into(),
+            packer: Packer::Brotli,
+            page: page.into(),
+            tokens,
+            regions,
+            stats: Vec::new(),
+            notes,
+            layers: Vec::new(),
+            docs: Vec::new(),
+            project: None,
+            links: Vec::new(),
+            coverage: Vec::new(),
+        }
     }
 
     /// Adds a source file as a document, lexed as `lang`; its id.
@@ -347,7 +360,8 @@ impl Report {
     /// The report's data, as the viewer reads it.
     fn to_json(&self) -> Value {
         // tokens cover the text in order, so each is its length (the starts add up)
-        let tokens: Vec<Value> = self.tokens.iter().flat_map(|t| [json!(t.end - t.start), json!(t.kind as u8), json!(t.soft), json!(t.region)]).collect();
+        let tokens: Vec<Value> =
+            self.tokens.iter().flat_map(|t| [json!(t.end - t.start), json!(t.kind as u8), json!(t.soft), json!(t.region)]).collect();
         let regions: Vec<Value> = self
             .regions
             .iter()
@@ -408,7 +422,12 @@ impl Report {
             .iter()
             .enumerate()
             .map(|(n, d)| {
-                let links: Vec<Value> = self.links.iter().filter(|l| l.doc == n).flat_map(|l| [json!(l.page.0), json!(l.page.1), json!(l.at.0), json!(l.at.1), json!(l.exact as u8)]).collect();
+                let links: Vec<Value> = self
+                    .links
+                    .iter()
+                    .filter(|l| l.doc == n)
+                    .flat_map(|l| [json!(l.page.0), json!(l.page.1), json!(l.at.0), json!(l.at.1), json!(l.exact as u8)])
+                    .collect();
                 json!({
                     "links": links,
                     "id": d.id,
@@ -420,7 +439,8 @@ impl Report {
                 })
             })
             .collect();
-        let project = self.project.as_ref().map(|p| json!({"config": p.config, "command": p.command, "commit": p.commit, "packer": p.packer}));
+        let project =
+            self.project.as_ref().map(|p| json!({"config": p.config, "command": p.command, "commit": p.commit, "packer": p.packer}));
         json!({
             "version": 5,
             "packer": self.packer.name(),

@@ -3,7 +3,7 @@
 //! depends on what else the page repeats, so the search decides. (The pass inline-locals makes the
 //! clear cases once, by the page as it is before the search.)
 
-use crate::glsl::ast::{children, Id, Lang, Module, Node};
+use crate::glsl::ast::{Id, Lang, Module, Node, children};
 use crate::glsl::dce::names_in;
 use crate::glsl::effects::walk;
 use crate::glsl::resolve::Symbol;
@@ -71,7 +71,10 @@ pub fn add_links(m: &mut Module) -> Vec<Id> {
 fn same_anywhere(m: &Module, decl: Id, init: Id, doubtful: &HashSet<String>) -> bool {
     let wgsl = m.lang == Lang::Wgsl;
     let placed = |callee: &str| match wgsl {
-        true => callee.starts_with("textureSample") && !["Level", "Grad", "ClampToEdge"].iter().any(|e| callee.ends_with(e)) || ["dpdx", "dpdy", "fwidth"].iter().any(|d| callee.starts_with(d)),
+        true => {
+            callee.starts_with("textureSample") && !["Level", "Grad", "ClampToEdge"].iter().any(|e| callee.ends_with(e))
+                || ["dpdx", "dpdy", "fwidth"].iter().any(|d| callee.starts_with(d))
+        }
         false => ["texture", "texelFetch", "dFd", "fwidth"].iter().any(|d| callee.starts_with(d)),
     };
     wgsl_concrete(m, init)
@@ -86,7 +89,9 @@ fn same_anywhere(m: &Module, decl: Id, init: Id, doubtful: &HashSet<String>) -> 
 fn doubtful_names(m: &Module) -> HashSet<String> {
     let glsl = m.lang == Lang::Glsl;
     let own = |ty: Id| match m.node(ty) {
-        Node::Type { precision, name } if glsl => !precision.is_empty() || ["int", "uint", "ivec", "uvec"].iter().any(|t| name.starts_with(t)),
+        Node::Type { precision, name } if glsl => {
+            !precision.is_empty() || ["int", "uint", "ivec", "uvec"].iter().any(|t| name.starts_with(t))
+        }
         Node::Type { name, .. } => name.starts_with("ptr<"),
         _ => false,
     };
@@ -149,7 +154,9 @@ fn mirror(m: &mut Module, pairs: impl Iterator<Item = (Id, Id)> + Clone) {
     for (a, b) in pairs {
         let new = match m.node(a) {
             Node::Binary { op, left, right } => there(left).zip(there(right)).map(|(left, right)| Node::Binary { op, left, right }),
-            Node::Choice { options, hidden } => options.iter().map(there).collect::<Option<_>>().map(|options| Node::Choice { options, hidden: *hidden }),
+            Node::Choice { options, hidden } => {
+                options.iter().map(there).collect::<Option<_>>().map(|options| Node::Choice { options, hidden: *hidden })
+            }
             _ => None,
         };
         if let Some(new) = new {
@@ -242,7 +249,9 @@ impl SearchState {
     /// Whether the node, one that a move changes, prints nowhere now: it is in a value that isn't
     /// printed there.
     pub fn asleep(&self, n: Id) -> bool {
-        self.a.in_links[n as usize].iter().any(|&(k, u)| if u == u32::MAX { self.gone(k as usize) } else { !self.prints_value(k as usize, u as usize) })
+        self.a.in_links[n as usize]
+            .iter()
+            .any(|&(k, u)| if u == u32::MAX { self.gone(k as usize) } else { !self.prints_value(k as usize, u as usize) })
     }
 }
 
@@ -265,12 +274,12 @@ pub fn printed_uses(in_links: &[Vec<(u32, u32)>], nodes: &[Id]) -> usize {
 
 #[cfg(test)]
 mod tests {
+    use crate::build::{Options, prepare};
     use crate::glsl::ast::{Id, Lang, Module, Node};
     use crate::glsl::effects::walk;
     use crate::glsl::print::print_module;
-    use crate::glsl::program::{parse_program, parse_program_lang, split_program, PrintMode};
+    use crate::glsl::program::{PrintMode, parse_program, parse_program_lang, split_program};
     use crate::glsl::simplify::{inline_local, multi_use_locals, simplify_all};
-    use crate::build::{prepare, Options};
     use crate::project::Project;
     use crate::rng::Rng;
     use crate::search::state::{MoveKind, SearchState};
@@ -311,23 +320,38 @@ void main() {
     fn values_that_may_differ_elsewhere_are_no_links() {
         let links = |s: SearchState| s.a.links.iter().map(|l| s.module.name(l.decl).unwrap().to_string()).collect::<Vec<_>>();
         let glsl = |body: &str| {
-            let code = format!("precision highp float;uniform vec4 V;uniform sampler2D S;uniform mediump vec4 M;uniform int I;uniform vec2 P;float G;void w(){{G=V.x;}}void main(){{G=V.y;{body}}}");
+            let code = format!(
+                "precision highp float;uniform vec4 V;uniform sampler2D S;uniform mediump vec4 M;uniform int I;uniform vec2 P;float G;void w(){{G=V.x;}}void main(){{G=V.y;{body}}}"
+            );
             links(SearchState::new(parse_program(&[("common", ""), ("scene", &code)]).unwrap(), true, true).unwrap())
         };
         let use_twice = "gl_FragColor=vec4(a,V.x>0.?a:0.,G,1.);";
         assert_eq!(glsl(&format!("float a=V.x*P.y;{use_twice}")), ["a"]);
         assert_eq!(glsl(&format!("float a=V.x*G;{use_twice}")), ["a"]);
-        for init in ["float a=2.*3.;", "float a=texture2D(S,P).x;", "float a=dFdx(P.x);", "float a=M.x*V.x;", "float a=float(I)*V.x;", "mediump float a=V.x*P.y;", "float a=V.x*G;w();", "float a=V.x*G;G=2.;", "vec2 p=P;float a=V.x*p.x;p.x=2.;"] {
+        for init in [
+            "float a=2.*3.;", "float a=texture2D(S,P).x;", "float a=dFdx(P.x);", "float a=M.x*V.x;", "float a=float(I)*V.x;",
+            "mediump float a=V.x*P.y;", "float a=V.x*G;w();", "float a=V.x*G;G=2.;", "vec2 p=P;float a=V.x*p.x;p.x=2.;",
+        ] {
             assert_eq!(glsl(&format!("{init}{use_twice}")), [""; 0], "{init}");
         }
         let wgsl = |body: &str| {
-            let code = format!("@group(0)@binding(0)var<uniform>u:vec4f;@group(0)@binding(1)var t:texture_2d<f32>;@group(0)@binding(2)var s:sampler;@group(0)@binding(3)var<storage,read_write>b:array<f32>;@group(0)@binding(4)var o:texture_storage_2d<r32float,read_write>;const K=3.;@fragment fn f(@location(0)p:vec2f)->@location(0)vec4f{{var x=u.y;{body}return vec4f(a,select(0.,a,u.x>0.),x,1.);}}");
+            let code = format!(
+                "@group(0)@binding(0)var<uniform>u:vec4f;@group(0)@binding(1)var t:texture_2d<f32>;@group(0)@binding(2)var s:sampler;@group(0)@binding(3)var<storage,read_write>b:array<f32>;@group(0)@binding(4)var o:texture_storage_2d<r32float,read_write>;const K=3.;@fragment fn f(@location(0)p:vec2f)->@location(0)vec4f{{var x=u.y;{body}return vec4f(a,select(0.,a,u.x>0.),x,1.);}}"
+            );
             let m = parse_program_lang(Lang::Wgsl, &[("common", ""), ("scene", &code)], "").unwrap();
             links(SearchState::new(m, true, true).unwrap())
         };
         assert_eq!(wgsl("let a=u.x*p.y;"), ["a"]);
         assert_eq!(wgsl("let a=textureSampleLevel(t,s,p,0).x;"), ["a"]);
-        for init in ["let a=K/7.;", "let a=textureSample(t,s,p).x;", "let a=dpdx(p.x);", "let a=x*u.x;x=2.;", "let q=&x;let a=x*u.x;*q=2.;", "let a=b[1]*u.x;b[1]=2.;", "let a=textureLoad(o,vec2(1,1)).x;textureStore(o,vec2(1,1),vec4f(x));"] {
+        for init in [
+            "let a=K/7.;",
+            "let a=textureSample(t,s,p).x;",
+            "let a=dpdx(p.x);",
+            "let a=x*u.x;x=2.;",
+            "let q=&x;let a=x*u.x;*q=2.;",
+            "let a=b[1]*u.x;b[1]=2.;",
+            "let a=textureLoad(o,vec2(1,1)).x;textureStore(o,vec2(1,1),vec4f(x));",
+        ] {
             assert!(!wgsl(init).contains(&"a".to_string()), "{init}");
         }
     }
@@ -338,7 +362,8 @@ void main() {
     #[test]
     fn links_of_the_examples_hold() {
         let run = |name: &str| {
-            let mut project = Project::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples").join(name).join("manchego.yaml")).unwrap();
+            let mut project =
+                Project::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples").join(name).join("manchego.yaml")).unwrap();
             project.skip = ["inline-multi", "inline-locals", "float-loops"].map(String::from).to_vec();
             let mut o = Options { log_passes: false, ..Options::default() };
             o.search.threads = 1;
@@ -378,11 +403,19 @@ void main() {
             };
             let (a, b) = (inlined(&s), inlined(&start));
             let at = a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count();
-            assert!(a == b, "{name}: {} / {}", &a[at.saturating_sub(60)..(at + 80).min(a.len())], &b[at.saturating_sub(60)..(at + 80).min(b.len())]);
+            assert!(
+                a == b,
+                "{name}: {} / {}",
+                &a[at.saturating_sub(60)..(at + 80).min(a.len())],
+                &b[at.saturating_sub(60)..(at + 80).min(b.len())]
+            );
             assert_eq!(checked, 30 * start.a.links.len());
             start.a.links.len()
         };
-        let names = ["core_critical", "feenikslintu", "fluid_dynamics_101", "highway_4k", "incendium", "knits_n_sips", "newton_protocol", "virgo_1302"];
+        let names = [
+            "core_critical", "feenikslintu", "fluid_dynamics_101", "highway_4k", "incendium", "knits_n_sips", "newton_protocol",
+            "virgo_1302",
+        ];
         let links = crate::search::optimizer::par_map(&names, 8, |n| run(n));
         println!("{names:?} {links:?}");
         assert!(links.iter().sum::<usize>() > 50, "{links:?}");
@@ -446,7 +479,9 @@ void main() {
                     let Node::Function { body, .. } = m.node(d) else { continue };
                     let (n, c) = writes(*body);
                     // (its own locals aren't what the value reads)
-                    names.extend(n.into_iter().filter(|n| m.decls.iter().any(|&d| matches!(m.node(d), Node::VarDecl { name, .. } if name == n))));
+                    names.extend(
+                        n.into_iter().filter(|n| m.decls.iter().any(|&d| matches!(m.node(d), Node::VarDecl { name, .. } if name == n))),
+                    );
                     calls.extend(c);
                 }
             }

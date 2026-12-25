@@ -64,7 +64,10 @@ pub(super) fn apply_overrides(doc: &mut Yaml, overrides: &[(String, String)]) ->
         let typed = match at {
             Some(Yaml::Mapping(m)) => {
                 let list: Vec<&str> = m.keys().filter_map(|k| k.as_str()).collect();
-                return Err(format!("{what}: a section; give one of its settings ({})", list.iter().map(|k| format!("--{path}.{k}")).collect::<Vec<_>>().join(", ")));
+                return Err(format!(
+                    "{what}: a section; give one of its settings ({})",
+                    list.iter().map(|k| format!("--{path}.{k}")).collect::<Vec<_>>().join(", ")
+                ));
             }
             Some(Yaml::Sequence(_)) => {
                 Yaml::Sequence(value.split(',').map(str::trim).filter(|v| !v.is_empty()).map(|v| scalar(v, None)).collect())

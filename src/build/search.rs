@@ -1,15 +1,15 @@
 //! The build's size search: its setup from the prepared state, the walks or the search at the final
 //! coding, the polish, and the checkpoints.
 
-use super::{finish, Options};
+use super::{Options, finish};
 use crate::compress;
 use crate::glsl::parse::Result;
-use crate::page::{self, alias_candidates, Aliases, PageTemplate};
-use crate::project::{SearchCost, Steps, AUTO_QUEUE_LONG, AUTO_QUEUE_STEPS, AUTO_WIDE_STEPS};
-use crate::search::optimizer::{announce_walks, run_walks, CostFn, Options as SearchOptions, Pool, Run};
-use crate::search::polish::{mildest_ascent, polish_last, Move};
+use crate::page::{self, Aliases, PageTemplate, alias_candidates};
+use crate::project::{AUTO_QUEUE_LONG, AUTO_QUEUE_STEPS, AUTO_WIDE_STEPS, SearchCost, Steps};
+use crate::search::optimizer::{CostFn, Options as SearchOptions, Pool, Run, announce_walks, run_walks};
+use crate::search::polish::{Move, mildest_ascent, polish_last};
 use crate::search::state::{MoveKind, SearchState};
-use crate::search::{checkpoint, CostCache, PageCost};
+use crate::search::{CostCache, PageCost, checkpoint};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -54,7 +54,13 @@ impl SearchSetup {
 }
 
 /// The size search and the polish, from `state`.
-pub(super) fn search(state: SearchState, src: &page::PageSources, rename: bool, clone_names: bool, o: &Options) -> Result<(SearchState, Searched)> {
+pub(super) fn search(
+    state: SearchState,
+    src: &page::PageSources,
+    rename: bool,
+    clone_names: bool,
+    o: &Options,
+) -> Result<(SearchState, Searched)> {
     let setup = setup_search(state, src, rename, clone_names, o)?;
     let start = setup.start.clone();
     run_search(&setup, start, clone_names, o)
@@ -88,7 +94,11 @@ pub fn setup_search(mut state: SearchState, src: &page::PageSources, rename: boo
     }
     state.init_soft();
     if !state.a.links.is_empty() {
-        crate::note!("Locals the search may replace by their value: {}, {} uses", state.a.links.len(), state.a.links.iter().map(|l| l.uses.len()).sum::<usize>());
+        crate::note!(
+            "Locals the search may replace by their value: {}, {} uses",
+            state.a.links.len(),
+            state.a.links.iter().map(|l| l.uses.len()).sum::<usize>()
+        );
     }
     if state.release > 0.0 {
         crate::note!("Short names: {} kept, {:.1}% of the moves release or restore one", state.soft.len(), state.release * 100.0);
@@ -229,12 +239,27 @@ pub fn run_search(setup: &SearchSetup, state: SearchState, clone_names: bool, o:
     if runs.len() > 1 {
         let sizes: Vec<String> = runs.iter().map(|r| r.best_cost.to_string()).collect();
         let seed = so.seed.wrapping_add(w as u64);
-        crate::note!("Walks: {} at queue {} ({} threads each): {}; the best after the polish is walk {w} (seed {seed})", runs.len(), so.queue_length, (so.threads / runs.len()).max(1), sizes.join(" "));
+        crate::note!(
+            "Walks: {} at queue {} ({} threads each): {}; the best after the polish is walk {w} (seed {seed})",
+            runs.len(),
+            so.queue_length,
+            (so.threads / runs.len()).max(1),
+            sizes.join(" ")
+        );
         walk = Some(seed);
     }
     let r = runs.swap_remove(w);
     crate::note!("Polish: {} -> {polished} bytes", r.best_cost);
-    let searched = Searched { aliases: setup.choices[state.alias].clone(), names: search_cost.names(&state), history: r.history, times: r.times, polished, seconds: r.seconds, walk, coding: None };
+    let searched = Searched {
+        aliases: setup.choices[state.alias].clone(),
+        names: search_cost.names(&state),
+        history: r.history,
+        times: r.times,
+        polished,
+        seconds: r.seconds,
+        walk,
+        coding: None,
+    };
     Ok((state, searched))
 }
 
@@ -276,10 +301,8 @@ fn polish_walks(runs: &[Run], best: usize, bits: &[usize], cost: &PageCost, o: &
     let mut won: Option<(usize, usize, SearchState, Vec<(Move, usize)>)> = None;
     let wide = o.search.wide_polish;
     if o.search.auto_polish {
-        let line = format!(
-            "Polish: wide, as the walks make {} steps or more (--no-polish: the quick polish)",
-            Steps::Count(AUTO_WIDE_STEPS)
-        );
+        let line =
+            format!("Polish: wide, as the walks make {} steps or more (--no-polish: the quick polish)", Steps::Count(AUTO_WIDE_STEPS));
         say(&line, o);
     }
     for &i in order.iter().take(if wide { POLISH_WALKS } else { 1 }) {
@@ -295,7 +318,12 @@ fn polish_walks(runs: &[Run], best: usize, bits: &[usize], cost: &PageCost, o: &
         // out of the polished optimum: its mildest single changes uphill, each polished again
         let ascents = mildest_ascent(&state, polished, &last, cost, o.search.threads, o.search.mildest_ascent);
         for a in &ascents {
-            crate::note!("Mildest ascent: {:?} +{} bits, after the quick polish {:+} bits", a.mv, a.raised - polished, a.polished as isize - polished as isize);
+            crate::note!(
+                "Mildest ascent: {:?} +{} bits, after the quick polish {:+} bits",
+                a.mv,
+                a.raised - polished,
+                a.polished as isize - polished as isize
+            );
         }
         let better = ascents.iter().filter(|a| a.polished < polished).count();
         let best = ascents.iter().enumerate().min_by_key(|(i, a)| (a.polished, *i)).map(|(i, _)| i);
@@ -326,7 +354,14 @@ fn say(line: &str, o: &Options) {
 }
 
 /// The search at the final coding (search.cost coded) from the best of `starts`, and what it found.
-fn coded_search(setup: &SearchSetup, starts: Vec<SearchState>, base_step: usize, cost: &Arc<PageCost>, so: &SearchOptions, o: &Options) -> Result<(SearchState, Searched)> {
+fn coded_search(
+    setup: &SearchSetup,
+    starts: Vec<SearchState>,
+    base_step: usize,
+    cost: &Arc<PageCost>,
+    so: &SearchOptions,
+    o: &Options,
+) -> Result<(SearchState, Searched)> {
     let start = starts.into_iter().min_by_key(|s| cost.cost(&mut s.clone())).unwrap();
     let (mut run, coding) = crate::search::coded::search(start, cost.clone(), so, o.polish_only);
     write_checkpoints(setup, std::slice::from_ref(&run), base_step, so, o)?;
@@ -348,7 +383,16 @@ fn coded_search(setup: &SearchSetup, starts: Vec<SearchState>, base_step: usize,
         // (tools/process_examples.py reads both lines)
         crate::note!("Walks: {} at queue {}, in rounds, each from the best ends of the one before", so.walks, so.queue_length);
     }
-    let searched = Searched { aliases: setup.choices[state.alias].clone(), names: cost.names(&state), history: run.history, times: run.times, polished, seconds: run.seconds, walk: None, coding };
+    let searched = Searched {
+        aliases: setup.choices[state.alias].clone(),
+        names: cost.names(&state),
+        history: run.history,
+        times: run.times,
+        polished,
+        seconds: run.seconds,
+        walk: None,
+        coding,
+    };
     Ok((state, searched))
 }
 

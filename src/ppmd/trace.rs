@@ -65,7 +65,14 @@ pub fn trace(data: &[u8], order: usize) -> Vec<Step> {
             }
             guesses.sort_by(|a, b| b.1.total_cmp(&a.1));
             guesses.truncate(3);
-            Step { escape_bits: escapes.iter().map(|e| e.0).sum::<f64>() as f32, own_bits: own.0 as f32, tried, found, escapes: escapes.len() as u8, guesses }
+            Step {
+                escape_bits: escapes.iter().map(|e| e.0).sum::<f64>() as f32,
+                own_bits: own.0 as f32,
+                tried,
+                found,
+                escapes: escapes.len() as u8,
+                guesses,
+            }
         })
         .collect()
 }

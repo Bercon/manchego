@@ -3,8 +3,8 @@
 //! place of the call statement), and inline_function for the greedy inline-multi pass. Functions
 //! are known by name, the last declaration of a name winning.
 
-use crate::glsl::ast::{is_stmt_choice, Id, Lang, Module, Node};
-use crate::glsl::effects::{has_writes, walk, Effects};
+use crate::glsl::ast::{Id, Lang, Module, Node, is_stmt_choice};
+use crate::glsl::effects::{Effects, has_writes, walk};
 use crate::glsl::resolve::is_entry;
 use crate::glsl::tree::*;
 use std::collections::{HashMap, HashSet};
@@ -14,7 +14,8 @@ pub fn inline_single_calls(m: &mut Module) -> Vec<String> {
     let mut done = Vec::new();
     let mut counter = max_prefix(m);
     while let Some(name) = inline_one(m, &mut counter, None) {
-        let keep: Vec<Id> = m.decls.iter().copied().filter(|&d| !matches!(m.node(d), Node::Function { name: n, .. } if *n == name)).collect();
+        let keep: Vec<Id> =
+            m.decls.iter().copied().filter(|&d| !matches!(m.node(d), Node::Function { name: n, .. } if *n == name)).collect();
         m.decls = keep;
         done.push(name);
     }
@@ -27,11 +28,14 @@ pub fn inline_function(m: &mut Module, name: &str) -> bool {
     let mut counter = max_prefix(m);
     loop {
         let any = m.decls.iter().any(|&d| match m.node(d) {
-            Node::Function { body, .. } => walk(m, *body).iter().any(|&n| matches!(m.node(n), Node::Call { callee, .. } if m.type_name(*callee) == name)),
+            Node::Function { body, .. } => {
+                walk(m, *body).iter().any(|&n| matches!(m.node(n), Node::Call { callee, .. } if m.type_name(*callee) == name))
+            }
             _ => false,
         });
         if !any {
-            let keep: Vec<Id> = m.decls.iter().copied().filter(|&d| !matches!(m.node(d), Node::Function { name: n, .. } if n == name)).collect();
+            let keep: Vec<Id> =
+                m.decls.iter().copied().filter(|&d| !matches!(m.node(d), Node::Function { name: n, .. } if n == name)).collect();
             m.decls = keep;
             return true;
         }
@@ -103,12 +107,13 @@ fn max_prefix(m: &Module) -> u64 {
     for &d in &m.decls {
         for x in walk(m, d) {
             if let Node::Ident { name } | Node::VarDecl { name, .. } = m.node(x)
-                && let Some(rest) = name.strip_prefix("_i") {
-                    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-                    if !digits.is_empty() && rest[digits.len()..].starts_with('_') {
-                        best = best.max(digits.parse().unwrap_or(0));
-                    }
+                && let Some(rest) = name.strip_prefix("_i")
+            {
+                let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+                if !digits.is_empty() && rest[digits.len()..].starts_with('_') {
+                    best = best.max(digits.parse().unwrap_or(0));
                 }
+            }
         }
     }
     best
@@ -201,7 +206,11 @@ fn inline_one(m: &mut Module, counter: &mut u64, target: Option<&str>) -> Option
         let returns: Vec<Id> = walk(m, fbody).into_iter().filter(|&n| matches!(m.node(n), Node::Return { .. })).collect();
         let fstmts = stmts_of(m, fbody);
         let last = fstmts.last().copied();
-        if returns.len() != 1 || Some(returns[0]) != last || matches!(m.node(returns[0]), Node::Return { expr: None }) || matches!(m.type_name(ret), "void" | "") {
+        if returns.len() != 1
+            || Some(returns[0]) != last
+            || matches!(m.node(returns[0]), Node::Return { expr: None })
+            || matches!(m.type_name(ret), "void" | "")
+        {
             continue;
         }
         let caller_locals = local_names(m, caller);
@@ -226,9 +235,10 @@ fn inline_one(m: &mut Module, counter: &mut u64, target: Option<&str>) -> Option
             }
             // WGSL: `&x` for a pointer parameter (parameters are never assigned)
             if m.lang == Lang::Wgsl
-                && let Node::Unary { op: "&", expr } = m.node(a) {
-                    return matches!(m.node(*expr), Node::Ident { .. });
-                }
+                && let Node::Unary { op: "&", expr } = m.node(a)
+            {
+                return matches!(m.node(*expr), Node::Ident { .. });
+            }
             literal_fits(m, a, m.type_name(pty))
         };
 
@@ -252,7 +262,8 @@ fn inline_one(m: &mut Module, counter: &mut u64, target: Option<&str>) -> Option
                 let written = written_names(m, e, &funcs);
                 written.is_empty() || args.iter().all(|&a| names_in(m, a).is_disjoint(&written))
             };
-            if ok_writes && params.iter().zip(&args).enumerate().all(|(k, (&p, &a))| trivial(m, a, p) || ident_uses(m, e, &pnames[k]) == 1) {
+            if ok_writes && params.iter().zip(&args).enumerate().all(|(k, (&p, &a))| trivial(m, a, p) || ident_uses(m, e, &pnames[k]) == 1)
+            {
                 let holder = m.add(Node::Return { expr: Some(e) });
                 for (k, &a) in args.iter().enumerate() {
                     substitute(m, holder, &pnames[k], a);
@@ -275,7 +286,8 @@ fn inline_one(m: &mut Module, counter: &mut u64, target: Option<&str>) -> Option
             continue;
         }
         // the body moves before the statement: nothing of the statement may assign before it
-        let stmt_writes = slot(m, s).is_some_and(|e| has_writes(m, e)) || matches!(m.node(s), Node::Assign { lhs, .. } if has_writes(m, *lhs));
+        let stmt_writes =
+            slot(m, s).is_some_and(|e| has_writes(m, e)) || matches!(m.node(s), Node::Assign { lhs, .. } if has_writes(m, *lhs));
         if stmt_writes {
             continue;
         }

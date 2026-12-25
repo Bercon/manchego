@@ -9,7 +9,7 @@
 //! languages (JavaScript, GLSL, WGSL, CSS) break after `{` and `;` and around `}`, and space
 //! binary operators and commas.
 
-use super::{Kind, Lang, Region, Token, SOFT_NONE, SOFT_SPACE};
+use super::{Kind, Lang, Region, SOFT_NONE, SOFT_SPACE, Token};
 use std::collections::HashSet;
 
 /// Elements that never have contents.
@@ -17,9 +17,8 @@ const VOID: &[&str] = &["area", "base", "br", "col", "embed", "hr", "img", "inpu
 
 /// Binary operators: spaced on both sides when they follow an operand.
 const BINARY: &[&str] = &[
-    "=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", ">>>=", "**=", "&&=", "||=", "??=", "==", "===", "!=",
-    "!==", "<", ">", "<=", ">=", "&&", "||", "^^", "??", "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", ">>>", "**", "=>",
-    "->",
+    "=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", ">>>=", "**=", "&&=", "||=", "??=", "==", "===", "!=", "!==", "<",
+    ">", "<=", ">=", "&&", "||", "^^", "??", "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", ">>>", "**", "=>", "->",
 ];
 
 /// Keywords that take a space before their `(`.

@@ -1,9 +1,9 @@
 //! The changes `improve` tries: annealing over the parse, the block types and the context maps,
 //! each candidate's stream measured in exact bits.
 
-use super::finest::Reach;
 use super::dictionary::DICTIONARY;
-use super::parse::{alike, Own, Window};
+use super::finest::Reach;
+use super::parse::{Own, Window, alike};
 use super::state::{Edit, State, Work};
 use super::{Blocks, Care, Coding, Copy, Meter, Page, Word};
 use crate::rng::Rng;
@@ -238,7 +238,11 @@ impl Moves<'_> {
         let x = copies[i];
         let far = |c: &Copy| match_len(data, c.at as usize, c.distance as usize) as u32;
         // whether the `k` bytes before `c` match too
-        let back = |c: &Copy, k: u32| c.distance != 0 && c.at >= c.distance + k && (1..=k).all(|b| data[(c.at - b) as usize] == data[(c.at - b - c.distance) as usize]);
+        let back = |c: &Copy, k: u32| {
+            c.distance != 0
+                && c.at >= c.distance + k
+                && (1..=k).all(|b| data[(c.at - b) as usize] == data[(c.at - b - c.distance) as usize])
+        };
         let set = |e: &mut Edit, from: usize, to: usize, new: &[Copy]| {
             (e.from, e.to) = (from, to);
             e.new.clear();
@@ -306,7 +310,9 @@ impl Moves<'_> {
                 }
                 let short = Copy { at: x.at + k, len: x.len - k, ..x };
                 match i.checked_sub(1).map(|b| copies[b]) {
-                    Some(p) if p.end() == x.at && p.distance != 0 && far(&p) >= p.len + k => set(e, i - 1, i + 1, &[Copy { len: p.len + k, ..p }, short]),
+                    Some(p) if p.end() == x.at && p.distance != 0 && far(&p) >= p.len + k => {
+                        set(e, i - 1, i + 1, &[Copy { len: p.len + k, ..p }, short])
+                    }
                     _ => set(e, i, i + 1, &[short]),
                 }
             }
@@ -346,7 +352,9 @@ impl Moves<'_> {
 /// A block's edge moved, a block given another type, or a new one.
 fn change_blocks(c: &mut Coding, end: usize, rand: &mut Rng) -> bool {
     let which = rand.below(3);
-    let place = |r: &mut Rng, c: &Coding| if r.below(2) == 0 || c.copies.is_empty() { r.below(end) as u32 } else { c.copies[r.below(c.copies.len())].end() };
+    let place = |r: &mut Rng, c: &Coding| {
+        if r.below(2) == 0 || c.copies.is_empty() { r.below(end) as u32 } else { c.copies[r.below(c.copies.len())].end() }
+    };
     let at = place(rand, c);
     let other = place(rand, c);
     let near = (few(rand) * few(rand)) as i32 * if rand.below(2) == 0 { 1 } else { -1 };
@@ -444,7 +452,14 @@ fn change_map(now: &State, rand: &mut Rng, costs: &mut Vec<u32>, new: &mut Vec<(
         1 if empty < 250 => {
             let a = map[e];
             let half = rand.next_u64();
-            new.extend(entries.iter().filter(|&&e| map[e] == a).enumerate().filter(|(i, _)| half >> (i & 63) & 1 == 1).map(|(_, &e)| (e, empty as u8)));
+            new.extend(
+                entries
+                    .iter()
+                    .filter(|&&e| map[e] == a)
+                    .enumerate()
+                    .filter(|(i, _)| half >> (i & 63) & 1 == 1)
+                    .map(|(_, &e)| (e, empty as u8)),
+            );
         }
         // to a tree of its own
         2 | 3 if empty < 250 => new.push((e, empty as u8)),
@@ -472,7 +487,8 @@ fn change_map(now: &State, rand: &mut Rng, costs: &mut Vec<u32>, new: &mut Vec<(
                     continue;
                 }
                 now.entry_costs(k, e, costs);
-                let best = (0..costs.len()).filter(|&t| t != map[e] as usize && t != empty).min_by_key(|&t| costs[t] + rand.below(16) as u32);
+                let best =
+                    (0..costs.len()).filter(|&t| t != map[e] as usize && t != empty).min_by_key(|&t| costs[t] + rand.below(16) as u32);
                 new.extend(best.map(|t| (e, t as u8)));
             }
         }
@@ -524,7 +540,11 @@ pub fn another(page: &Page, from: &Coding, m: &mut Meter, limit: u32, wanted: im
     let limit = limit.max(now.bits);
     let first = now.clone();
     for _ in 0..TRIES {
-        let (changed, margin) = if moves.rand.below(WINDOWS) == 0 { (moves.window(&now, &mut window, &mut edit), MARGIN.1) } else { (moves.parse(&now.c.copies, &mut edit), MARGIN.0) };
+        let (changed, margin) = if moves.rand.below(WINDOWS) == 0 {
+            (moves.window(&now, &mut window, &mut edit), MARGIN.1)
+        } else {
+            (moves.parse(&now.c.copies, &mut edit), MARGIN.0)
+        };
         if !(changed && now.try_edit(page, &edit, margin, &mut w, |bits| bits <= limit)) {
             continue;
         }
@@ -573,7 +593,8 @@ fn anneal(page: &Page, matches: &Matches, others: &[Vec<Copy>], chain: &Chain, s
     let mut window = Window::default();
     window.own = Some(Own::default());
     let (best, next) = (now.c.clone(), now.c.clone());
-    let mut walk = Walk { page, moves, now, best, least: u32::MAX, w, edit: Edit::default(), window, next, costs: Vec::new(), new: Vec::new() };
+    let mut walk =
+        Walk { page, moves, now, best, least: u32::MAX, w, edit: Edit::default(), window, next, costs: Vec::new(), new: Vec::new() };
     walk.hold(Reach::One);
     let hot = HEAT.0 * 0.5f64.powi(chain.round as i32);
     let (mut s, mut trials) = (0, 0);

@@ -344,8 +344,7 @@ impl SearchState {
             0 | 1 => {
                 let i = rand.below(groups.len());
                 let funcs: Vec<usize> = groups[i].iter().map(|m| m.0).collect();
-                let near: Vec<usize> =
-                    (0..groups.len()).filter(|&j| j != i && groups[j].iter().any(|m| funcs.contains(&m.0))).collect();
+                let near: Vec<usize> = (0..groups.len()).filter(|&j| j != i && groups[j].iter().any(|m| funcs.contains(&m.0))).collect();
                 if near.is_empty() {
                     return;
                 }
@@ -393,7 +392,13 @@ impl SearchState {
         let a = &self.a;
         let mut fixed: HashSet<&str> = self.pinned.values().map(|s| s.as_str()).collect();
         if self.keep_short {
-            fixed.extend(a.module_syms.iter().chain(&a.locals).map(|s| s.name.as_str()).filter(|n| n.len() == 1 && !self.released_names.contains(*n)));
+            fixed.extend(
+                a.module_syms
+                    .iter()
+                    .chain(&a.locals)
+                    .map(|s| s.name.as_str())
+                    .filter(|n| n.len() == 1 && !self.released_names.contains(*n)),
+            );
         }
         let mut used = vec![false; singles.len()];
         for hole in 0..a.holes.entry {
@@ -420,7 +425,10 @@ impl SearchState {
         if self.letters.is_empty() {
             self.letters = (0..single_names(names_for(&self.module)).len() as u8).collect();
         }
-        let (Some(u), Some(v)) = (self.letters.iter().position(|&l| l as usize == p), self.letters.iter().position(|&l| l as usize == q)) else { return };
+        let (Some(u), Some(v)) = (self.letters.iter().position(|&l| l as usize == p), self.letters.iter().position(|&l| l as usize == q))
+        else {
+            return;
+        };
         self.letters.swap(u, v);
     }
 

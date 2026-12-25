@@ -67,7 +67,9 @@ pub(super) fn inline_single_use_locals(m: &mut Module) -> bool {
 /// WGSL: a local's value may replace its uses when it keeps its type there (the declaration has
 /// no type, or the value a concrete one) and no use takes the local's address.
 fn wgsl_substitutable(m: &Module, parents: &HashMap<Id, Id>, ty: Id, init: Id, uses: &[Id]) -> bool {
-    let typed_ok = m.type_name(ty).is_empty() || wgsl_concrete(m, init) || matches!(m.node(init), Node::Literal(l) if l.hex_text.as_deref().is_some_and(|t| !t.starts_with("0x")));
+    let typed_ok = m.type_name(ty).is_empty()
+        || wgsl_concrete(m, init)
+        || matches!(m.node(init), Node::Literal(l) if l.hex_text.as_deref().is_some_and(|t| !t.starts_with("0x")));
     typed_ok && uses.iter().all(|u| !matches!(parents.get(u).map(|&p| m.node(p)), Some(Node::Unary { op: "&", .. })))
 }
 
@@ -100,7 +102,9 @@ pub(super) fn literal_locals(m: &mut Module) -> bool {
             let short = matches!(m.node(l), Node::Literal(x) if format_literal(x).len() + negated as usize <= SHORT_LITERAL);
             let swizzled = matches!(m.node(init), Node::Call { .. })
                 && is_constant(m, init)
-                && sym.nodes[1..].iter().all(|r| matches!(parents.get(r).map(|&p| m.node(p)), Some(Node::Member { expr, .. }) if expr == r));
+                && sym.nodes[1..]
+                    .iter()
+                    .all(|r| matches!(parents.get(r).map(|&p| m.node(p)), Some(Node::Member { expr, .. }) if expr == r));
             if !(short || swizzled) {
                 continue;
             }
@@ -149,7 +153,10 @@ pub fn multi_use_candidates(m: &Module) -> Vec<(Id, Id, usize, Id, Vec<Id>)> {
                 if nodes.len() < 3 || !ctx.fx.pure(m, *init) {
                     continue;
                 }
-                if walk(m, *init).iter().any(|&x| matches!(m.node(x), Node::Call { callee, .. } if ctx.funcs.contains_key(m.type_name(*callee)))) {
+                if walk(m, *init)
+                    .iter()
+                    .any(|&x| matches!(m.node(x), Node::Call { callee, .. } if ctx.funcs.contains_key(m.type_name(*callee))))
+                {
                     continue;
                 }
                 let mut last: Option<usize> = None;

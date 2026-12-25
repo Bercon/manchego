@@ -18,14 +18,14 @@ use oxc::ast::ast::{
     AssignmentTargetPropertyIdentifier, BindingIdentifier, BindingPattern, BindingProperty, CallExpression, Expression,
     IdentifierReference, ObjectProperty, Program, StaticMemberExpression, TaggedTemplateExpression, TemplateLiteral, WithStatement,
 };
-use oxc::ast_visit::{walk, Visit};
+use oxc::ast_visit::{Visit, walk};
 use oxc::codegen::{Codegen, CodegenOptions};
 use oxc::mangler::{MangleOptions, Mangler};
 use oxc::minifier::{CompressOptions, Compressor};
 use oxc::parser::Parser;
 use oxc::semantic::SemanticBuilder;
-use oxc::span::SourceType;
 use oxc::semantic::{ScopeId, Scoping, SymbolId};
+use oxc::span::SourceType;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -164,9 +164,11 @@ fn minify_uncached(js: &str, context: &str, mangle: bool, keep: &[String], varia
     // script goes in a block: Oxc keeps a script's top-level let and const (other scripts could
     // see them), in a block it inlines constants like `const rowLen = 12027` and drops them. var,
     // functions and undeclared globals mean the same in the block; it comes off again in 3.
-    let wrapped = format!("{{
+    let wrapped = format!(
+        "{{
 {prepared}
-}}");
+}}"
+    );
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, &wrapped, SourceType::script()).parse();
     if parsed.diagnostics.has_errors() {
@@ -208,11 +210,7 @@ fn minify_uncached(js: &str, context: &str, mangle: bool, keep: &[String], varia
         }
     }
     let new_context = ctx_symbol.map_or(context.to_string(), |s| scoping.symbol_name(s).to_string());
-    let code = Codegen::new()
-        .with_options(CodegenOptions::minify())
-        .with_scoping(Some(scoping))
-        .build(&program)
-        .code;
+    let code = Codegen::new().with_options(CodegenOptions::minify()).with_scoping(Some(scoping)).build(&program).code;
 
     // 3. the block off (when the compressor kept it: it drops it when nothing is block scoped),
     // then the template literals back
@@ -248,9 +246,7 @@ fn unwrap_block(code: &str) -> Result<String> {
     let allocator = Allocator::default();
     let program = parse(&allocator, code, "the minified script")?;
     match program.body.as_slice() {
-        [oxc::ast::ast::Statement::BlockStatement(b)] => {
-            Ok(code[b.span.start as usize + 1..b.span.end as usize - 1].to_string())
-        }
+        [oxc::ast::ast::Statement::BlockStatement(b)] => Ok(code[b.span.start as usize + 1..b.span.end as usize - 1].to_string()),
         _ => Ok(code.to_string()),
     }
 }
@@ -278,8 +274,8 @@ pub fn name_hole(k: usize) -> String {
 }
 
 pub const JS_KEYWORDS: &[&str] = &[
-    "do", "if", "in", "for", "let", "new", "try", "var", "case", "else", "enum", "eval", "null", "this", "true", "void",
-    "with", "NaN", "top",
+    "do", "if", "in", "for", "let", "new", "try", "var", "case", "else", "enum", "eval", "null", "this", "true", "void", "with", "NaN",
+    "top",
 ];
 
 /// Short JavaScript names, in the order the search hands them out: a-z, A-Z, then two letters.
@@ -321,7 +317,15 @@ impl<'s> Uses<'s> {
     }
 
     fn with_context(scoping: &'s Scoping, context: &str) -> Uses<'s> {
-        Uses { scoping, uses: Vec::new(), keep: HashSet::new(), dynamic: false, global_uses: Vec::new(), global_keep: HashSet::new(), context: context.to_string() }
+        Uses {
+            scoping,
+            uses: Vec::new(),
+            keep: HashSet::new(),
+            dynamic: false,
+            global_uses: Vec::new(),
+            global_keep: HashSet::new(),
+            context: context.to_string(),
+        }
     }
 
     fn symbol_of(&self, it: &IdentifierReference) -> Option<SymbolId> {
@@ -407,7 +411,14 @@ impl<'a> Visit<'a> for Uses<'_> {
 /// short: the script's one-letter names as written (keep_short_names), which the search leaves
 /// (ScriptNames::fixed) unless released; globals: the undeclared globals the script assigns are
 /// variables too (opt.js.rename_globals).
-pub fn script_names(js: &str, top_level: bool, keep: &[String], short: &[String], globals: bool, context: &str) -> Result<Arc<ScriptNames>> {
+pub fn script_names(
+    js: &str,
+    top_level: bool,
+    keep: &[String],
+    short: &[String],
+    globals: bool,
+    context: &str,
+) -> Result<Arc<ScriptNames>> {
     type Key = (String, bool, Vec<String>, Vec<String>, bool, String);
     static CACHE: OnceLock<Mutex<HashMap<Key, Arc<ScriptNames>>>> = OnceLock::new();
     let key = (js.to_string(), top_level, keep.to_vec(), short.to_vec(), globals, context.to_string());
@@ -419,7 +430,14 @@ pub fn script_names(js: &str, top_level: bool, keep: &[String], short: &[String]
     Ok(out)
 }
 
-fn script_names_uncached(js: &str, top_level: bool, keep: &[String], short: &[String], rename_globals: bool, context: &str) -> Result<ScriptNames> {
+fn script_names_uncached(
+    js: &str,
+    top_level: bool,
+    keep: &[String],
+    short: &[String],
+    rename_globals: bool,
+    context: &str,
+) -> Result<ScriptNames> {
     if js.contains("$MJ") {
         return Err("the script contains $MJ, which the name search uses itself".into());
     }
@@ -546,7 +564,11 @@ pub fn check_names(script: &ScriptNames, got: &[usize]) -> Result<()> {
     // (a variable this one keeps is a hole there)
     let first = read(&script.fill(&ScriptNames::names_of(&script.initial())))?;
     if shape(&again.template) != shape(&first.template) {
-        return Err(format!("a name of the script means another variable:\n{}\n--- as written\n{}", shape(&again.template), shape(&first.template)));
+        return Err(format!(
+            "a name of the script means another variable:\n{}\n--- as written\n{}",
+            shape(&again.template),
+            shape(&first.template)
+        ));
     }
     Ok(())
 }
@@ -636,7 +658,9 @@ pub fn rename_variables(js: &str, pins: &[(String, String)], context: &str) -> R
             renamed_globals.insert(from, to);
         }
         if symbols.is_empty() && globals.contains(from) && !assigned.contains(from) {
-            return Err(format!("/*@NAME {to}*/ on '{from}': '{from}' is the browser's (a global it reads, or a property of window), not the script's"));
+            return Err(format!(
+                "/*@NAME {to}*/ on '{from}': '{from}' is the browser's (a global it reads, or a property of window), not the script's"
+            ));
         }
         if symbols.is_empty() && !assigned.contains(from) {
             return Err(format!("/*@NAME {to}*/ on '{from}': the script has no variable '{from}'"));
@@ -698,11 +722,11 @@ pub fn rename_variables(js: &str, pins: &[(String, String)], context: &str) -> R
 /// (an event handler).
 const WINDOW_PROPERTIES: &[&str] = &[
     "name", "status", "location", "opener", "origin", "closed", "frames", "length", "parent", "self", "top", "window", "document",
-    "navigator", "screen", "history", "localStorage", "sessionStorage", "performance", "crypto", "console", "event", "external",
-    "menubar", "toolbar", "scrollbars", "statusbar", "personalbar", "locationbar", "defaultStatus", "innerWidth", "innerHeight",
-    "outerWidth", "outerHeight", "screenX", "screenY", "screenLeft", "screenTop", "scrollX", "scrollY", "pageXOffset", "pageYOffset",
-    "devicePixelRatio", "customElements", "visualViewport", "caches", "indexedDB", "speechSynthesis", "isSecureContext",
-    "crossOriginIsolated", "globalThis", "frameElement", "clientInformation", "styleMedia", "trustedTypes",
+    "navigator", "screen", "history", "localStorage", "sessionStorage", "performance", "crypto", "console", "event", "external", "menubar",
+    "toolbar", "scrollbars", "statusbar", "personalbar", "locationbar", "defaultStatus", "innerWidth", "innerHeight", "outerWidth",
+    "outerHeight", "screenX", "screenY", "screenLeft", "screenTop", "scrollX", "scrollY", "pageXOffset", "pageYOffset", "devicePixelRatio",
+    "customElements", "visualViewport", "caches", "indexedDB", "speechSynthesis", "isSecureContext", "crossOriginIsolated", "globalThis",
+    "frameElement", "clientInformation", "styleMedia", "trustedTypes",
 ];
 
 /// Whether a global is the browser's own property of window (WINDOW_PROPERTIES, `on...`).
@@ -779,7 +803,9 @@ pub fn drop_top_level_declarations(js: &str) -> Result<String> {
     let needless = |x: &VariableDeclarator| matches!(&x.id, BindingPattern::BindingIdentifier(id) if id.symbol_id.get().is_some_and(|s| assigned.contains(&s)));
     // (start, end, replacement)
     let mut edits: Vec<(u32, u32, String)> = Vec::new();
-    let keyword_off = |d: &VariableDeclaration, edits: &mut Vec<(u32, u32, String)>| edits.push((d.span.start, d.declarations[0].span.start, String::new()));
+    let keyword_off = |d: &VariableDeclaration, edits: &mut Vec<(u32, u32, String)>| {
+        edits.push((d.span.start, d.declarations[0].span.start, String::new()))
+    };
     for stmt in &program.body {
         match stmt {
             Statement::VariableDeclaration(d) if plain(d) => {
@@ -1030,9 +1056,12 @@ mod tests {
     #[test]
     fn top_level_declarations_drop_their_keyword() {
         let d = |js: &str| super::drop_top_level_declarations(js).unwrap();
-        assert_eq!(d("var a=1,b=2;let c=3
-const e=4;"), "a=1,b=2;c=3
-e=4;");
+        assert_eq!(
+            d("var a=1,b=2;let c=3
+const e=4;"),
+            "a=1,b=2;c=3
+e=4;"
+        );
         assert_eq!(d("var a=1,b;f(b)"), "var b;a=1;f(b)");
         assert_eq!(d("var b;var {x}=o;f(b)"), "var b;var {x}=o;f(b)");
         assert_eq!(d("for(var i=0;i<2;i++);for(let j=0;j<2;j++);for(var k in o);"), "for(i=0;i<2;i++);for(let j=0;j<2;j++);for(k in o);");
@@ -1049,64 +1078,25 @@ e=4;");
             out == js
         };
         for js in [
-            "",
-            "x=1;f(x)",
-            "x=1,x++,x+=x",
-            "f(x=1,x)",
-            "for(x=0;x<4;x++)f(x);f(x)",
-            "for(x in o)f(x)",
-            "for(x of o){f(x)}",
-            "q?x=1:x=2;f(x)",
-            "if(q)x=1;else x=2;f(x)",
-            "q&&(x=1,f(x))",
+            "", "x=1;f(x)", "x=1,x++,x+=x", "f(x=1,x)", "for(x=0;x<4;x++)f(x);f(x)", "for(x in o)f(x)", "for(x of o){f(x)}",
+            "q?x=1:x=2;f(x)", "if(q)x=1;else x=2;f(x)", "q&&(x=1,f(x))",
             // the arrow is made after the assignment, or assigns by itself
-            "x=1;g=()=>f(x)",
-            "g=()=>{x=0;f(x)}",
-            "with(o){x=1;g=()=>f(x)}",
-            "function g(){x=1;f(x)}",
-            "typeof x;",
+            "x=1;g=()=>f(x)", "g=()=>{x=0;f(x)}", "with(o){x=1;g=()=>f(x)}", "function g(){x=1;f(x)}", "typeof x;",
             // another x
             "function g(x){f(x)}",
         ] {
             assert!(gone(js), "{js}");
         }
         for js in [
-            "f(x)",
-            "x+=1",
-            "x++",
-            "x||=1",
-            "x=x",
-            "y=x,x=1",
-            "f(x,x=1)",
-            "g=()=>f(x);x=1",
-            "x=1;function g(){f(x)}",
-            "g=()=>{x=1};f(x)",
-            "if(q)x=1;f(x)",
-            "q&&(x=1);f(x)",
-            "q||=x=1;f(x)",
-            "for(x in o);f(x)",
-            "for(;q;)x=1;f(x)",
-            "for(;q;f(x)){if(p)continue;x=1}",
-            "while(q){x=1}f(x)",
-            "do{if(q)break;x=1}while(f(x))",
-            "a:{if(q)break a;x=1}f(x)",
-            "switch(q){case 1:x=1;case 2:f(x)}",
-            "try{f();x=1}catch(e){}f(x)",
-            "try{f();x=1}catch(e){f(x)}",
-            "o?.[x=1];f(x)",
-            "((a=x=1)=>f(x))(2)",
-            "[a=x=1]=o;f(x)",
-            "var [a=x=1]=o;f(x)",
-            // x may be a property of o
-            "with(o)x=1;f(x)",
-            // strict code can't assign a variable that isn't declared
-            "class C{m(){x=1}}",
-            "function g(){'use strict';x=1}",
-            "x=1;delete x;f(x)",
-            "x=1;eval(s)",
+            "f(x)", "x+=1", "x++", "x||=1", "x=x", "y=x,x=1", "f(x,x=1)", "g=()=>f(x);x=1", "x=1;function g(){f(x)}", "g=()=>{x=1};f(x)",
+            "if(q)x=1;f(x)", "q&&(x=1);f(x)", "q||=x=1;f(x)", "for(x in o);f(x)", "for(;q;)x=1;f(x)", "for(;q;f(x)){if(p)continue;x=1}",
+            "while(q){x=1}f(x)", "do{if(q)break;x=1}while(f(x))", "a:{if(q)break a;x=1}f(x)", "switch(q){case 1:x=1;case 2:f(x)}",
+            "try{f();x=1}catch(e){}f(x)", "try{f();x=1}catch(e){f(x)}", "o?.[x=1];f(x)", "((a=x=1)=>f(x))(2)", "[a=x=1]=o;f(x)",
+            "var [a=x=1]=o;f(x)", // x may be a property of o
+            "with(o)x=1;f(x)",    // strict code can't assign a variable that isn't declared
+            "class C{m(){x=1}}", "function g(){'use strict';x=1}", "x=1;delete x;f(x)", "x=1;eval(s)",
             // the search may leave a member of a group out, or put it later
-            "/*@0.0@*/x=1;/*@0.1@*/y=2;/*@0.2@*/f(x)",
-            "y=__MGALT__(0,(x=1),(2));f(x)",
+            "/*@0.0@*/x=1;/*@0.1@*/y=2;/*@0.2@*/f(x)", "y=__MGALT__(0,(x=1),(2));f(x)",
         ] {
             assert!(!gone(js), "{js}");
         }
@@ -1147,10 +1137,7 @@ e=4;");
     #[test]
     fn webgpu_constants_fold_without_minifying() {
         let js = "x={visibility: GPUShaderStage.COMPUTE, usage: GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST}; // GPUMapMode.READ\ny=GPUColorWrite.ALL.toString()";
-        assert_eq!(
-            super::fold_webgpu_constants(js).unwrap(),
-            "x={visibility: 4, usage: 128|8}; // GPUMapMode.READ\ny=(15).toString()"
-        );
+        assert_eq!(super::fold_webgpu_constants(js).unwrap(), "x={visibility: 4, usage: 128|8}; // GPUMapMode.READ\ny=(15).toString()");
         assert!(super::fold_webgpu_constants("GPUShaderStage.NOPE").is_err());
     }
 }

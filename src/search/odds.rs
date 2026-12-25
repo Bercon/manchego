@@ -6,8 +6,8 @@
 
 use crate::rng::Rng;
 use crate::search::moves::MoveKind;
-use crate::search::optimizer::{par_map, CostFn};
-use crate::search::polish::{apply, moves, Move};
+use crate::search::optimizer::{CostFn, par_map};
+use crate::search::polish::{Move, apply, moves};
 use crate::search::state::SearchState;
 use std::sync::Arc;
 
@@ -39,7 +39,8 @@ impl Odds {
             (cost.cost(&mut s) as f64, s.page_key)
         });
         let all = |s: &SearchState| moves(s).into_iter().chain(s.pair_moves().into_iter().map(|(k, i, j)| Move::Pair(k, i, j)));
-        let tasks: Vec<(usize, Move)> = states.iter().enumerate().flat_map(|(s, state)| all(state).filter(|m| !renames(m.kind())).map(move |m| (s, m))).collect();
+        let tasks: Vec<(usize, Move)> =
+            states.iter().enumerate().flat_map(|(s, state)| all(state).filter(|m| !renames(m.kind())).map(move |m| (s, m))).collect();
         let odds = par_map(&tasks, threads, |(s, m)| {
             let mut child = states[*s].clone();
             if !apply(&mut child, m) {
@@ -67,9 +68,9 @@ impl Odds {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::build::{prepare, setup_search, Options};
+    use crate::build::{Options, prepare, setup_search};
     use crate::project::Project;
-    use crate::search::coded::{with_coding, CodedCost};
+    use crate::search::coded::{CodedCost, with_coding};
 
     /// The moves drawn are valid, none is a rename or of a kind that is off, and they cost far less than
     /// random ones of their kinds, also on a state some moves away from the one the odds are of.
@@ -105,7 +106,12 @@ mod tests {
                 random.push(cost.cost(&mut child) as f64 - now);
             }
             let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
-            assert!(drawn.len() > 100 && 2.0 * mean(&drawn) < mean(&random), "{example}: {} bits drawn, {} random", mean(&drawn), mean(&random));
+            assert!(
+                drawn.len() > 100 && 2.0 * mean(&drawn) < mean(&random),
+                "{example}: {} bits drawn, {} random",
+                mean(&drawn),
+                mean(&random)
+            );
         }
     }
 }

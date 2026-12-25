@@ -5,7 +5,7 @@ use crate::glsl::ast::{Id, Module, Node};
 use crate::glsl::effects::walk;
 use crate::glsl::parse::parse;
 use crate::glsl::print::{print_module, print_module_pretty};
-use crate::glsl::program::{parse_program, split_program, PrintMode};
+use crate::glsl::program::{PrintMode, parse_program, split_program};
 use crate::glsl::tree::lhs_root;
 use crate::glsl::{dce, inline, minify, simplify};
 use crate::search::state::SearchState;
@@ -17,7 +17,9 @@ fn min(m: &Module) -> String {
 
 /// A main body in a module with the usual declarations.
 fn module(body: &str) -> String {
-    format!("precision highp float;uniform float T;float g;void main(){{float a=T,b=T*2.,c=T*3.;int i=0,j=1;{body}gl_FragColor=vec4(a,b,c,g);}}")
+    format!(
+        "precision highp float;uniform float T;float g;void main(){{float a=T,b=T*2.,c=T*3.;int i=0,j=1;{body}gl_FragColor=vec4(a,b,c,g);}}"
+    )
 }
 
 /// The print of main's body statements (after the declarations of `module`).
@@ -146,13 +148,12 @@ fn statement_runs_see_writes_in_expressions() {
     let st = main_stmts(&s.module);
     let k = |text: &str| st.iter().position(|&x| min_stmt(&s.module, x) == text).unwrap();
     let (xb, yb, z1) = (k("x=b"), k("y=sin(b=2.)"), k("z=1."));
-    let runs: Vec<(usize, usize)> = s
-        .a
-        .stmt_runs
-        .iter()
-        .filter(|&&(block, _, _)| matches!(s.module.node(block), Node::Block { stmts, .. } if *stmts == st))
-        .map(|&(_, lo, hi)| (lo, hi))
-        .collect();
+    let runs: Vec<(usize, usize)> =
+        s.a.stmt_runs
+            .iter()
+            .filter(|&&(block, _, _)| matches!(s.module.node(block), Node::Block { stmts, .. } if *stmts == st))
+            .map(|&(_, lo, hi)| (lo, hi))
+            .collect();
     assert!(!runs.iter().any(|&(lo, hi)| lo <= xb && yb < hi), "x=b and y=sin(b=2.) in one run");
     assert!(runs.iter().any(|&(lo, hi)| lo <= yb && z1 < hi), "y=sin(b=2.) and z=1. should be a run");
 }
@@ -203,7 +204,8 @@ fn simplify_keeps_the_order() {
 #[test]
 fn inline_respects_writes() {
     // the parameter is written: the argument may not become the target
-    let src = "precision highp float;uniform float T;float f(float x){return(x+=1.)*x;}void main(){float a=T;gl_FragColor=vec4(f(a),a,0,1);}";
+    let src =
+        "precision highp float;uniform float T;float f(float x){return(x+=1.)*x;}void main(){float a=T;gl_FragColor=vec4(f(a),a,0,1);}";
     let mut m = parse(src).unwrap();
     inline::inline_single_calls(&mut m);
     assert_eq!(writes_to(&m, "a"), 0, "{}", min(&m));
@@ -246,7 +248,6 @@ fn whole_pipeline_with_assignment_expressions() {
     s.verify().unwrap();
     split_program(&mut s.module, PrintMode::Checked, None).unwrap();
 }
-
 
 #[test]
 fn statement_runs_see_builtin_variables() {

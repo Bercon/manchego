@@ -1,7 +1,7 @@
 //! The shader passes one rule at a time: (program, minified program) tables.
 
 use crate::glsl::minify::minify_tree;
-use crate::glsl::program::{split_program, PrintMode};
+use crate::glsl::program::{PrintMode, split_program};
 
 const COMMON: &str = "precision highp float;uniform float T;uniform vec4 V;";
 
@@ -39,67 +39,73 @@ fn check(passes: &[&str], cases: &[(&str, &str)]) {
 
 #[test]
 fn dce() {
-    check(&["dce"], &[
-        ("b=!true;", "b=false;"),
-        ("b=1.<2.;", "b=true;"),
-        ("b=2>1;", "b=true;"),
-        ("b=1.<=1.;", "b=true;"),
-        ("b=2.>=3.;", "b=false;"),
-        ("b=1==1;", "b=true;"),
-        ("b=1.!=1.;", "b=false;"),
-        ("i=2+3;", "i=5;"),
-        ("i=2-3;", "i=-1;"),
-        ("i=2*3;", "i=6;"),
-        // out of 32 bits, integer division: kept
-        ("i=2147483647+1;", "i=2147483647+1;"),
-        ("i=7/2;", "i=7/2;"),
-        // division by zero, out of f32's range: kept
-        ("a=1./0.;", "a=1./0.;"),
-        ("a=1e38*100.;", "a=1e38*1e2;"),
-        // a quotient longer than the division: the common factor goes
-        ("a=2./6.;", "a=1./3.;"),
-        ("a=1./3.;", "a=1./3.;"),
-        ("a=6./4.;", "a=1.5;"),
-        ("a=1.5+2.25;", "a=3.75;"),
-        ("a=T*1.;", "a=T;"),
-        ("a=1.*T;", "a=T;"),
-        ("b=true&&!b;", "b=!b;"),
-        ("b=false&&b;", "b=false;"),
-        ("b=!b&&true;", "b=!b;"),
-        ("b=b||true;", "b=true;"),
-        ("b=!b||false;", "b=!b;"),
-        ("b=true^^false;", "b=true;"),
-        // the left operand writes: kept
-        ("b=(a+=1.)>0.||true;", "b=(a+=1.)>0.||true;"),
-        ("a=true?T:2.;", "a=T;"),
-        // no effect: gone, but not where the index has one
-        ("a=1.*a;v.xy=v.xy;v[i]=v[i];b=true&&b;", ""),
-        ("v[i++]=v[i++];v.xy=v.yx;a+=a;", "v[i++]=v[i++];v.xy=v.yx;a+=a;"),
-        ("if(b){a=a;}else{a=2.;}", "if(b){}else a=2.;"),
-        ("a=false?a:2.;", "a=2.;"),
-        ("a=(a,T);", "a=T;"),
-        ("v[i]=v[1+1];", "v[i]=v[2];"),
-        ("v.x=-(1.+2.);", "v.x=-3.;"),
-        ("i++;i--;", "i++;i--;"),
-        ("if(true){a=1.;}", "a=1.;"),
-        ("if(false){a=1.;}", ""),
-        ("if(false){a=1.;}else{a=2.;}", "a=2.;"),
-        ("if(false){a=1.;}else if(b){a=2.;}", "if(b)a=2.;"),
-        ("if(true){float c=T;a=c*c;}", "float c=T;a=c*c;"),
-        ("if(b){a=1.;}else if(false){a=2.;}", "if(b)a=1.;"),
-        ("if(b){a=1.;}else if(true){a=2.;a=3.;}", "if(b)a=1.;else{a=2.;a=3.;}"),
-        ("for(int k=0;false;k++){a+=1.;}", ""),
-        ("while(false){a+=1.;}", ""),
-        // the body runs once
-        ("do{a+=1.;}while(false);", "do a+=1.;while(false);"),
-        ("{a=1.;}", "a=1.;"),
-        // a block whose declaration would clash stays
-        ("{float a=2.;v.x=a;}", "{float a=2.;v.x=a;}"),
-        // after return: dropped, and the locals no longer used
-        ("a=1.;return;a=2.;", "void main(){float a=T;a=1.;return;}"),
-    ]);
+    check(
+        &["dce"],
+        &[
+            ("b=!true;", "b=false;"),
+            ("b=1.<2.;", "b=true;"),
+            ("b=2>1;", "b=true;"),
+            ("b=1.<=1.;", "b=true;"),
+            ("b=2.>=3.;", "b=false;"),
+            ("b=1==1;", "b=true;"),
+            ("b=1.!=1.;", "b=false;"),
+            ("i=2+3;", "i=5;"),
+            ("i=2-3;", "i=-1;"),
+            ("i=2*3;", "i=6;"),
+            // out of 32 bits, integer division: kept
+            ("i=2147483647+1;", "i=2147483647+1;"),
+            ("i=7/2;", "i=7/2;"),
+            // division by zero, out of f32's range: kept
+            ("a=1./0.;", "a=1./0.;"),
+            ("a=1e38*100.;", "a=1e38*1e2;"),
+            // a quotient longer than the division: the common factor goes
+            ("a=2./6.;", "a=1./3.;"),
+            ("a=1./3.;", "a=1./3.;"),
+            ("a=6./4.;", "a=1.5;"),
+            ("a=1.5+2.25;", "a=3.75;"),
+            ("a=T*1.;", "a=T;"),
+            ("a=1.*T;", "a=T;"),
+            ("b=true&&!b;", "b=!b;"),
+            ("b=false&&b;", "b=false;"),
+            ("b=!b&&true;", "b=!b;"),
+            ("b=b||true;", "b=true;"),
+            ("b=!b||false;", "b=!b;"),
+            ("b=true^^false;", "b=true;"),
+            // the left operand writes: kept
+            ("b=(a+=1.)>0.||true;", "b=(a+=1.)>0.||true;"),
+            ("a=true?T:2.;", "a=T;"),
+            // no effect: gone, but not where the index has one
+            ("a=1.*a;v.xy=v.xy;v[i]=v[i];b=true&&b;", ""),
+            ("v[i++]=v[i++];v.xy=v.yx;a+=a;", "v[i++]=v[i++];v.xy=v.yx;a+=a;"),
+            ("if(b){a=a;}else{a=2.;}", "if(b){}else a=2.;"),
+            ("a=false?a:2.;", "a=2.;"),
+            ("a=(a,T);", "a=T;"),
+            ("v[i]=v[1+1];", "v[i]=v[2];"),
+            ("v.x=-(1.+2.);", "v.x=-3.;"),
+            ("i++;i--;", "i++;i--;"),
+            ("if(true){a=1.;}", "a=1.;"),
+            ("if(false){a=1.;}", ""),
+            ("if(false){a=1.;}else{a=2.;}", "a=2.;"),
+            ("if(false){a=1.;}else if(b){a=2.;}", "if(b)a=2.;"),
+            ("if(true){float c=T;a=c*c;}", "float c=T;a=c*c;"),
+            ("if(b){a=1.;}else if(false){a=2.;}", "if(b)a=1.;"),
+            ("if(b){a=1.;}else if(true){a=2.;a=3.;}", "if(b)a=1.;else{a=2.;a=3.;}"),
+            ("for(int k=0;false;k++){a+=1.;}", ""),
+            ("while(false){a+=1.;}", ""),
+            // the body runs once
+            ("do{a+=1.;}while(false);", "do a+=1.;while(false);"),
+            ("{a=1.;}", "a=1.;"),
+            // a block whose declaration would clash stays
+            ("{float a=2.;v.x=a;}", "{float a=2.;v.x=a;}"),
+            // after return: dropped, and the locals no longer used
+            ("a=1.;return;a=2.;", "void main(){float a=T;a=1.;return;}"),
+        ],
+    );
     // module constants, constant functions, unreachable functions
-    assert_eq!(run(&["dce"], "const float K=2.;float f(){return 3.;}void g(){}void main(){gl_FragColor=vec4(K*2.+f());}"), "void main(){gl_FragColor=vec4(7.);}");
+    assert_eq!(
+        run(&["dce"], "const float K=2.;float f(){return 3.;}void g(){}void main(){gl_FragColor=vec4(K*2.+f());}"),
+        "void main(){gl_FragColor=vec4(7.);}"
+    );
     // a switch: dead code ends at the next label
     assert_eq!(
         run(&["dce"], "void main(){int k=1;switch(k){case 1+1:k=2;break;k=3;case 3:break;default:k=4;}gl_FragColor=vec4(k);}"),
@@ -110,92 +116,146 @@ fn dce() {
 #[test]
 fn simplify() {
     // (main's statements, the program: simplify substitutes main's locals where it can)
-    check(&["dce", "simplify"], &[
-        ("a=a+0.;", "void main(){gl_FragColor=V+T+float(int(T))+float(T>1.);}"),
-        ("a=0.+a;", "void main(){gl_FragColor=V+T+float(int(T))+float(T>1.);}"),
-        ("a=a-0.;", "void main(){gl_FragColor=V+T+float(int(T))+float(T>1.);}"),
-        ("a=0.-a;", "void main(){float a=T;a=-a;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("a=a*0.;", "void main(){float a=T;a=0.;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("v=v*0.;", "void main(){vec4 v=V;v*=0.;gl_FragColor=v+T+float(int(T))+float(T>1.);}"),
-        ("v=v+vec4(0.);", "void main(){gl_FragColor=V+T+float(int(T))+float(T>1.);}"),
-        ("a=a/1.;", "void main(){gl_FragColor=V+T+float(int(T))+float(T>1.);}"),
-        ("a=a*1.;", "void main(){gl_FragColor=V+T+float(int(T))+float(T>1.);}"),
-        ("v=vec4(1.,2.,3.,4.)+vec4(1.);", "void main(){vec4 v=V;v=vec4(2.,3.,4.,5.);gl_FragColor=v+T+float(int(T))+float(T>1.);}"),
-        ("v=vec4(1.,2.,3.,4.)*2.;", "void main(){vec4 v=V;v=vec4(2.,4.,6.,8.);gl_FragColor=v+T+float(int(T))+float(T>1.);}"),
-        ("v=vec4(1.,2.,3.,4.)-vec4(1.,1.,1.,1.);", "void main(){vec4 v=V;v=vec4(0.,1.,2.,3.);gl_FragColor=v+T+float(int(T))+float(T>1.);}"),
-        ("v.xy=vec4(1.,2.,3.,4.).zw;", "void main(){vec4 v=V;v.xy=vec2(3.,4.);gl_FragColor=v+T+float(int(T))+float(T>1.);}"),
-        ("v.x=vec4(1.,2.,3.,4.).y;", "void main(){vec4 v=V;v.x=2.;gl_FragColor=v+T+float(int(T))+float(T>1.);}"),
-        ("v.xy=vec4(5.).zw;", "void main(){vec4 v=V;v.xy=vec2(5.);gl_FragColor=v+T+float(int(T))+float(T>1.);}"),
-        ("v.y=v.yx.y;", "void main(){vec4 v=V;v.y=v.x;gl_FragColor=v+T+float(int(T))+float(T>1.);}"),
-        ("v.xy=v.wzyx.yx;", "void main(){vec4 v=V;v.xy=v.zw;gl_FragColor=v+T+float(int(T))+float(T>1.);}"),
-        ("v.yz=vec2(v.x,v.y);", "void main(){vec4 v=V;v.yz=v.xy;gl_FragColor=v+T+float(int(T))+float(T>1.);}"),
-        ("v.xy=vec2(v.z,v.x);", "void main(){vec4 v=V;v.xy=v.zx;gl_FragColor=v+T+float(int(T))+float(T>1.);}"),
-        ("v.yz=vec2(v.xyz);", "void main(){vec4 v=V;v.yz=v.xy;gl_FragColor=v+T+float(int(T))+float(T>1.);}"),
-        ("v=vec4(v);", "void main(){gl_FragColor=V+T+float(int(T))+float(T>1.);}"),
-        ("a=a+1.+2.;", "void main(){float a=T;a+=3.;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("a=a-1.-2.;", "void main(){float a=T;a-=3.;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("a=1.-a+1.;", "void main(){float a=T;a=2.-a;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("a=a*2.*3.;", "void main(){float a=T;a*=6.;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("a=a*2./4.;", "void main(){float a=T;a*=.5;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("a=a/2./5.;", "void main(){float a=T;a*=.1;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("a=2.*a*.5;", "void main(){gl_FragColor=V+T+float(int(T))+float(T>1.);}"),
-        ("a=a*3.*7.;", "void main(){float a=T;a*=21.;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("a=abs(-2.);", "void main(){float a=T;a=2.;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("a=min(1.,2.);", "void main(){float a=T;a=1.;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("a=max(1.,2.);", "void main(){float a=T;a=2.;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("a=floor(1.5);", "void main(){float a=T;a=1.;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("a=ceil(1.5);", "void main(){float a=T;a=2.;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("a=fract(1.5);", "void main(){float a=T;a=.5;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("a=sign(-3.);", "void main(){float a=T;a=-1.;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("a=clamp(5.,0.,1.);", "void main(){float a=T;a=1.;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("a=step(1.,2.);", "void main(){float a=T;a=1.;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("a=sin(0.);", "void main(){float a=T;a=sin(0.);gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("a=b?a:a;", "void main(){gl_FragColor=V+T+float(int(T))+float(T>1.);}"),
-        ("v=vec4(1.,1.,1.,1.);", "void main(){vec4 v=V;v=vec4(1.);gl_FragColor=v+T+float(int(T))+float(T>1.);}"),
-        ("a=a+a*0.;", "void main(){gl_FragColor=V+T+float(int(T))+float(T>1.);}"),
-        ("a=a;", "void main(){gl_FragColor=V+T+float(int(T))+float(T>1.);}"),
-        ("a=a+1.;", "void main(){float a=T;a++;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("a=a*a;", "void main(){float a=T;a*=a;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("a=a-T;", "void main(){float a=T;a-=T;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("a=T-a;", "void main(){float a=T;a=T-a;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("a=a/T;", "void main(){float a=T;a/=T;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("float c=T*2.;a=c;", "void main(){float a=T;a=T*2.;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("float c=1.;a=c+c;", "void main(){float a=T;a=2.;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("float c=T;c=c+1.;a=c;", "void main(){float a=T,c=T;c++;a=c;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("if(b){a=1.;return;}else{a=2.;}", "if(b){a=1.;return;}a=2.;"),
-        ("for(int k=0;k<100;k++){if(k>=5)break;a+=1.;}", "void main(){float a=T;for(int k=0;k<5;k++)a++;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("for(int k=0;k<=9;k++){if(k>3)break;a+=1.;}", "void main(){float a=T;for(int k=0;k<4;k++)a++;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("!float f(float x){if(x>0.)return 1.;else return 2.;}void main(){gl_FragColor=vec4(f(T));}", "float f(float x){return x>0.?1.:2.;}void main(){gl_FragColor=vec4(f(T));}"),
-        ("for(int k=0;k<100;k++){if(float(k)>2.5)break;a+=1.;}", "void main(){float a=T;for(int k=0;k<3;k++)a++;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("for(int k=0;k<100;k++){if(float(k)>=2.)break;a+=1.;}", "void main(){float a=T;for(int k=0;k<2;k++)a++;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("for(int k=0;k<100;k++){if(float(k)>2.)break;a+=1.;}", "void main(){float a=T;for(int k=0;k<3;k++)a++;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        // not the loop's first statement, not a plain break, not a constant bound, not ++: kept
-        ("for(int k=0;k<100;k++){if(float(k)>=-1.5)break;a+=1.;}", "void main(){float a=T;for(int k=0;k<100;k++){if(float(k)>=-1.5)break;a++;}gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("for(int k=0;k<100;k++){a+=1.;if(k>=5)break;}", "void main(){float a=T;for(int k=0;k<100;k++){a++;if(k>=5)break;}gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("for(int k=0;k<100;k++){if(k>=5){a=1.;break;}a+=1.;}", "void main(){float a=T;for(int k=0;k<100;k++){if(k>=5){a=1.;break;}a++;}gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("for(int k=0;k<100;k++){if(k==5)break;a+=1.;}", "void main(){float a=T;for(int k=0;k<100;k++){if(k==5)break;a++;}gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("for(int k=0;k<100;k+=2){if(k>=5)break;a+=1.;}", "void main(){float a=T;for(int k=0;k<100;k+=2){if(k>=5)break;a++;}gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        // a bound already lower: kept
-        ("for(int k=0;k<3;k++){if(k>=5)break;a+=1.;}", "void main(){float a=T;for(int k=0;k<3;k++)a++;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("!float g(float x,float y){return x+y;}void main(){gl_FragColor=vec4(g(T,-2.)+g(V.x,-2.));}", "float g(float x){return x+-2.;}void main(){gl_FragColor=vec4(g(T)+g(V.x));}"),
-        ("!float g(float x,float y){return x+y;}void main(){gl_FragColor=vec4(g(T,-2.)+g(V.x,-3.));}", "float g(float x,float y){return x+y;}void main(){gl_FragColor=vec4(g(T,-2.)+g(V.x,-3.));}"),
-        ("a=T*a;", "void main(){float a=T;a*=T;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("a=T+a;", "void main(){float a=T;a+=T;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("i=2*i;", "void main(){int i=int(T);i*=2;gl_FragColor=V+T+float(i)+float(T>1.);}"),
-        ("for(int k=0;k<5;k=k+1)a+=1.;", "void main(){float a=T;for(int k=0;k<5;k++)a++;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("a=1.-1.+a;", "void main(){gl_FragColor=V+T+float(int(T))+float(T>1.);}"),
-        ("a=a*3./3.;", "void main(){gl_FragColor=V+T+float(int(T))+float(T>1.);}"),
-        ("a=-a+a;", "void main(){float a=T;a+=-a;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("a=-(-a);", "void main(){float a=T;a=- -a;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("v=vec4(1.,2.,3.,4.)*vec4(2.);", "void main(){vec4 v=V;v=vec4(2.,4.,6.,8.);gl_FragColor=v+T+float(int(T))+float(T>1.);}"),
-        // no folding: division, unknown calls
-        ("v=vec4(1.,2.,3.,4.)/vec4(2.);", "void main(){vec4 v=V;v=vec4(1.,2.,3.,4.)/vec4(2.);gl_FragColor=v+T+float(int(T))+float(T>1.);}"),
-        ("a=pow(2.,3.);", "void main(){float a=T;a=pow(2.,3.);gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-        ("a=abs(a*0.);", "void main(){float a=T;a=0.;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
-    ]);
+    check(
+        &["dce", "simplify"],
+        &[
+            ("a=a+0.;", "void main(){gl_FragColor=V+T+float(int(T))+float(T>1.);}"),
+            ("a=0.+a;", "void main(){gl_FragColor=V+T+float(int(T))+float(T>1.);}"),
+            ("a=a-0.;", "void main(){gl_FragColor=V+T+float(int(T))+float(T>1.);}"),
+            ("a=0.-a;", "void main(){float a=T;a=-a;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
+            ("a=a*0.;", "void main(){float a=T;a=0.;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
+            ("v=v*0.;", "void main(){vec4 v=V;v*=0.;gl_FragColor=v+T+float(int(T))+float(T>1.);}"),
+            ("v=v+vec4(0.);", "void main(){gl_FragColor=V+T+float(int(T))+float(T>1.);}"),
+            ("a=a/1.;", "void main(){gl_FragColor=V+T+float(int(T))+float(T>1.);}"),
+            ("a=a*1.;", "void main(){gl_FragColor=V+T+float(int(T))+float(T>1.);}"),
+            ("v=vec4(1.,2.,3.,4.)+vec4(1.);", "void main(){vec4 v=V;v=vec4(2.,3.,4.,5.);gl_FragColor=v+T+float(int(T))+float(T>1.);}"),
+            ("v=vec4(1.,2.,3.,4.)*2.;", "void main(){vec4 v=V;v=vec4(2.,4.,6.,8.);gl_FragColor=v+T+float(int(T))+float(T>1.);}"),
+            (
+                "v=vec4(1.,2.,3.,4.)-vec4(1.,1.,1.,1.);",
+                "void main(){vec4 v=V;v=vec4(0.,1.,2.,3.);gl_FragColor=v+T+float(int(T))+float(T>1.);}",
+            ),
+            ("v.xy=vec4(1.,2.,3.,4.).zw;", "void main(){vec4 v=V;v.xy=vec2(3.,4.);gl_FragColor=v+T+float(int(T))+float(T>1.);}"),
+            ("v.x=vec4(1.,2.,3.,4.).y;", "void main(){vec4 v=V;v.x=2.;gl_FragColor=v+T+float(int(T))+float(T>1.);}"),
+            ("v.xy=vec4(5.).zw;", "void main(){vec4 v=V;v.xy=vec2(5.);gl_FragColor=v+T+float(int(T))+float(T>1.);}"),
+            ("v.y=v.yx.y;", "void main(){vec4 v=V;v.y=v.x;gl_FragColor=v+T+float(int(T))+float(T>1.);}"),
+            ("v.xy=v.wzyx.yx;", "void main(){vec4 v=V;v.xy=v.zw;gl_FragColor=v+T+float(int(T))+float(T>1.);}"),
+            ("v.yz=vec2(v.x,v.y);", "void main(){vec4 v=V;v.yz=v.xy;gl_FragColor=v+T+float(int(T))+float(T>1.);}"),
+            ("v.xy=vec2(v.z,v.x);", "void main(){vec4 v=V;v.xy=v.zx;gl_FragColor=v+T+float(int(T))+float(T>1.);}"),
+            ("v.yz=vec2(v.xyz);", "void main(){vec4 v=V;v.yz=v.xy;gl_FragColor=v+T+float(int(T))+float(T>1.);}"),
+            ("v=vec4(v);", "void main(){gl_FragColor=V+T+float(int(T))+float(T>1.);}"),
+            ("a=a+1.+2.;", "void main(){float a=T;a+=3.;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
+            ("a=a-1.-2.;", "void main(){float a=T;a-=3.;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
+            ("a=1.-a+1.;", "void main(){float a=T;a=2.-a;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
+            ("a=a*2.*3.;", "void main(){float a=T;a*=6.;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
+            ("a=a*2./4.;", "void main(){float a=T;a*=.5;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
+            ("a=a/2./5.;", "void main(){float a=T;a*=.1;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
+            ("a=2.*a*.5;", "void main(){gl_FragColor=V+T+float(int(T))+float(T>1.);}"),
+            ("a=a*3.*7.;", "void main(){float a=T;a*=21.;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
+            ("a=abs(-2.);", "void main(){float a=T;a=2.;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
+            ("a=min(1.,2.);", "void main(){float a=T;a=1.;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
+            ("a=max(1.,2.);", "void main(){float a=T;a=2.;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
+            ("a=floor(1.5);", "void main(){float a=T;a=1.;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
+            ("a=ceil(1.5);", "void main(){float a=T;a=2.;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
+            ("a=fract(1.5);", "void main(){float a=T;a=.5;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
+            ("a=sign(-3.);", "void main(){float a=T;a=-1.;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
+            ("a=clamp(5.,0.,1.);", "void main(){float a=T;a=1.;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
+            ("a=step(1.,2.);", "void main(){float a=T;a=1.;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
+            ("a=sin(0.);", "void main(){float a=T;a=sin(0.);gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
+            ("a=b?a:a;", "void main(){gl_FragColor=V+T+float(int(T))+float(T>1.);}"),
+            ("v=vec4(1.,1.,1.,1.);", "void main(){vec4 v=V;v=vec4(1.);gl_FragColor=v+T+float(int(T))+float(T>1.);}"),
+            ("a=a+a*0.;", "void main(){gl_FragColor=V+T+float(int(T))+float(T>1.);}"),
+            ("a=a;", "void main(){gl_FragColor=V+T+float(int(T))+float(T>1.);}"),
+            ("a=a+1.;", "void main(){float a=T;a++;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
+            ("a=a*a;", "void main(){float a=T;a*=a;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
+            ("a=a-T;", "void main(){float a=T;a-=T;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
+            ("a=T-a;", "void main(){float a=T;a=T-a;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
+            ("a=a/T;", "void main(){float a=T;a/=T;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
+            ("float c=T*2.;a=c;", "void main(){float a=T;a=T*2.;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
+            ("float c=1.;a=c+c;", "void main(){float a=T;a=2.;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
+            ("float c=T;c=c+1.;a=c;", "void main(){float a=T,c=T;c++;a=c;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
+            ("if(b){a=1.;return;}else{a=2.;}", "if(b){a=1.;return;}a=2.;"),
+            (
+                "for(int k=0;k<100;k++){if(k>=5)break;a+=1.;}",
+                "void main(){float a=T;for(int k=0;k<5;k++)a++;gl_FragColor=V+a+float(int(T))+float(T>1.);}",
+            ),
+            (
+                "for(int k=0;k<=9;k++){if(k>3)break;a+=1.;}",
+                "void main(){float a=T;for(int k=0;k<4;k++)a++;gl_FragColor=V+a+float(int(T))+float(T>1.);}",
+            ),
+            (
+                "!float f(float x){if(x>0.)return 1.;else return 2.;}void main(){gl_FragColor=vec4(f(T));}",
+                "float f(float x){return x>0.?1.:2.;}void main(){gl_FragColor=vec4(f(T));}",
+            ),
+            (
+                "for(int k=0;k<100;k++){if(float(k)>2.5)break;a+=1.;}",
+                "void main(){float a=T;for(int k=0;k<3;k++)a++;gl_FragColor=V+a+float(int(T))+float(T>1.);}",
+            ),
+            (
+                "for(int k=0;k<100;k++){if(float(k)>=2.)break;a+=1.;}",
+                "void main(){float a=T;for(int k=0;k<2;k++)a++;gl_FragColor=V+a+float(int(T))+float(T>1.);}",
+            ),
+            (
+                "for(int k=0;k<100;k++){if(float(k)>2.)break;a+=1.;}",
+                "void main(){float a=T;for(int k=0;k<3;k++)a++;gl_FragColor=V+a+float(int(T))+float(T>1.);}",
+            ),
+            // not the loop's first statement, not a plain break, not a constant bound, not ++: kept
+            (
+                "for(int k=0;k<100;k++){if(float(k)>=-1.5)break;a+=1.;}",
+                "void main(){float a=T;for(int k=0;k<100;k++){if(float(k)>=-1.5)break;a++;}gl_FragColor=V+a+float(int(T))+float(T>1.);}",
+            ),
+            (
+                "for(int k=0;k<100;k++){a+=1.;if(k>=5)break;}",
+                "void main(){float a=T;for(int k=0;k<100;k++){a++;if(k>=5)break;}gl_FragColor=V+a+float(int(T))+float(T>1.);}",
+            ),
+            (
+                "for(int k=0;k<100;k++){if(k>=5){a=1.;break;}a+=1.;}",
+                "void main(){float a=T;for(int k=0;k<100;k++){if(k>=5){a=1.;break;}a++;}gl_FragColor=V+a+float(int(T))+float(T>1.);}",
+            ),
+            (
+                "for(int k=0;k<100;k++){if(k==5)break;a+=1.;}",
+                "void main(){float a=T;for(int k=0;k<100;k++){if(k==5)break;a++;}gl_FragColor=V+a+float(int(T))+float(T>1.);}",
+            ),
+            (
+                "for(int k=0;k<100;k+=2){if(k>=5)break;a+=1.;}",
+                "void main(){float a=T;for(int k=0;k<100;k+=2){if(k>=5)break;a++;}gl_FragColor=V+a+float(int(T))+float(T>1.);}",
+            ),
+            // a bound already lower: kept
+            (
+                "for(int k=0;k<3;k++){if(k>=5)break;a+=1.;}",
+                "void main(){float a=T;for(int k=0;k<3;k++)a++;gl_FragColor=V+a+float(int(T))+float(T>1.);}",
+            ),
+            (
+                "!float g(float x,float y){return x+y;}void main(){gl_FragColor=vec4(g(T,-2.)+g(V.x,-2.));}",
+                "float g(float x){return x+-2.;}void main(){gl_FragColor=vec4(g(T)+g(V.x));}",
+            ),
+            (
+                "!float g(float x,float y){return x+y;}void main(){gl_FragColor=vec4(g(T,-2.)+g(V.x,-3.));}",
+                "float g(float x,float y){return x+y;}void main(){gl_FragColor=vec4(g(T,-2.)+g(V.x,-3.));}",
+            ),
+            ("a=T*a;", "void main(){float a=T;a*=T;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
+            ("a=T+a;", "void main(){float a=T;a+=T;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
+            ("i=2*i;", "void main(){int i=int(T);i*=2;gl_FragColor=V+T+float(i)+float(T>1.);}"),
+            ("for(int k=0;k<5;k=k+1)a+=1.;", "void main(){float a=T;for(int k=0;k<5;k++)a++;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
+            ("a=1.-1.+a;", "void main(){gl_FragColor=V+T+float(int(T))+float(T>1.);}"),
+            ("a=a*3./3.;", "void main(){gl_FragColor=V+T+float(int(T))+float(T>1.);}"),
+            ("a=-a+a;", "void main(){float a=T;a+=-a;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
+            ("a=-(-a);", "void main(){float a=T;a=- -a;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
+            ("v=vec4(1.,2.,3.,4.)*vec4(2.);", "void main(){vec4 v=V;v=vec4(2.,4.,6.,8.);gl_FragColor=v+T+float(int(T))+float(T>1.);}"),
+            // no folding: division, unknown calls
+            (
+                "v=vec4(1.,2.,3.,4.)/vec4(2.);",
+                "void main(){vec4 v=V;v=vec4(1.,2.,3.,4.)/vec4(2.);gl_FragColor=v+T+float(int(T))+float(T>1.);}",
+            ),
+            ("a=pow(2.,3.);", "void main(){float a=T;a=pow(2.,3.);gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
+            ("a=abs(a*0.);", "void main(){float a=T;a=0.;gl_FragColor=V+a+float(int(T))+float(T>1.);}"),
+        ],
+    );
     // ternary returns, unused and constant parameters, constant calls
     assert_eq!(
-        run(&["dce", "simplify"], "float f(float x){if(x>0.)return 1.;return 2.;}float g(float x,float y){return x+1.;}float h(float x){return x*2.;}void main(){gl_FragColor=vec4(f(T)+g(T,2.)+g(1.,2.)+h(3.));}"),
+        run(
+            &["dce", "simplify"],
+            "float f(float x){if(x>0.)return 1.;return 2.;}float g(float x,float y){return x+1.;}float h(float x){return x*2.;}void main(){gl_FragColor=vec4(f(T)+g(T,2.)+g(1.,2.)+h(3.));}"
+        ),
         "float f(float x){return x>0.?1.:2.;}float g(float x){return x+1.;}void main(){gl_FragColor=vec4(f(T)+g(T)+8.);}"
     );
 }
@@ -204,7 +264,10 @@ fn simplify() {
 fn inline() {
     // an expression function, an inout one, a statement function, an out parameter
     assert_eq!(
-        run(&["dce", "inline", "simplify"], "float f(float x){return x*x;}void s(inout float x){x+=1.;}float t(float x){float y=x*2.;return y+1.;}void o(out float x){x=T;}void main(){float a=T;s(a);float c;o(c);gl_FragColor=vec4(f(a)+t(a)+c);}"),
+        run(
+            &["dce", "inline", "simplify"],
+            "float f(float x){return x*x;}void s(inout float x){x+=1.;}float t(float x){float y=x*2.;return y+1.;}void o(out float x){x=T;}void main(){float a=T;s(a);float c;o(c);gl_FragColor=vec4(f(a)+t(a)+c);}"
+        ),
         "void main(){float a=T;a++;float c;c=T;gl_FragColor=vec4(a*a+(a*2.+1.)+c);}"
     );
 }
@@ -261,19 +324,51 @@ fn greedy_rewrites() {
         ("float-loops", "for(int k=0;k<5;k++)a+=float(k*i);", "-".into()),
         ("inline-locals", "float c=T*2.;v.x=c;v.y=c;", mv("v.x=T*2.;v.y=T*2.;")),
         ("inline-locals", "float c=sin(T);v.x=c;v.y=c;", mv("v.x=sin(T);v.y=sin(T);")),
-        ("inline-locals", "float c=T*2.;v.x=c;a=1.;v.y=c;", "void main(){float a=T;vec4 v=V;v.x=T*2.;a=1.;v.y=T*2.;gl_FragColor=v+a+float(int(T))+float(T>1.);}".into()),
+        (
+            "inline-locals",
+            "float c=T*2.;v.x=c;a=1.;v.y=c;",
+            "void main(){float a=T;vec4 v=V;v.x=T*2.;a=1.;v.y=T*2.;gl_FragColor=v+a+float(int(T))+float(T>1.);}".into(),
+        ),
         // reassigned, its operand reassigned, used in a loop, declared without a value: none
         ("inline-locals", "float c=T*2.;v.x=c;c=1.;v.y=c;", "-".into()),
         ("inline-locals", "float c=a;a=1.;v.x=c;v.y=c;", "-".into()),
         ("inline-locals", "float c=T*2.;for(int k=0;k<2;k++)v.x+=c;", "-".into()),
         ("inline-locals", "float c;c=T;v.x=c;v.y=c;", "-".into()),
-        ("inline-multi", "!float f(float x){return x*x;}void main(){gl_FragColor=vec4(f(T),f(V.x),0.,1.);}", "void main(){float _i1_x=T,_i2_x=V.x;gl_FragColor=vec4(_i1_x*_i1_x,_i2_x*_i2_x,0.,1.);}".into()),
-        ("inline-multi", "!void s(inout float x){x+=1.;}void main(){float a=T;s(a);s(a);gl_FragColor=vec4(a);}", "void main(){float a=T;a++;a++;gl_FragColor=vec4(a);}".into()),
-        ("inline-multi", "!float t(float x){float y=x*2.;return y+1.;}void main(){gl_FragColor=vec4(t(T)+t(V.x));}", "void main(){gl_FragColor=vec4(T*2.+2.+V.x*2.);}".into()),
-        ("inline-multi", "!void o(out float x){x=T;}void main(){float a,c;o(a);o(c);if(T>0.)o(a);gl_FragColor=vec4(a+c);}", "void main(){float a,c;a=T;c=T;if(T>0.)a=T;gl_FragColor=vec4(a+c);}".into()),
-        ("inline-multi", "!void s(inout float x){if(x>0.){x=1.;return;}x=2.;}void main(){float a=T,c=V.x;s(a);s(c);gl_FragColor=vec4(a+c);}", "void main(){float a=T,c=V.x;if(a>0.)a=1.;else a=2.;if(c>0.)c=1.;else c=2.;gl_FragColor=vec4(a+c);}".into()),
-        ("inline-multi", "!float f(float x){if(x>0.)return 1.;return 2.;}void main(){gl_FragColor=vec4(f(T)+f(V.x));}", "void main(){gl_FragColor=vec4((T>0.?1.:2.)+(V.x>0.?1.:2.));}".into()),
-        ("inline-multi", "!float f(float x){float y=x;y+=T;return y;}void main(){gl_FragColor=vec4(f(T)+f(V.x));}", "void main(){float _i1_y=T;_i1_y+=T;float _i2_y=V.x;_i2_y+=T;gl_FragColor=vec4(_i1_y+_i2_y);}".into()),
+        (
+            "inline-multi",
+            "!float f(float x){return x*x;}void main(){gl_FragColor=vec4(f(T),f(V.x),0.,1.);}",
+            "void main(){float _i1_x=T,_i2_x=V.x;gl_FragColor=vec4(_i1_x*_i1_x,_i2_x*_i2_x,0.,1.);}".into(),
+        ),
+        (
+            "inline-multi",
+            "!void s(inout float x){x+=1.;}void main(){float a=T;s(a);s(a);gl_FragColor=vec4(a);}",
+            "void main(){float a=T;a++;a++;gl_FragColor=vec4(a);}".into(),
+        ),
+        (
+            "inline-multi",
+            "!float t(float x){float y=x*2.;return y+1.;}void main(){gl_FragColor=vec4(t(T)+t(V.x));}",
+            "void main(){gl_FragColor=vec4(T*2.+2.+V.x*2.);}".into(),
+        ),
+        (
+            "inline-multi",
+            "!void o(out float x){x=T;}void main(){float a,c;o(a);o(c);if(T>0.)o(a);gl_FragColor=vec4(a+c);}",
+            "void main(){float a,c;a=T;c=T;if(T>0.)a=T;gl_FragColor=vec4(a+c);}".into(),
+        ),
+        (
+            "inline-multi",
+            "!void s(inout float x){if(x>0.){x=1.;return;}x=2.;}void main(){float a=T,c=V.x;s(a);s(c);gl_FragColor=vec4(a+c);}",
+            "void main(){float a=T,c=V.x;if(a>0.)a=1.;else a=2.;if(c>0.)c=1.;else c=2.;gl_FragColor=vec4(a+c);}".into(),
+        ),
+        (
+            "inline-multi",
+            "!float f(float x){if(x>0.)return 1.;return 2.;}void main(){gl_FragColor=vec4(f(T)+f(V.x));}",
+            "void main(){gl_FragColor=vec4((T>0.?1.:2.)+(V.x>0.?1.:2.));}".into(),
+        ),
+        (
+            "inline-multi",
+            "!float f(float x){float y=x;y+=T;return y;}void main(){gl_FragColor=vec4(f(T)+f(V.x));}",
+            "void main(){float _i1_y=T;_i1_y+=T;float _i2_y=V.x;_i2_y+=T;gl_FragColor=vec4(_i1_y+_i2_y);}".into(),
+        ),
         // an out parameter's call inside an expression: none
         ("inline-multi", "!float o(out float x){x=T;return 1.;}void main(){float a,c;c=o(a)+o(c);gl_FragColor=vec4(a+c);}", "-".into()),
         ("inline-multi", "!float o(out float x){x=T;return 1.;}void main(){float a,c;if(o(a)>0.)c=1.;gl_FragColor=vec4(a+c);}", "-".into()),

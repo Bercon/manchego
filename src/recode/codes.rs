@@ -1,7 +1,7 @@
 //! Brotli's prefix codes (RFC 7932, 3.2-3.5): the lengths of a code from its symbols' counts, the
 //! bits its description takes, and the description itself.
 
-use super::finest::{finest, skipped, Reach};
+use super::finest::{Reach, finest, skipped};
 use crate::search::optimizer::par_map;
 use std::collections::HashMap;
 
@@ -251,7 +251,8 @@ fn must(v: u8, last: &mut u8) -> u16 {
 fn cut(v: u8, n: usize, cost: &[u32; 18]) -> usize {
     let (symbol, extra) = if v == 0 { (17, 3) } else { (16, 2) };
     let one = cost[v as usize];
-    let (c, k) = (0..=(n - 3).min(2)).map(|k| (k as u32 * one + repeats(symbol, n - k) * (cost[symbol as usize] + extra), k)).min().unwrap();
+    let (c, k) =
+        (0..=(n - 3).min(2)).map(|k| (k as u32 * one + repeats(symbol, n - k) * (cost[symbol as usize] + extra), k)).min().unwrap();
     if c < n as u32 * one { k } else { n }
 }
 
@@ -519,7 +520,8 @@ impl Tables {
 
     /// Chooses the best codes for these counts (and alphabets), all at once: `code` knows them then.
     pub fn know<'a>(&mut self, all: impl Iterator<Item = (&'a [u32], usize)>) {
-        let mut new: Vec<(usize, Vec<u32>)> = all.map(|(real, alphabet)| (alphabet, real.to_vec())).filter(|key| !self.known.contains_key(key)).collect();
+        let mut new: Vec<(usize, Vec<u32>)> =
+            all.map(|(real, alphabet)| (alphabet, real.to_vec())).filter(|key| !self.known.contains_key(key)).collect();
         new.sort_unstable();
         new.dedup();
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get());

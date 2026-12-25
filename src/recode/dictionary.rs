@@ -2,7 +2,7 @@
 
 use super::Word;
 use brotli_decompressor::dictionary::{kBrotliDictionary, kBrotliDictionaryOffsetsByLength, kBrotliDictionarySizeBitsByLength};
-use brotli_decompressor::transform::{kNumTransforms, TransformDictionaryWord};
+use brotli_decompressor::transform::{TransformDictionaryWord, kNumTransforms};
 use std::sync::LazyLock;
 
 /// The bits of an index among the dictionary's words of a length (0: none of it).

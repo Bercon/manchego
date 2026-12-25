@@ -63,67 +63,169 @@ pub struct Literal {
 pub enum Node {
     // -- expressions
     /// Also the callee of a Call and the type of declarations.
-    Type { name: String, precision: &'static str },
-    Ident { name: String },
+    Type {
+        name: String,
+        precision: &'static str,
+    },
+    Ident {
+        name: String,
+    },
     Literal(Literal),
-    Unary { op: &'static str, expr: Id },
-    Binary { op: &'static str, left: Id, right: Id },
-    Ternary { cond: Id, a: Id, b: Id },
+    Unary {
+        op: &'static str,
+        expr: Id,
+    },
+    Binary {
+        op: &'static str,
+        left: Id,
+        right: Id,
+    },
+    Ternary {
+        cond: Id,
+        a: Id,
+        b: Id,
+    },
     /// callee: a Type node (function, builtin, constructor or struct constructor)
-    Call { callee: Id, args: Vec<Id> },
+    Call {
+        callee: Id,
+        args: Vec<Id>,
+    },
     /// Alternative expressions; options[0] is the active one. hidden: made by the packer (print
     /// choices), the pretty print shows only the active one.
     /// Also a statement: a statement ALTERNATIVE, its options Blocks (is_stmt_choice), printed
     /// inline without braces (the names an option declares are its own, and the code around it
     /// may not declare them).
-    Choice { options: Vec<Id>, hidden: bool },
-    Index { expr: Id, index: Id },
-    Member { expr: Id, name: String },
+    Choice {
+        options: Vec<Id>,
+        hidden: bool,
+    },
+    Index {
+        expr: Id,
+        index: Id,
+    },
+    Member {
+        expr: Id,
+        name: String,
+    },
     /// The comma operator `left, right` (an expression; a statement `a=1,b++;` is a comma Block).
-    Comma { left: Id, right: Id },
+    Comma {
+        left: Id,
+        right: Id,
+    },
     // -- statements (Assign and IncDec are expressions too: `a=b=c`, `sin(s+=.7)`, `x[i++]`)
     /// One declarator (statement or module scope). kind: "", "const", "uniform".
     /// gone: not printed, as all its uses print its value (search::inlines)
-    VarDecl { kind: &'static str, name: String, ty: Id, init: Option<Id>, section: Option<Section>, gone: bool },
-    Assign { lhs: Id, op: &'static str, rhs: Id },
+    VarDecl {
+        kind: &'static str,
+        name: String,
+        ty: Id,
+        init: Option<Id>,
+        section: Option<Section>,
+        gone: bool,
+    },
+    Assign {
+        lhs: Id,
+        op: &'static str,
+        rhs: Id,
+    },
     /// prefix: `++i` (the new value) rather than `i++`; a statement is always postfix.
-    IncDec { lhs: Id, op: &'static str, prefix: bool },
+    IncDec {
+        lhs: Id,
+        op: &'static str,
+        prefix: bool,
+    },
     /// An expression statement: a call, or any other expression with a side effect (`c?a=1:b++;`,
     /// a for update `i++,j++`).
-    CallStmt { call: Id },
-    Return { expr: Option<Id> },
+    CallStmt {
+        call: Id,
+    },
+    Return {
+        expr: Option<Id>,
+    },
     /// break / continue / discard
-    Keyword { word: &'static str },
+    Keyword {
+        word: &'static str,
+    },
     /// comma: a body of expression statements printed as one: if(c)a=1,b++;
-    Block { stmts: Vec<Id>, comma: bool },
+    Block {
+        stmts: Vec<Id>,
+        comma: bool,
+    },
     /// then: a Block; other: an If, a Block or None
-    If { cond: Id, then: Id, other: Option<Id> },
+    If {
+        cond: Id,
+        then: Id,
+        other: Option<Id>,
+    },
     /// init: nothing, one Assign / IncDec / CallStmt, or the VarDecls of one declaration
     /// (`for (float a = 0., b = 1.; ...)`: same type, printed with the type once)
-    For { init: Vec<Id>, cond: Option<Id>, update: Option<Id>, body: Id },
-    While { cond: Id, body: Id },
+    For {
+        init: Vec<Id>,
+        cond: Option<Id>,
+        update: Option<Id>,
+        body: Id,
+    },
+    While {
+        cond: Id,
+        body: Id,
+    },
     /// do body while (cond); body: a Block
-    DoWhile { body: Id, cond: Id },
+    DoWhile {
+        body: Id,
+        cond: Id,
+    },
     /// switch (expr) body; body: a Block whose statements include Case labels
-    Switch { expr: Id, body: Id },
+    Switch {
+        expr: Id,
+        body: Id,
+    },
     /// A label in a switch body: `case value:`, or `default:` (value None). WGSL: a clause's
     /// selectors are its labels, followed by its body (one Block).
-    Case { value: Option<Id> },
+    Case {
+        value: Option<Id>,
+    },
     /// WGSL `loop { body continuing { ... } }`; continuing: a Block, which may end in a BreakIf
-    Loop { body: Id, continuing: Option<Id> },
+    Loop {
+        body: Id,
+        continuing: Option<Id>,
+    },
     /// WGSL `break if cond;` (the last statement of a continuing block)
-    BreakIf { cond: Id },
+    BreakIf {
+        cond: Id,
+    },
     /// A shader annotation (`/*@REORDER*/`, `/*@AND*/`, `/*@END_REORDER*/`): boundary index of
     /// reorder group `group`. Prints nothing; the search state turns the groups into statement
     /// runs and takes the marks out.
-    Mark { group: u32, index: u32 },
+    Mark {
+        group: u32,
+        index: u32,
+    },
     // -- declarations
     /// qual: "", "in", "out", "inout", "const", "const in" (struct members: "")
-    Param { qual: &'static str, name: String, ty: Id },
-    Struct { name: String, members: Vec<Id>, section: Option<Section> },
+    Param {
+        qual: &'static str,
+        name: String,
+        ty: Id,
+    },
+    Struct {
+        name: String,
+        members: Vec<Id>,
+        section: Option<Section>,
+    },
     /// attrs: WGSL attributes (`@compute@workgroup_size(8,8)`), "" in GLSL
-    Function { ret: Id, name: String, params: Vec<Id>, body: Id, section: Option<Section>, attrs: &'static str },
-    Precision { precision: &'static str, ty: Id, section: Option<Section> },
+    Function {
+        ret: Id,
+        name: String,
+        params: Vec<Id>,
+        body: Id,
+        section: Option<Section>,
+        attrs: &'static str,
+    },
+    Precision {
+        precision: &'static str,
+        ty: Id,
+        section: Option<Section>,
+    },
 }
 
 /// The arena: the nodes in chunks that the copies of a module share until one of them writes. A
@@ -236,12 +338,10 @@ impl Module {
     /// text.
     pub fn name(&self, id: Id) -> Option<&str> {
         match self.node(id) {
-            Node::Type { name, .. } if self.lang == Lang::Wgsl && name.contains('<') => {
-                Some(match crate::wgsl::names::user_word(name) {
-                    Some((a, b)) => &name[a..b],
-                    None => name,
-                })
-            }
+            Node::Type { name, .. } if self.lang == Lang::Wgsl && name.contains('<') => Some(match crate::wgsl::names::user_word(name) {
+                Some((a, b)) => &name[a..b],
+                None => name,
+            }),
             Node::Type { name, .. }
             | Node::Ident { name }
             | Node::VarDecl { name, .. }
@@ -357,12 +457,8 @@ impl Module {
         m.info = self.info.clone();
         if !self.info.term_groups.is_empty() {
             // a group whose nodes the rewrites dropped is dropped
-            Arc::make_mut(&mut m.info).term_groups = self
-                .info
-                .term_groups
-                .iter()
-                .filter_map(|g| g.iter().map(|b| map.get(b).copied()).collect::<Option<Vec<Id>>>())
-                .collect();
+            Arc::make_mut(&mut m.info).term_groups =
+                self.info.term_groups.iter().filter_map(|g| g.iter().map(|b| map.get(b).copied()).collect::<Option<Vec<Id>>>()).collect();
         }
         m.lang = self.lang;
         m.cond_parens = self.cond_parens;

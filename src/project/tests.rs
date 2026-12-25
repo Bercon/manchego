@@ -1,6 +1,6 @@
 //! The project file's tests.
 
-use super::overrides::{uncomment, OPEN_MAPS};
+use super::overrides::{OPEN_MAPS, uncomment};
 use super::sources::{dollar_names, unused_token};
 use super::values::{eval, glsl_float, names_in, short_number};
 use super::*;
@@ -19,13 +19,24 @@ fn polish_auto_is_wide_from_100k_steps() {
 fn dollar_name_strings() {
     // a string of capitals is one name each, as the shaders declare them
     assert_eq!(dollar_names("u(`$A$B$x`[i]); s = '$q'; `$tmp_1$C`"), ["A", "B", "x", "tmp_1", "C"]);
-    let renamed = crate::page::rename_uniforms("`$A$B$x`[i]", &[("$A".into(), "c".into()), ("$B".into(), "a".into()), ("$x".into(), "b".into())]);
+    let renamed =
+        crate::page::rename_uniforms("`$A$B$x`[i]", &[("$A".into(), "c".into()), ("$B".into(), "a".into()), ("$x".into(), "b".into())]);
     assert_eq!(renamed, "`cab`[i]");
 }
 
 #[test]
 fn numbers() {
-    for (v, want) in [(0.0, "0.0"), (-0.0, "-0.0"), (1.0, "1.0"), (0.5, "0.5"), (1e-5, "1e-05"), (1.5e16, "1.5e+16"), (0.00012, "0.00012"), (123.25, "123.25"), (-2e3, "-2000.0")] {
+    for (v, want) in [
+        (0.0, "0.0"),
+        (-0.0, "-0.0"),
+        (1.0, "1.0"),
+        (0.5, "0.5"),
+        (1e-5, "1e-05"),
+        (1.5e16, "1.5e+16"),
+        (0.00012, "0.00012"),
+        (123.25, "123.25"),
+        (-2e3, "-2000.0"),
+    ] {
         assert_eq!(float_repr(v), want, "{v}");
     }
     for (t, want) in [("2.0", "2."), ("0.50", ".5"), ("0.0", "0."), ("1e3", "1e3"), ("7", "7")] {
@@ -106,8 +117,15 @@ fn parameters_file() {
     // one set of tokens: GLSL floats for the shaders, JavaScript numbers for the script
     assert_eq!(p.shader_tokens, vec![("P_W".to_string(), "12.".to_string()), ("P_X".to_string(), "1.".to_string())]);
     assert_eq!(p.js_tokens, vec![("P_W".to_string(), "12".to_string()), ("P_X".to_string(), "1".to_string())]);
-    let roles: Vec<String> = p.files().unwrap().into_iter().map(|(f, r)| format!("{}: {r}", f.file_name().unwrap().to_string_lossy())).collect();
-    assert_eq!(roles, ["manchego.yaml: project file", "parameters.yaml: parameters", "i.html: page markup", "i.js: script", "s.glsl: scene shader", "defs.glsl: constants"]);
+    let roles: Vec<String> =
+        p.files().unwrap().into_iter().map(|(f, r)| format!("{}: {r}", f.file_name().unwrap().to_string_lossy())).collect();
+    assert_eq!(
+        roles,
+        [
+            "manchego.yaml: project file", "parameters.yaml: parameters", "i.html: page markup", "i.js: script", "s.glsl: scene shader",
+            "defs.glsl: constants"
+        ]
+    );
     for key in ["constants", "tokens"] {
         let e = load("parameters", &format!("{BASE}{key}: {{P_W: 1}}\n")).unwrap_err();
         assert!(e.contains(&format!("unknown field `{key}`")), "{e}");
@@ -207,7 +225,11 @@ fn loads() {
         let key = &change[..change.find(':').unwrap() + 1];
         let base: String = if key == "js:" {
             BASE.lines().filter(|l| !l.starts_with("js:")).map(|l| format!("{l}\n")).collect()
-        } else if key == "shaders:" { BASE.lines().take(2).map(|l| format!("{l}\n")).collect() } else { BASE.into() };
+        } else if key == "shaders:" {
+            BASE.lines().take(2).map(|l| format!("{l}\n")).collect()
+        } else {
+            BASE.into()
+        };
         // the constants and tokens: in parameters.yaml
         let res = match ["constants:", "tokens:", "shader_tokens:", "js_tokens:"].contains(&key) {
             true => load_with(&format!("bad{k}"), &base, &format!("{change}\n")),
@@ -320,11 +342,16 @@ fn includes() {
     std::fs::create_dir_all(dir.join("lib")).unwrap();
     std::fs::write(dir.join("s.glsl"), "uniform float T;\n/*@INCLUDE \"lib/a.glsl\"*/\nvoid main(){}\n").unwrap();
     std::fs::write(dir.join("i.js"), "").unwrap();
-    std::fs::write(dir.join("lib/a.glsl"), "float a(){return b();}\n/*@DROP*/\n/*@INCLUDE \"gone.glsl\"*/\n/*@END_DROP*/\n/*@INCLUDE \"b.glsl\"*/").unwrap();
+    std::fs::write(
+        dir.join("lib/a.glsl"),
+        "float a(){return b();}\n/*@DROP*/\n/*@INCLUDE \"gone.glsl\"*/\n/*@END_DROP*/\n/*@INCLUDE \"b.glsl\"*/",
+    )
+    .unwrap();
     std::fs::write(dir.join("lib/b.glsl"), "float b(){return T;}").unwrap();
     let p = load("includes", BASE).unwrap();
     assert_eq!(p.sources().unwrap()[1].1, "uniform float T;\nfloat a(){return b();}\nfloat b(){return T;}\nvoid main(){}\n");
-    let roles: Vec<String> = p.files().unwrap().into_iter().map(|(f, r)| format!("{}: {r}", f.file_name().unwrap().to_string_lossy())).collect();
+    let roles: Vec<String> =
+        p.files().unwrap().into_iter().map(|(f, r)| format!("{}: {r}", f.file_name().unwrap().to_string_lossy())).collect();
     assert_eq!(roles[1..], ["i.html: page markup", "i.js: script", "s.glsl: scene shader", "a.glsl: scene shader", "b.glsl: scene shader"]);
     std::fs::write(dir.join("lib/b.glsl"), "/*@INCLUDE \"a.glsl\"*/").unwrap();
     assert!(p.sources().unwrap_err().contains("includes itself"));
@@ -374,7 +401,14 @@ fn overrides() {
 
 #[test]
 fn steps() {
-    for (text, want) in [("20000", Steps::Count(20000)), ("20k", Steps::Count(20000)), ("1.5M", Steps::Count(1_500_000)), ("0", Steps::Count(0)), ("inf", Steps::Inf), ("10_000", Steps::Count(10000))] {
+    for (text, want) in [
+        ("20000", Steps::Count(20000)),
+        ("20k", Steps::Count(20000)),
+        ("1.5M", Steps::Count(1_500_000)),
+        ("0", Steps::Count(0)),
+        ("inf", Steps::Inf),
+        ("10_000", Steps::Count(10000)),
+    ] {
         assert_eq!(Steps::parse(text).unwrap(), want, "{text}");
     }
     for bad in ["", "k", "-1", "1.5", "2x"] {

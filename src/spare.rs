@@ -83,7 +83,14 @@ pub fn put_in(page: &str, spans: &[PartSpan], lang: Lang, coding: &Coding, threa
     let bits = now.bits;
     let new = String::from_utf8(now.data).expect("ASCII put into text");
     // (the script's places are from the report's lexer, which only has to be good enough to look at)
-    same_page((page, spans), (&new, &to), lang).then_some(More { page: new, spans: to, coding: now.coding, bytes: kept.len(), before: first, bits })
+    same_page((page, spans), (&new, &to), lang).then_some(More {
+        page: new,
+        spans: to,
+        coding: now.coding,
+        bytes: kept.len(),
+        before: first,
+        bits,
+    })
 }
 
 /// Every place for a spare byte: in the shaders and the scripts, between two tokens and in the
@@ -166,8 +173,10 @@ fn same_page(a: (&str, &[PartSpan]), b: (&str, &[PartSpan]), lang: Lang) -> bool
 
 /// Whether two texts of a shader have the same tokens but for the zeros of their numbers.
 fn same_shader(a: &str, b: &str, lang: Lang) -> bool {
-    let bare = |t: &str| t.trim_start_matches('0').strip_suffix(".0").map_or_else(|| t.trim_start_matches('0').to_string(), |t| format!("{t}."));
-    let texts = |s: &str| tokens(s, lang).map(|t| t.into_iter().map(|(_, t, _)| if t.contains('.') { bare(&t) } else { t }).collect::<Vec<_>>());
+    let bare =
+        |t: &str| t.trim_start_matches('0').strip_suffix(".0").map_or_else(|| t.trim_start_matches('0').to_string(), |t| format!("{t}."));
+    let texts =
+        |s: &str| tokens(s, lang).map(|t| t.into_iter().map(|(_, t, _)| if t.contains('.') { bare(&t) } else { t }).collect::<Vec<_>>());
     a == b || texts(a).is_some_and(|x| Some(x) == texts(b))
 }
 
@@ -197,7 +206,16 @@ mod tests {
             assert!(same_page((&text, &spans), (&new, &to), Lang::Glsl), "{s:?} {new}");
         }
         // a script's strings, templates and expressions, a shader's tokens and the markup aren't
-        for (from, to) in [("x `", "x  `"), ("a b/", "a  b/"), ("float a", "floata"), ("*x", "*y"), ("vec2(a", "vec2(a a"), ("1.;vec2", "10.;vec2"), ("id=c", "id =c"), ("c=>", "c= >")] {
+        for (from, to) in [
+            ("x `", "x  `"),
+            ("a b/", "a  b/"),
+            ("float a", "floata"),
+            ("*x", "*y"),
+            ("vec2(a", "vec2(a a"),
+            ("1.;vec2", "10.;vec2"),
+            ("id=c", "id =c"),
+            ("c=>", "c= >"),
+        ] {
             let new = text.replacen(from, to, 1);
             assert_ne!(new, text);
             let at = new.find("void").unwrap();
@@ -208,7 +226,11 @@ mod tests {
     /// The bytes put in make the page's coding smaller, the same ones on any number of threads.
     #[test]
     fn spare_bytes_save_bits() {
-        let shaders: Vec<String> = (0..12).map(|k| SHADER.replace("a=.5", &format!("a={}.5", ["", "0", "1", "2"][k * 7 % 4])).replace("*3.", ["*3.", "*3.0", "* 3."][k % 3])).collect();
+        let shaders: Vec<String> = (0..12)
+            .map(|k| {
+                SHADER.replace("a=.5", &format!("a={}.5", ["", "0", "1", "2"][k * 7 % 4])).replace("*3.", ["*3.", "*3.0", "* 3."][k % 3])
+            })
+            .collect();
         let (text, spans) = page(&shaders.concat());
         let whole = Page::new(text.as_bytes());
         let coding = recode::improve(&whole, &[Coding::plain()], Effort { chains: 4, steps: 2_000 });

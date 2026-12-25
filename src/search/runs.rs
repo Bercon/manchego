@@ -2,7 +2,7 @@
 //! writes what another writes.
 
 use crate::glsl::ast::{Id, Lang, Module, Node};
-use crate::glsl::effects::{qual_last, Effects};
+use crate::glsl::effects::{Effects, qual_last};
 use crate::glsl::parse::BUILTIN_VARIABLES;
 use crate::glsl::resolve::{Resolver, Sym};
 use std::collections::{HashMap, HashSet};
@@ -268,13 +268,7 @@ pub fn independent_runs(m: &Module, r: &Resolver) -> Vec<(Id, usize, usize)> {
             }
         }
     }
-    let runs_ctx = Runs {
-        m,
-        sym_of,
-        pointer_syms,
-        funcs: fx.funcs.iter().cloned().collect(),
-        fx_funcs: fx.funcs.clone(),
-    };
+    let runs_ctx = Runs { m, sym_of, pointer_syms, funcs: fx.funcs.iter().cloned().collect(), fx_funcs: fx.funcs.clone() };
     // module variables, outputs and the builtin ones (gl_FragColor): what a function may read or
     // write
     let mutable: HashSet<Sym> = (0..r.module_syms.len())
@@ -331,12 +325,7 @@ pub fn independent_runs(m: &Module, r: &Resolver) -> Vec<(Id, usize, usize)> {
     };
 
     let mut runs = Vec::new();
-    fn scan(
-        m: &Module,
-        block: Id,
-        full_access: &dyn Fn(Id) -> Option<(HashSet<Sym>, HashSet<Sym>)>,
-        runs: &mut Vec<(Id, usize, usize)>,
-    ) {
+    fn scan(m: &Module, block: Id, full_access: &dyn Fn(Id) -> Option<(HashSet<Sym>, HashSet<Sym>)>, runs: &mut Vec<(Id, usize, usize)>) {
         let Node::Block { stmts, .. } = m.node(block) else { unreachable!() };
         let mut run_start = 0;
         let mut members: Vec<(HashSet<Sym>, HashSet<Sym>)> = Vec::new();

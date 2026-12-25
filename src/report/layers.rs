@@ -65,13 +65,18 @@ pub(super) fn heat_layers(report: &mut Report, heat: &crate::heat::Heat) {
 /// each byte's prediction.
 pub(super) fn trace_layers(report: &mut Report, t: &crate::heat::Trace) {
     let page = report.page.clone().into_bytes();
-    let bits = |f: &dyn Fn(usize) -> bool| -> f64 { t.steps.iter().enumerate().filter(|(i, _)| f(*i)).map(|(_, s)| f64::from(s.bits())).sum() };
+    let bits =
+        |f: &dyn Fn(usize) -> bool| -> f64 { t.steps.iter().enumerate().filter(|(i, _)| f(*i)).map(|(_, s)| f64::from(s.bits())).sum() };
     let guessed = |i: usize| t.steps[i].guesses[0].0 == page[i];
     let total = bits(&|_| true);
     report.add_layer(Layer {
         id: "heat".into(),
         title: "PPMd heat".into(),
-        description: format!("The bits PPMd spends on each byte: {:.0} B in all; the rest of the {} B is its two parameters and its end.", total / 8.0, t.data_bytes),
+        description: format!(
+            "The bits PPMd spends on each byte: {:.0} B in all; the rest of the {} B is its two parameters and its end.",
+            total / 8.0,
+            t.data_bytes
+        ),
         visible: false,
         data: LayerData::Bytes { unit: "bits".into(), values: t.steps.iter().map(|s| s.bits()).collect(), diverging: false },
     });
@@ -89,7 +94,12 @@ pub(super) fn trace_layers(report: &mut Report, t: &crate::heat::Trace) {
     report.add_layer(Layer {
         id: "guessed".into(),
         title: "Guessed right".into(),
-        description: format!("{n} of {} bytes ({:.0}%) were what the model found likeliest: {:.0} B in all.", page.len(), 100.0 * n as f64 / page.len().max(1) as f64, bits(&guessed) / 8.0),
+        description: format!(
+            "{n} of {} bytes ({:.0}%) were what the model found likeliest: {:.0} B in all.",
+            page.len(),
+            100.0 * n as f64 / page.len().max(1) as f64,
+            bits(&guessed) / 8.0
+        ),
         visible: false,
         data: LayerData::Spans { color: "#4fb3ff".into(), spans: runs },
     });
@@ -99,7 +109,12 @@ pub(super) fn trace_layers(report: &mut Report, t: &crate::heat::Trace) {
     report.add_layer(Layer {
         id: "new".into(),
         title: "New after its context".into(),
-        description: format!("{} bytes the model hadn't seen after the bytes before them: {:.0} B in all, {:.0} B of it to say so.", spans.len(), bits(&new) / 8.0, escape_bits / 8.0),
+        description: format!(
+            "{} bytes the model hadn't seen after the bytes before them: {:.0} B in all, {:.0} B of it to say so.",
+            spans.len(),
+            bits(&new) / 8.0,
+            escape_bits / 8.0
+        ),
         visible: false,
         data: LayerData::Spans { color: "#c792ea".into(), spans },
     });

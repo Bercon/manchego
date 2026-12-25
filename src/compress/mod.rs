@@ -9,9 +9,9 @@ mod bootstrap;
 mod encoder;
 mod pool;
 
-pub use bootstrap::{bootstrap_in_use, launcher, line_break_pair, plain_stream, set_bootstrap, Bootstrap, CMD_BUFFER};
-pub use encoder::{set_encoder, stream, stream_q, stream_with, Encoder, Mode, MODES};
-pub use pool::{alloc_stats, AllocStats};
+pub use bootstrap::{Bootstrap, CMD_BUFFER, bootstrap_in_use, launcher, line_break_pair, plain_stream, set_bootstrap};
+pub use encoder::{Encoder, MODES, Mode, set_encoder, stream, stream_q, stream_with};
+pub use pool::{AllocStats, alloc_stats};
 
 use crate::glsl::parse::Result;
 use crate::recode;
@@ -166,7 +166,10 @@ mod tests {
     fn bits_cost_is_the_bytes_cost_finer() {
         for p in pages() {
             assert_eq!(bits_cost(&p, &MODES).div_ceil(8), bytes_cost(&p, &MODES));
-            assert_eq!(bytes_cost(&p, &MODES), MODES.iter().map(|&m| cost_of_bits(stream_bits(&stream(&p, m, 0))).div_ceil(8)).min().unwrap());
+            assert_eq!(
+                bytes_cost(&p, &MODES),
+                MODES.iter().map(|&m| cost_of_bits(stream_bits(&stream(&p, m, 0))).div_ceil(8)).min().unwrap()
+            );
             let s = stream(&p, Mode::Generic, 0);
             let bits = stream_bits(&s);
             assert!(bits > (s.len() - 1) * 8 && bits <= s.len() * 8);

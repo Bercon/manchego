@@ -4,7 +4,10 @@
 use super::codes::MAX;
 use super::search::Matches;
 use super::state::{Lengths, Places, Trees, Use};
-use super::symbols::{command_symbol, copy_code, distance_alphabet, distance_context, distance_extra, insert_code, long_distance_symbol, turned, COPY, COPY_CODES, INSERT};
+use super::symbols::{
+    COPY, COPY_CODES, INSERT, command_symbol, copy_code, distance_alphabet, distance_context, distance_extra, insert_code,
+    long_distance_symbol, turned,
+};
 use super::tally::MARKS;
 use super::{Coding, Copy, Page, Word};
 
@@ -46,7 +49,11 @@ static COMMANDS: [[(u16, u16, u16); NEAR]; 24] = {
         let mut k = 0;
         while k < NEAR {
             let copy = COPY_CODES[k + 2] as usize;
-            out[insert][k] = (command_symbol(insert, copy, false) as u16, (INSERT[insert].1 + COPY[copy].1) as u16, command_symbol(insert, copy, true) as u16);
+            out[insert][k] = (
+                command_symbol(insert, copy, false) as u16,
+                (INSERT[insert].1 + COPY[copy].1) as u16,
+                command_symbol(insert, copy, true) as u16,
+            );
             k += 1;
         }
         insert += 1;
@@ -102,8 +109,10 @@ impl Costs {
         self.said.clear();
         self.unsaid.clear();
         for costs in &self.commands {
-            self.said.push(std::array::from_fn(|insert| Near(COMMANDS[insert].map(|(s, extra, _)| costs[s as usize] + u32::from(extra) * 16))));
-            self.unsaid.push(std::array::from_fn(|insert| Near(COMMANDS[insert].map(|(_, extra, s)| costs[s as usize] + u32::from(extra) * 16))));
+            self.said
+                .push(std::array::from_fn(|insert| Near(COMMANDS[insert].map(|(s, extra, _)| costs[s as usize] + u32::from(extra) * 16))));
+            self.unsaid
+                .push(std::array::from_fn(|insert| Near(COMMANDS[insert].map(|(_, extra, s)| costs[s as usize] + u32::from(extra) * 16))));
         }
         self.alphabet = distance_alphabet(c.postfix, c.direct);
         self.distances.clear();
@@ -145,7 +154,11 @@ impl Own {
             let (kind, t, s) = (u.kind as usize, u.tree as usize, u.symbol as usize);
             let n = trees[kind][t].counts[s];
             let left = n.saturating_sub(same.len() as u32);
-            let more = if left == 0 { self.fresh[kind][t].saturating_sub(u32::from(lengths[kind][t][s]) * 16) } else { ((n as f32 / left as f32).log2() * 16.0) as u32 };
+            let more = if left == 0 {
+                self.fresh[kind][t].saturating_sub(u32::from(lengths[kind][t][s]) * 16)
+            } else {
+                ((n as f32 / left as f32).log2() * 16.0) as u32
+            };
             if more > 0 {
                 self.more.push((u.kind, u.tree, u.symbol, more));
             }
@@ -295,7 +308,15 @@ impl Window {
     /// The cheapest way through a window of the page, with the last distances `ring` before it and
     /// the copy `after` it: its copies, added to `out`. The last distances are those of the
     /// cheapest way to each position, so it isn't always the best there is.
-    pub fn parse(&mut self, v: &View, window: std::ops::Range<usize>, ring: &[u32; 4], after: Option<&Copy>, offers: &mut impl Offers, out: &mut Vec<Copy>) {
+    pub fn parse(
+        &mut self,
+        v: &View,
+        window: std::ops::Range<usize>,
+        ring: &[u32; 4],
+        after: Option<&Copy>,
+        offers: &mut impl Offers,
+        out: &mut Vec<Copy>,
+    ) {
         let (c, places, costs) = (v.c, v.places, v.costs);
         let data = &v.page.data[..];
         let (start, end) = (window.start, window.end);
@@ -310,7 +331,9 @@ impl Window {
         let literals = &self.literals[..];
         let kind_at = |s: usize| c.command_blocks[places.command_block[start + s] as usize].1 as usize;
         // the distance symbols' costs of a copy at `k`
-        let distances_at = |k: usize| &costs.distances[c.distance_blocks[places.distance_block[start + k] as usize].1 as usize * costs.alphabet..][..costs.alphabet];
+        let distances_at = |k: usize| {
+            &costs.distances[c.distance_blocks[places.distance_block[start + k] as usize].1 as usize * costs.alphabet..][..costs.alphabet]
+        };
         // some to spare past the end, for the `NEAR` lengths at once
         self.cost.clear();
         self.cost.resize(n + 2 + NEAR, u32::MAX);
@@ -401,7 +424,13 @@ impl Window {
                             let copy = copy_code(l as u32);
                             let short = unsaid && copy < 16;
                             let to = if unsaid && !short { to.0[3] } else { 0 };
-                            (least + to + costs.commands[h.kind][command_symbol(insert, copy, short)] + (INSERT[insert].1 + COPY[copy].1) * 16, from | hit.distance)
+                            (
+                                least
+                                    + to
+                                    + costs.commands[h.kind][command_symbol(insert, copy, short)]
+                                    + (INSERT[insert].1 + COPY[copy].1) * 16,
+                                from | hit.distance,
+                            )
                         });
                     }
                 }
@@ -411,7 +440,9 @@ impl Window {
                 let mut best = (u32::MAX, 0);
                 for h in heads {
                     let insert = insert_code((k - h.at) as u32);
-                    let cost = (h.key + literals[k] as i32) as u32 + costs.commands[h.kind][command_symbol(insert, copy, false)] + (INSERT[insert].1 + COPY[copy].1) * 16;
+                    let cost = (h.key + literals[k] as i32) as u32
+                        + costs.commands[h.kind][command_symbol(insert, copy, false)]
+                        + (INSERT[insert].1 + COPY[copy].1) * 16;
                     if cost < best.0 {
                         best = (cost, (h.at as u32) << 16);
                     }
@@ -436,7 +467,8 @@ impl Window {
             for &(len, word) in words {
                 if len as usize <= most {
                     let said = word.len as usize - 2;
-                    let (by, from) = if said < NEAR { (via.cost.0[said], via.way.0[said]) } else { via_far(copy_code(u32::from(word.len))) };
+                    let (by, from) =
+                        if said < NEAR { (via.cost.0[said], via.way.0[said]) } else { via_far(copy_code(u32::from(word.len))) };
                     let by = by + distances[long_distance_symbol(p as u32 + 1 + word.id, c.postfix, c.direct).0].0[said.min(3)];
                     let to = k + len as usize;
                     if by < cost[to] {
@@ -532,5 +564,22 @@ fn recent_hits(data: &[u8], p: usize, ring: &[u32; 4]) -> u32 {
 fn recent(ring: &[u32; 4]) -> [u32; 16] {
     let (a, b) = (ring[0], ring[1]);
     let less = |d: u32, n: u32| d.saturating_sub(n);
-    [a, b, ring[2], ring[3], less(a, 1), a + 1, less(a, 2), a + 2, less(a, 3), a + 3, less(b, 1), b + 1, less(b, 2), b + 2, less(b, 3), b + 3]
+    [
+        a,
+        b,
+        ring[2],
+        ring[3],
+        less(a, 1),
+        a + 1,
+        less(a, 2),
+        a + 2,
+        less(a, 3),
+        a + 3,
+        less(b, 1),
+        b + 1,
+        less(b, 2),
+        b + 2,
+        less(b, 3),
+        b + 3,
+    ]
 }

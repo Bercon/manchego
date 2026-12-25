@@ -49,10 +49,8 @@ fn merge_one(m: &mut Module) -> bool {
             .collect();
         // WGSL: parameters are immutable
         let wgsl = m.lang == Lang::Wgsl;
-        let params: Vec<&Symbol> = local_syms
-            .iter()
-            .filter(|s| !wgsl && matches!(m.node(s.decl()), Node::Param { qual: "" | "in", .. }))
-            .collect();
+        let params: Vec<&Symbol> =
+            local_syms.iter().filter(|s| !wgsl && matches!(m.node(s.decl()), Node::Param { qual: "" | "in", .. })).collect();
         let decl_names: Vec<(usize, String)> = order
             .iter()
             .filter_map(|&n| match m.node(n) {

@@ -2,7 +2,7 @@
 //! the search keeping its meaning.
 
 use crate::glsl::minify;
-use crate::glsl::program::{parse_program, split_program, PrintMode};
+use crate::glsl::program::{PrintMode, parse_program, split_program};
 use crate::search::state::SearchState;
 
 /// The program part printed after the parse alone (round trip checked).
@@ -13,7 +13,8 @@ fn printed(scene: &str) -> String {
 
 /// The program part after every pass and a search state with its names applied (both checked).
 fn minified(scene: &str) -> String {
-    let sources = vec![("common".to_string(), "precision highp float;uniform float T;".to_string()), ("scene".to_string(), scene.to_string())];
+    let sources =
+        vec![("common".to_string(), "precision highp float;uniform float T;".to_string()), ("scene".to_string(), scene.to_string())];
     let mut m = minify::minify_tree(&sources, &["dce", "inline", "simplify", "reuse"], None, 1, false).unwrap();
     let code = split_program(&mut m, PrintMode::Checked, None).unwrap()[1].clone();
     let mut s = SearchState::new(m, true, true).unwrap();
@@ -46,7 +47,9 @@ fn switch() {
     let src = "out vec4 O;void main(){int i=int(T);float a=0.;switch(i){case 0:a=1.;break;case 1:case 2:a=2.;default:a+=3.;}O=vec4(a);}";
     assert_eq!(printed(src), src);
     // code after a break is dead only up to the next label; nested blocks stay
-    let out = minified("out vec4 O;void main(){int i=int(T);float a=0.;switch(i){case 0:a=1.;break;a=7.;case 1:{float b=T;a=b*b;}break;default:a+=3.;}O=vec4(a);}");
+    let out = minified(
+        "out vec4 O;void main(){int i=int(T);float a=0.;switch(i){case 0:a=1.;break;a=7.;case 1:{float b=T;a=b*b;}break;default:a+=3.;}O=vec4(a);}",
+    );
     assert!(!out.contains("7."), "dead code kept: {out}");
     for want in ["case 0:", "case 1:", "default:", "+=3."] {
         assert!(out.contains(want), "{want} lost: {out}");
@@ -75,7 +78,7 @@ fn arrays() {
     let src = "out vec4 O;const float W[3]=float[3](1.,2.,3.);float f(float a[3]){return a[1];}void main(){float b[2];b[0]=T;b[1]=W[2];vec2 c[]=vec2[](vec2(T),vec2(1));O=vec4(f(W),b[1],c[1].x,c.length());}";
     let out = printed(src);
     assert!(out.contains("float b[2]"), "{out}");
-    assert!(out.contains("vec2 c[2]=vec2[](") , "{out}");
+    assert!(out.contains("vec2 c[2]=vec2[]("), "{out}");
     assert!(out.contains("f(float[3]a)"), "{out}");
     assert!(out.contains("c.length()"), "{out}");
     // `float[2] a` is `float a[2]`
@@ -114,4 +117,3 @@ fn preprocessor() {
     assert!(out.contains("(T+1.)*(T+1.)"), "{out}");
     assert!(out.contains(",4,0,1)"), "{out}");
 }
-

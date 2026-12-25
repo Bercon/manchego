@@ -49,7 +49,8 @@ fn fixed_script_names_stay_until_released() {
 
 #[test]
 fn script_local_name_moves_group_and_stay_legal() {
-    let m = parse_program(&[("common", ""), ("scene", "precision highp float;uniform float time;void main(){gl_FragColor=vec4(time);}")]).unwrap();
+    let m = parse_program(&[("common", ""), ("scene", "precision highp float;uniform float time;void main(){gl_FragColor=vec4(time);}")])
+        .unwrap();
     let mut s = SearchState::new(m, true, false).unwrap();
     // f's and g's parameters print alike: clone partners
     let js = "function f(x,y){return x*y+x}function g(p,q){return p*q+p}let keep=f(1,2)+g(3,4);function h(a){let b=a*2;return b}h(keep)";
@@ -181,7 +182,13 @@ fn randomize_changes_only_the_chosen_groups() {
         let mut s = base.clone();
         assert!(s.randomize(&mut crate::rng::Rng::new(seed), &vec![true; n]) > 0);
         for p in s.differences(&base) {
-            assert!(matches!(p, crate::search::state::Part::Node(_) | crate::search::state::Part::Terms(_) | crate::search::state::Part::Page(_)), "{p:?}");
+            assert!(
+                matches!(
+                    p,
+                    crate::search::state::Part::Node(_) | crate::search::state::Part::Terms(_) | crate::search::state::Part::Page(_)
+                ),
+                "{p:?}"
+            );
         }
         changed |= !s.differences(&base).is_empty();
     }
@@ -249,7 +256,12 @@ fn shader_reorder_marks_are_forced_groups() {
 /// The program printed with every combination of its statement alternatives (the author's;
 /// with `hidden` the build's too).
 fn alternative_prints_with(s: &SearchState, check: &dyn Fn(&Module) -> String, hidden: bool) -> Vec<String> {
-    let stmt_choices: Vec<Id> = s.a.choices.iter().copied().filter(|&c| crate::glsl::ast::is_stmt_choice(&s.module, c) && (hidden || !is_hidden(&s.module, c))).collect();
+    let stmt_choices: Vec<Id> =
+        s.a.choices
+            .iter()
+            .copied()
+            .filter(|&c| crate::glsl::ast::is_stmt_choice(&s.module, c) && (hidden || !is_hidden(&s.module, c)))
+            .collect();
     let mut out = Vec::new();
     let mut t = s.clone();
     for combo in 0..1usize << stmt_choices.len() {
@@ -304,7 +316,13 @@ fn randomize_reaches_statement_and_declaration_alternatives() {
     use crate::glsl::program::parse_program_lang;
     let m = parse_program_lang(Lang::Wgsl, &[("common", ""), ("pass", WGSL_ALTERNATIVES)], "Q").unwrap();
     let base = SearchState::new(m, true, true).unwrap();
-    let stmt_choices: Vec<Id> = base.a.choices.iter().copied().filter(|&c| crate::glsl::ast::is_stmt_choice(&base.module, c) && !is_hidden(&base.module, c)).collect();
+    let stmt_choices: Vec<Id> = base
+        .a
+        .choices
+        .iter()
+        .copied()
+        .filter(|&c| crate::glsl::ast::is_stmt_choice(&base.module, c) && !is_hidden(&base.module, c))
+        .collect();
     assert_eq!(stmt_choices.len(), 2);
     let first = |s: &SearchState, c: Id| match s.module.node(c) {
         Node::Choice { options, .. } => options[0],
@@ -324,10 +342,14 @@ fn randomize_reaches_statement_and_declaration_alternatives() {
 #[test]
 fn wgsl_statement_and_declaration_alternatives() {
     use crate::glsl::ast::Lang;
-    use crate::glsl::minify::{minify_program, Program};
+    use crate::glsl::minify::{Program, minify_program};
     let program = Program { lang: Lang::Wgsl, substituted_letters: "Q".into(), script_names: vec![] };
     let sources = vec![("common".to_string(), String::new()), ("pass".to_string(), WGSL_ALTERNATIVES.to_string())];
-    for (k, passes) in [&[][..], &["dce", "inline", "simplify", "inline-multi", "inline-locals", "reuse"][..], &["dce", "inline", "simplify"][..]].into_iter().enumerate() {
+    for (k, passes) in
+        [&[][..], &["dce", "inline", "simplify", "inline-multi", "inline-locals", "reuse"][..], &["dce", "inline", "simplify"][..]]
+            .into_iter()
+            .enumerate()
+    {
         let mut m = minify_program(&program, &sources, passes, None, 1, false).unwrap();
         if k == 2 {
             // the greedy passes' every candidate (they run only with a cost)
@@ -361,10 +383,14 @@ fn glsl_es3_swaps_bitwise_operators_and_loop_conditions() {
         let mut m = parse_program(&[("common", ""), ("scene", src)]).unwrap();
         m.glsl_es3 = es3;
         let s = SearchState::new(m, true, false).unwrap();
-        let mut v: Vec<&'static str> = s.a.operands.iter().map(|&n| match s.module.node(n) {
-            Node::Binary { op, .. } => *op,
-            _ => unreachable!(),
-        }).collect();
+        let mut v: Vec<&'static str> =
+            s.a.operands
+                .iter()
+                .map(|&n| match s.module.node(n) {
+                    Node::Binary { op, .. } => *op,
+                    _ => unreachable!(),
+                })
+                .collect();
         v.sort();
         v
     };
@@ -411,7 +437,12 @@ fn w(x:f32)->f32{if(x<1.){return f(x,x);}return x;}
     // f, g and w (a pure function's call): three choices; n's values are abstract, s writes
     assert_eq!(prints.len(), 8, "{prints:#?}");
     let all = prints.iter().find(|p| p.matches("select(").count() == 3).unwrap();
-    assert!(all.contains("return select(y,x*2.,x<y);") && all.contains("return select(x,h,x<1.);") && all.contains("return select(x,f(x,x),x<1.);"), "{all}");
+    assert!(
+        all.contains("return select(y,x*2.,x<y);")
+            && all.contains("return select(x,h,x<1.);")
+            && all.contains("return select(x,f(x,x),x<1.);"),
+        "{all}"
+    );
     assert!(!all.contains("select(2.") && !all.contains("select(2.*x"), "{all}");
     assert!(prints.iter().any(|p| !p.contains("select(")));
     // every print parses again
@@ -443,7 +474,7 @@ void main() {
  gl_FragColor = d + d.x; /*@END_ALTERNATIVE*/
 }
 ";
-    use crate::glsl::minify::{minify_program, Program};
+    use crate::glsl::minify::{Program, minify_program};
     let program = Program { lang: crate::glsl::ast::Lang::Glsl, substituted_letters: String::new(), script_names: vec![] };
     let sources = vec![("common".to_string(), String::new()), ("scene".to_string(), src.to_string())];
     let all = &crate::glsl::minify::PASSES[..];
@@ -461,7 +492,7 @@ void main() {
 #[test]
 fn statement_alternatives_inside_a_block() {
     use crate::glsl::ast::Lang;
-    use crate::glsl::minify::{minify_program, Program};
+    use crate::glsl::minify::{Program, minify_program};
     // one statement each, alike but for the value: an expression alternative
     let src = "var<private> h:f32;@compute @workgroup_size(1) fn c(){
  /*@ALTERNATIVE*/
@@ -476,11 +507,14 @@ fn statement_alternatives_inside_a_block() {
  h -= 1.;
 }
 ";
-    let src = src.replace(" h -= 1.;", " h -= max(h,
+    let src = src.replace(
+        " h -= 1.;",
+        " h -= max(h,
  /*@ALTERNATIVE*/
  1., /*@OR*/
  1.5, /*@END_ALTERNATIVE*/
- h);");
+ h);",
+    );
     let program = Program { lang: Lang::Wgsl, substituted_letters: "Q".into(), script_names: vec![] };
     let sources = vec![("common".to_string(), String::new()), ("pass".to_string(), src)];
     let m = minify_program(&program, &sources, &[], None, 1, false).unwrap();
@@ -506,43 +540,53 @@ fn statement_alternative_errors() {
     let err = |src: &str| parse_program_lang(Lang::Wgsl, &[("common", ""), ("pass", src)], "Q").unwrap_err();
     let entry = "@compute @workgroup_size(1) fn c(){}";
     // functions with different headers
-    let e = err(&format!("/*@ALTERNATIVE*/
+    let e = err(&format!(
+        "/*@ALTERNATIVE*/
 fn f(a:f32)->f32{{return a;}}
 /*@OR*/
 fn f(b:f32)->f32{{return b;}}
 /*@END_ALTERNATIVE*/
-{entry}"));
+{entry}"
+    ));
     assert!(e.contains("same header"), "{e}");
     // the code after an option declaring its name again
-    let e = err(&format!("fn f(a:f32)->f32{{var x=a;
+    let e = err(&format!(
+        "fn f(a:f32)->f32{{var x=a;
 /*@ALTERNATIVE*/
 var y=x;x+=y; /*@OR*/
 x*=2.; /*@END_ALTERNATIVE*/
 var y=x;return y;}}
-{entry}"));
+{entry}"
+    ));
     assert!(e.contains("prints without braces"), "{e}");
     // an option's declaration clashing with the code around it
-    let e = err(&format!("fn f(a:f32)->f32{{var x=a;
+    let e = err(&format!(
+        "fn f(a:f32)->f32{{var x=a;
 /*@ALTERNATIVE*/
 return x; /*@OR*/
 var x=2.;return x; /*@END_ALTERNATIVE*/
 }}
-{entry}"));
+{entry}"
+    ));
     assert!(e.contains("prints without braces"), "{e}");
     // an alternative between declarations of something else than functions
-    let e = err(&format!("/*@ALTERNATIVE*/
+    let e = err(&format!(
+        "/*@ALTERNATIVE*/
 const k = 1.; /*@OR*/
 const k = 2.; /*@END_ALTERNATIVE*/
-{entry}"));
+{entry}"
+    ));
     assert!(e.contains("whole functions"), "{e}");
     // an alternative of expressions with a comment inside
-    let e = err(&format!("fn f(a:f32)->f32{{return a +
+    let e = err(&format!(
+        "fn f(a:f32)->f32{{return a +
 /*@ALTERNATIVE*/
 1. /*@OR*/
 2. // two
 /*@END_ALTERNATIVE*/
 ;}}
-{entry}"));
+{entry}"
+    ));
     assert!(e.contains("without comments"), "{e}");
 }
 
@@ -603,11 +647,17 @@ fn letter_moves_rename_everywhere_and_keep_fixed_names() {
     let w = 22;
     assert!(!swaps.is_empty() && swaps.iter().all(|&(p, q)| p != w && q != w), "{swaps:?}");
     // the used `a` to the unused `Z`: every `a` becomes `Z`
-    assert_eq!(before, "precision highp float;uniform float a;float w(float b){return sin(b*a);}void main(){float a=w(1.);gl_FragColor=vec4(a,w(a),0,1);}");
+    assert_eq!(
+        before,
+        "precision highp float;uniform float a;float w(float b){return sin(b*a);}void main(){float a=w(1.);gl_FragColor=vec4(a,w(a),0,1);}"
+    );
     s.swap_letters(0, 51);
     s.verify().unwrap();
     let after = print_decls(&s.module, &s.module.decls);
-    assert_eq!(after, "precision highp float;uniform float Z;float w(float b){return sin(b*Z);}void main(){float Z=w(1.);gl_FragColor=vec4(Z,w(Z),0,1);}");
+    assert_eq!(
+        after,
+        "precision highp float;uniform float Z;float w(float b){return sin(b*Z);}void main(){float Z=w(1.);gl_FragColor=vec4(Z,w(Z),0,1);}"
+    );
     // back
     s.swap_letters(0, 51);
     s.apply_names();

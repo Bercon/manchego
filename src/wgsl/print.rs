@@ -3,9 +3,9 @@
 //! `&&` with `||`, `&` with `|`, shifts with arithmetic, relational operators with each other)
 //! and pretty (one statement per line, indented). Both are checked by reparsing.
 
-use crate::glsl::ast::{is_stmt_choice, module_eq, Id, Module, Node, Section};
+use crate::glsl::ast::{Id, Module, Node, Section, is_stmt_choice, module_eq};
 use crate::glsl::parse::Result;
-use crate::glsl::print::{difference, format_literal, sub_module, Tokens};
+use crate::glsl::print::{Tokens, difference, format_literal, sub_module};
 use crate::wgsl::parse::parse;
 
 const PRIMARY: u8 = 100;

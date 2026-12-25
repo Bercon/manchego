@@ -95,8 +95,10 @@ impl<'a> Costs<'a> {
         for l in &r.links {
             let d = &r.docs[l.doc];
             let lo = d.tokens.partition_point(|t| t.1 <= l.at.0);
-            let toks: Vec<usize> =
-                (lo..d.tokens.len()).take_while(|&t| d.tokens[t].0 < l.at.1).filter(|&t| !matches!(d.tokens[t].2, Kind::Ws | Kind::Comment)).collect();
+            let toks: Vec<usize> = (lo..d.tokens.len())
+                .take_while(|&t| d.tokens[t].0 < l.at.1)
+                .filter(|&t| !matches!(d.tokens[t].2, Kind::Ws | Kind::Comment))
+                .collect();
             if !toks.is_empty() {
                 let share = costs.bits(l.page.0, l.page.1) / toks.len() as f64;
                 for t in toks {
@@ -159,7 +161,16 @@ impl<'a> Costs<'a> {
             let text = &r.page[t.start..t.end];
             let original = originals.get(&t.start).map_or("", |s| &s[..]);
             let n = *index.entry((text, original)).or_insert_with(|| {
-                groups.push(Name { text, original: original.to_string(), kind: t.kind, count: 0, bits: 0.0, bytes: 0, literal: 0, sources: Vec::new() });
+                groups.push(Name {
+                    text,
+                    original: original.to_string(),
+                    kind: t.kind,
+                    count: 0,
+                    bits: 0.0,
+                    bytes: 0,
+                    literal: 0,
+                    sources: Vec::new(),
+                });
                 groups.len() - 1
             });
             let g = &mut groups[n];
@@ -263,7 +274,15 @@ fn heat_md(costs: &Costs, names: &[Name]) -> String {
             let of: Vec<_> = steps.iter().filter(|s| s.found == n).collect();
             let b: f64 = of.iter().map(|s| f64::from(s.bits())).sum();
             if !of.is_empty() {
-                writeln!(md, "| {n} | {} | {} | {:.0} | {:.2} |", of.len(), of.iter().filter(|s| s.escapes > 0).count(), b / 8.0, b / of.len() as f64).unwrap();
+                writeln!(
+                    md,
+                    "| {n} | {} | {} | {:.0} | {:.2} |",
+                    of.len(),
+                    of.iter().filter(|s| s.escapes > 0).count(),
+                    b / 8.0,
+                    b / of.len() as f64
+                )
+                .unwrap();
             }
         }
     }
@@ -318,9 +337,5 @@ fn cell(s: &str) -> String {
 /// A markdown table cell, at most `n` characters, on one line.
 fn clip(s: &str, n: usize) -> String {
     let one: String = s.replace('\n', "⏎").replace('|', "\\|").replace('`', "'");
-    if one.chars().count() <= n {
-        one
-    } else {
-        one.chars().take(n).collect::<String>() + "…"
-    }
+    if one.chars().count() <= n { one } else { one.chars().take(n).collect::<String>() + "…" }
 }

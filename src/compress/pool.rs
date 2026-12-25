@@ -42,7 +42,7 @@ thread_local! {
 impl<T: Clone + Default + 'static> brotli::Allocator<T> for Pool {
     type AllocatedMemory = PoolMem<T>;
     fn alloc_cell(&mut self, len: usize) -> PoolMem<T> {
-        use brotli::enc::manchego::{handed_filled, want, Want};
+        use brotli::enc::manchego::{Want, handed_filled, want};
         if len == 0 {
             return PoolMem::default();
         }

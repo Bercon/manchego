@@ -171,9 +171,10 @@ fn float_loop_candidates(m: &Module) -> Vec<(Id, usize, Id, Vec<PlanStep>)> {
             if let Node::For { init, .. } = m.node(n)
                 && let [i] = init[..]
                 && let Some(&s) = sym_of.get(&i)
-                    && let Some(plan) = float_loop_plan(m, f, n, &r.locals[s]) {
-                        out.push((f, k, n, plan));
-                    }
+                && let Some(plan) = float_loop_plan(m, f, n, &r.locals[s])
+            {
+                out.push((f, k, n, plan));
+            }
         }
     }
     out

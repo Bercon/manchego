@@ -3,7 +3,7 @@
 
 use super::Project;
 use crate::glsl::parse::Result;
-use crate::page::{resolve_blocks, PageSources};
+use crate::page::{PageSources, resolve_blocks};
 use std::path::{Path, PathBuf};
 
 /// A text file with universal newlines (CRLF and CR become LF).
@@ -127,7 +127,9 @@ impl Project {
                     continue;
                 }
                 if src.js_named.iter().any(|(f, _)| f == from) {
-                    return Err(format!("names: '{from}' -> '{to}' in the project file, and /*@NAME*/ in the script: pick it in one place"));
+                    return Err(format!(
+                        "names: '{from}' -> '{to}' in the project file, and /*@NAME*/ in the script: pick it in one place"
+                    ));
                 }
                 src.js_named.push((from.clone(), to.clone()));
                 src.js_kept.push(to.clone());

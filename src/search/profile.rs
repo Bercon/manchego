@@ -29,8 +29,10 @@ pub enum Step {
     Refine,
 }
 
-const NAMES: [&str; 10] =
-    ["clone the parent", "mutate", "apply names", "print the shaders", "assemble the page", "page bytes and key", "cache lookup", "Brotli", "carry the coding", "change the coding"];
+const NAMES: [&str; 10] = [
+    "clone the parent", "mutate", "apply names", "print the shaders", "assemble the page", "page bytes and key", "cache lookup", "Brotli",
+    "carry the coding", "change the coding",
+];
 
 static NANOS: [AtomicU64; NAMES.len()] = [const { AtomicU64::new(0) }; NAMES.len()];
 static CALLS: [AtomicU64; NAMES.len()] = [const { AtomicU64::new(0) }; NAMES.len()];
@@ -63,7 +65,10 @@ pub fn report(candidates: u64) -> Vec<String> {
         return Vec::new();
     }
     let total: u64 = NANOS.iter().map(|n| n.load(Ordering::Relaxed)).sum();
-    let mut out = vec![format!("Cost profile ({candidates} candidates; ms summed over the threads):"), format!("  {:<20} {:>9} {:>9} {:>11} {:>6}", "step", "calls", "ms/call", "ms/candid.", "share")];
+    let mut out = vec![
+        format!("Cost profile ({candidates} candidates; ms summed over the threads):"),
+        format!("  {:<20} {:>9} {:>9} {:>11} {:>6}", "step", "calls", "ms/call", "ms/candid.", "share"),
+    ];
     let zip = crate::compress::bootstrap_in_use() == crate::compress::Bootstrap::Zip;
     for (k, name) in NAMES.iter().enumerate() {
         let name = if zip && *name == "Brotli" { "PPMd" } else { name };

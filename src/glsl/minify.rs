@@ -9,10 +9,10 @@
 //! The greedy passes cost every candidate of a round at once (threads) and keep the best.
 
 use crate::compress;
-use crate::glsl::ast::{node_repr, Id, Lang, Module, Node};
+use crate::glsl::ast::{Id, Lang, Module, Node, node_repr};
 use crate::glsl::effects::walk;
 use crate::glsl::parse::Result;
-use crate::glsl::program::{parse_program_lang, split_program, PrintMode};
+use crate::glsl::program::{PrintMode, parse_program_lang, split_program};
 use crate::glsl::{dce, inline, reuse, simplify};
 use crate::page::{Aliases, PageSources, PageTemplate};
 use crate::search::optimizer::par_map;

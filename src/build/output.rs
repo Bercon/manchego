@@ -1,16 +1,16 @@
 //! The build's outputs from the found state: the pages, the packed entry and the report.
 
-use super::{finish, Options, Output, Prepared, Searched};
+use super::{Options, Output, Prepared, Searched, finish};
 use crate::compress;
 use crate::glsl::ast::Lang;
 use crate::glsl::minify::minify_program;
 use crate::glsl::parse::Result;
 use crate::glsl::program::PrintMode;
-use crate::page::{self, alias_key, alias_loop, best_aliases, build_page, build_page_with, AliasMode, Aliases, JsNames};
+use crate::page::{self, AliasMode, Aliases, JsNames, alias_key, alias_loop, best_aliases, build_page, build_page_with};
 use crate::plot::search_plot;
 use crate::project::Project;
 use crate::report::bootstrap::bootstrap_info;
-use crate::report::intro::{intro_report, shader_spans, Intro, Packed as PackedPage, SourceFile};
+use crate::report::intro::{Intro, Packed as PackedPage, SourceFile, intro_report, shader_spans};
 use crate::report::{ProjectInfo, Report, StatItem};
 use crate::search::state::SearchState;
 use std::path::Path;
@@ -120,14 +120,33 @@ pub(super) fn finish_build(project: &Project, o: &Options, p: Prepared, searched
         let (first, last) = (s.history[0], *s.history.last().unwrap());
         let title = format!(
             "Size search (queue {}, seed {}): {} -> {} bytes in {} steps, {:.0} s",
-            o.search.queue_length, s.walk.unwrap_or(o.search.seed), first.1, last.1, last.0, s.seconds
+            o.search.queue_length,
+            s.walk.unwrap_or(o.search.seed),
+            first.1,
+            last.1,
+            last.0,
+            s.seconds
         );
         // the search's sizes are the .cmd's (output.server's), with or without a bootstrap
         let label = if project.bootstrap { format!("{}.cmd", project.name) } else { format!("{}.cmd (as costed)", project.name) };
         search_plot(&s.history, s.polished, packed.cmd.len(), &label, &title)
     });
     let Packed { entry, entry_ext, safe_cmd, .. } = packed;
-    Ok(Output { templated, data, page: compress::page_bytes(&page), debug_page, ref_debug_page, entry, entry_ext, safe_cmd, plot, history_csv: csv, report, report_page, coverage })
+    Ok(Output {
+        templated,
+        data,
+        page: compress::page_bytes(&page),
+        debug_page,
+        ref_debug_page,
+        entry,
+        entry_ext,
+        safe_cmd,
+        plot,
+        history_csv: csv,
+        report,
+        report_page,
+        coverage,
+    })
 }
 
 /// The page packed: the entry and what the report says of it.
@@ -143,7 +162,13 @@ struct Packed {
 }
 
 /// The entry: the .cmd files, or the plain .html.br.
-fn pack(project: &Project, page: &str, coding: Option<&crate::recode::Coding>, effort: crate::recode::Effort, report: &mut Vec<String>) -> Result<Packed> {
+fn pack(
+    project: &Project,
+    page: &str,
+    coding: Option<&crate::recode::Coding>,
+    effort: crate::recode::Effort,
+    report: &mut Vec<String>,
+) -> Result<Packed> {
     let (bootstrapped, server) = (project.bootstrap, project.server);
     let zip = server == compress::Bootstrap::Zip;
     // the page's Brotli stream: a ZIP has none, but for the backup beside it
@@ -154,7 +179,10 @@ fn pack(project: &Project, page: &str, coding: Option<&crate::recode::Coding>, e
     };
     let (cmd, header) = if zip { crate::zip::cmd(&compress::page_bytes(page))? } else { server.write(&stream)? };
     if zip && header != crate::zip::HEADER {
-        report.push(format!("ZIP: a {header}-byte header instead of {}, as the page or its CRC doesn't suit the short one", crate::zip::HEADER));
+        report.push(format!(
+            "ZIP: a {header}-byte header instead of {}, as the page or its CRC doesn't suit the short one",
+            crate::zip::HEADER
+        ));
     }
     let safe_cmd = if project.safe { Some(compress::Bootstrap::Safe.write(&stream)?.0) } else { None };
     let (entry, entry_ext) = if bootstrapped { (cmd.clone(), ".cmd") } else { (compress::plain_stream(&stream), ".html.br") };
@@ -173,7 +201,11 @@ fn project_info(project: &Project, files: &[SourceFile], rebuild: Vec<String>) -
     ProjectInfo {
         config,
         command: command.join(" "),
-        commit: project.config.as_deref().and_then(|c| c.parent()).and_then(|d| git_commit(if d.as_os_str().is_empty() { Path::new(".") } else { d })),
+        commit: project
+            .config
+            .as_deref()
+            .and_then(|c| c.parent())
+            .and_then(|d| git_commit(if d.as_os_str().is_empty() { Path::new(".") } else { d })),
         packer: format!("manchego {}", env!("CARGO_PKG_VERSION")),
     }
 }
@@ -185,7 +217,11 @@ fn add_stats(rep: &mut Report, project: &Project, packed: &Packed, page_bytes: u
     let zip = project.server == compress::Bootstrap::Zip;
     let size = if zip { cmd.len() - header } else { stream.len() };
     let left = project.budget as i64 - entry.len() as i64;
-    let budget = StatItem::new(format!("{} B", left.abs()), if left >= 0 { "under budget" } else { "over budget" }).tone(if left >= 0 { "good" } else { "bad" });
+    let budget = StatItem::new(format!("{} B", left.abs()), if left >= 0 { "under budget" } else { "over budget" }).tone(if left >= 0 {
+        "good"
+    } else {
+        "bad"
+    });
     let entry_name = format!("{}{entry_ext}", project.name);
     if project.bootstrap {
         let what = if zip { "PPMd data" } else { "Brotli stream" };
@@ -212,7 +248,11 @@ fn add_stats(rep: &mut Report, project: &Project, packed: &Packed, page_bytes: u
             StatItem::new(format!("{} B", page_bytes), "uncompressed"),
             StatItem::new(format!("{:.2}", page_bytes as f64 / size.max(1) as f64), "ratio"),
         ],
-        &format!("{}_uncompressed.html: what {} compresses and the browser runs; the ratio: its bytes per byte packed", project.name, rep.packer.name()),
+        &format!(
+            "{}_uncompressed.html: what {} compresses and the browser runs; the ratio: its bytes per byte packed",
+            project.name,
+            rep.packer.name()
+        ),
     );
 }
 

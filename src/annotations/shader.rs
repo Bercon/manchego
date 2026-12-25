@@ -1,7 +1,7 @@
 //! The shaders' annotations: the groups in a shader part's source become what parse_program reads
 //! (statement marks, term groups, choices).
 
-use super::{find_line_annotation, GroupKind, KEYWORDS, LINE_FORM};
+use super::{GroupKind, KEYWORDS, LINE_FORM, find_line_annotation};
 use crate::glsl::parse::Result;
 use std::collections::HashMap;
 
@@ -123,7 +123,10 @@ pub fn shader_marks(text: &str, file: &str, next: &mut u32) -> Result<String> {
         let terms = ms[..ms.len() - 1].iter().all(|m| next_code(m.eol).is_some_and(|(_, c)| matches!(c, '+' | '-' | '*')));
         if ms[0].alt {
             if !inside {
-                return Err(format!("{}: a shader #alternative between declarations holds whole functions with the same header", ms[0].here));
+                return Err(format!(
+                    "{}: a shader #alternative between declarations holds whole functions with the same header",
+                    ms[0].here
+                ));
             }
             kinds.insert(*g, if stmts { Kind::Alt } else { Kind::ExprAlt });
             continue;
@@ -310,7 +313,9 @@ fn decl_alternatives(text: &str, file: &str, next: &mut u32) -> Result<String> {
                 edits.push((open + 1, open + 1, format!(" __alt__({g},0);")));
             } else {
                 if h != header {
-                    return Err(format!("{here}: the functions of a #alternative between declarations have the same header: `{h}` differs from `{header}`"));
+                    return Err(format!(
+                        "{here}: the functions of a #alternative between declarations have the same header: `{h}` differs from `{header}`"
+                    ));
                 }
                 edits.push((from, open + 1, blank(&text[from..open + 1])));
             }

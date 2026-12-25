@@ -3,8 +3,8 @@
 //! declarations of one type merged) and pretty (one statement per line, indented). Both are
 //! checked by reparsing (round trip).
 
-use crate::glsl::ast::{flat_stmts, is_stmt_choice, module_eq, Id, Lang, Literal, Module, Node};
-use crate::glsl::parse::{binary_level, parse, strip_comments, Result, ASSIGN, BUILTIN_VARIABLES, COMMA, PRIMARY, TERNARY, UNARY};
+use crate::glsl::ast::{Id, Lang, Literal, Module, Node, flat_stmts, is_stmt_choice, module_eq};
+use crate::glsl::parse::{ASSIGN, BUILTIN_VARIABLES, COMMA, PRIMARY, Result, TERNARY, UNARY, binary_level, parse, strip_comments};
 use std::collections::HashMap;
 
 /// The shortest spelling of a literal (0.5 -> .5, 2.0 -> 2., 0.0001 -> 1e-4).
@@ -58,9 +58,7 @@ pub fn level(m: &Module, e: Id) -> u8 {
 /// VarDecls with the same qualifiers and type.
 fn merges(m: &Module, a: Id, b: Id) -> bool {
     match (m.node(a), m.node(b)) {
-        (Node::VarDecl { kind: k1, ty: t1, .. }, Node::VarDecl { kind: k2, ty: t2, .. }) => {
-            k1 == k2 && m.type_key(*t1) == m.type_key(*t2)
-        }
+        (Node::VarDecl { kind: k1, ty: t1, .. }, Node::VarDecl { kind: k2, ty: t2, .. }) => k1 == k2 && m.type_key(*t1) == m.type_key(*t2),
         _ => false,
     }
 }
@@ -217,11 +215,12 @@ impl<'a> Printer<'a> {
                 self.emit(";");
             } else {
                 if self.pretty
-                    && let Some(c) = self.comments.and_then(|c| c.get(&d)) {
-                        let line = format!("// {c}");
-                        self.emit(&line);
-                        self.nl();
-                    }
+                    && let Some(c) = self.comments.and_then(|c| c.get(&d))
+                {
+                    let line = format!("// {c}");
+                    self.emit(&line);
+                    self.nl();
+                }
                 self.decl(m, d);
             }
         }
@@ -641,8 +640,8 @@ impl<'a> Printer<'a> {
 
 const OP_CHARS: &str = "-+*/%&|^~!<>=";
 const MULTI_OPS: &[&str] = &[
-    ">>=", "<<=", "&&", "||", "^^", "==", "!=", "<=", ">=", "<<", ">>", "++", "--", "+=", "-=", "*=", "/=", "%=", "&=",
-    "|=", "^=", "//", "/*",
+    ">>=", "<<=", "&&", "||", "^^", "==", "!=", "<=", ">=", "<<", ">>", "++", "--", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "//",
+    "/*",
 ];
 
 fn word_char(c: char) -> bool {
@@ -653,7 +652,8 @@ fn word_char(c: char) -> bool {
 /// Whether a token ending in `a` and one starting with `b` would read as something else without
 /// a space between them.
 fn merge(a: char, b: char) -> bool {
-    (word_char(a) && word_char(b)) || (OP_CHARS.contains(a) && OP_CHARS.contains(b) && MULTI_OPS.iter().any(|op| op.starts_with(a) && op[1..].starts_with(b)))
+    (word_char(a) && word_char(b))
+        || (OP_CHARS.contains(a) && OP_CHARS.contains(b) && MULTI_OPS.iter().any(|op| op.starts_with(a) && op[1..].starts_with(b)))
 }
 
 /// The tokens joined, with a space only where adjacent tokens would merge.

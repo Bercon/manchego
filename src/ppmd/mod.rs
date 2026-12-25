@@ -20,7 +20,7 @@ mod packer;
 mod trace;
 
 pub use packer::{Packed, Packer};
-pub use trace::{trace, Step};
+pub use trace::{Step, trace};
 
 use coder::Range;
 use model::Model;
@@ -56,7 +56,8 @@ pub fn encode(data: &[u8], order: usize, wanted: impl Fn(&[u8]) -> bool) -> Vec<
     let need = coder.out.len() + 4;
     model.code(None, &mut coder);
     // the model takes 7/8 of its memory, the text the rest
-    let megabytes = (model.units * 12).div_ceil((1 << 20) / 8 * 7 - 4096).max(model.text.len().div_ceil((1 << 20) / 8 - 4096)).clamp(1, 256);
+    let megabytes =
+        (model.units * 12).div_ceil((1 << 20) / 8 * 7 - 4096).max(model.text.len().div_ceil((1 << 20) / 8 - 4096)).clamp(1, 256);
     let parameters = ((order - 1) | ((megabytes - 1) << 4)) as u16;
     coder.out[..2].copy_from_slice(&parameters.to_le_bytes());
     let (low, high) = (u64::from(coder.low), u64::from(coder.low) + u64::from(coder.range));
@@ -211,7 +212,13 @@ mod tests {
                 std::fs::write(at.join("zip"), zip).unwrap();
                 let file = std::fs::File::open(at.join("zip")).unwrap();
                 // (its exit code is 1: there is no central directory)
-                std::process::Command::new(r"C:\Windows\System32\tar.exe").arg("x").stdin(file).current_dir(&at).stderr(std::process::Stdio::null()).status().unwrap();
+                std::process::Command::new(r"C:\Windows\System32\tar.exe")
+                    .arg("x")
+                    .stdin(file)
+                    .current_dir(&at)
+                    .stderr(std::process::Stdio::null())
+                    .status()
+                    .unwrap();
                 assert!(std::fs::read(at.join("p")).unwrap() == *page, "page {i}, order {order}");
             }
         }

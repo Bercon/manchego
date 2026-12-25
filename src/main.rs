@@ -107,13 +107,21 @@ fn stop_on_ctrl_c() {
 /// The options that take no value.
 const FLAGS: [&str; 8] = ["--no-search", "--polish", "--no-polish", "--clean", "--quiet", "--verbose", "--no-audio", "--headed"];
 /// The options with a value that are not settings of the project file.
-const VALUED: [&str; 9] = ["--debug", "--export", "--video", "--audio", "--export-frames", "--chrome", "--checkpoints", "--checkpoint-every", "--resume"];
+const VALUED: [&str; 9] =
+    ["--debug", "--export", "--video", "--audio", "--export-frames", "--chrome", "--checkpoints", "--checkpoint-every", "--resume"];
 /// The search's shortcuts: their setting.
-const SHORTCUTS: [(&str, &str); 5] =
-    [("--steps", "search.steps"), ("--seed", "search.seed"), ("--walks", "search.walks"), ("--queue", "search.queue"), ("--threads", "search.threads")];
+const SHORTCUTS: [(&str, &str); 5] = [
+    ("--steps", "search.steps"),
+    ("--seed", "search.seed"),
+    ("--walks", "search.walks"),
+    ("--queue", "search.queue"),
+    ("--threads", "search.threads"),
+];
 /// What a rebuild leaves out of the command: paths of this machine, the output, the export.
-const NOT_REBUILT: [&str; 13] =
-    ["--clean", "--debug", "--export", "--video", "--audio", "--export-frames", "--chrome", "--no-audio", "--headed", "--output.dir", "--quiet", "--verbose", "--export."];
+const NOT_REBUILT: [&str; 13] = [
+    "--clean", "--debug", "--export", "--video", "--audio", "--export-frames", "--chrome", "--no-audio", "--headed", "--output.dir",
+    "--quiet", "--verbose", "--export.",
+];
 
 /// The command line, parsed: the project file, the overrides of its settings, the other options.
 struct Args {
@@ -193,7 +201,8 @@ impl Args {
 /// --debug: its items.
 fn debug_items(args: &Args) -> Vec<String> {
     const ITEMS: [&str; 5] = ["moves", "profile", "history", "no-cost-cache", "walks"];
-    let list: Vec<String> = args.value("--debug").map_or(vec![], |l| l.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect());
+    let list: Vec<String> =
+        args.value("--debug").map_or(vec![], |l| l.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect());
     for (k, item) in list.iter().enumerate() {
         if !ITEMS.contains(&item.as_str()) {
             fail(&format!("--debug {item}: one of {}", ITEMS.join(", ")));
@@ -269,7 +278,11 @@ fn warn_unread(project: &Project, cost: SearchCost, no_search: bool, checkpoint_
     }
     if !unread.is_empty() {
         let (s, them) = if unread.len() == 1 { ("s", "it") } else { ("", "them") };
-        let why = if zip { format!("output.server zip packs the page with PPMd, which doesn't read {them}") } else { format!("only the search with search.cost brotli reads {them}") };
+        let why = if zip {
+            format!("output.server zip packs the page with PPMd, which doesn't read {them}")
+        } else {
+            format!("only the search with search.cost brotli reads {them}")
+        };
         println!("Warning: {} change{s} nothing: {why}", unread.join(", "));
     }
 }
@@ -406,7 +419,11 @@ fn write_outputs(out: &build::Output, project: &Project, history: bool) {
     let launch_path = out_dir.join(format!("{}_launch.cmd", project.name));
     if out.entry_ext == ".html.br" {
         write(&launch_path, compress::launcher(&format!("{}.html.br", project.name)).as_bytes());
-        manchego::note!("Wrote {} (serves {}.html.br with Content-Encoding: br and opens the browser)", launch_path.display(), project.name);
+        manchego::note!(
+            "Wrote {} (serves {}.html.br with Content-Encoding: br and opens the browser)",
+            launch_path.display(),
+            project.name
+        );
     } else {
         let _ = std::fs::remove_file(&launch_path);
     }
@@ -517,7 +534,9 @@ fn export_options(args: &Args, project: &Project) -> (ExportConfig, Option<expor
     }
     if dir.is_none() && video.is_none() && audio.is_none() {
         let given = ["--export-frames", "--chrome"].iter().find(|o| args.value(o).is_some()).copied();
-        if let Some(o) = given.or(["--headed", "--no-audio"].into_iter().find(|f| args.flag(f))).or(args.overrides("export.").then_some("--export.*")) {
+        if let Some(o) =
+            given.or(["--headed", "--no-audio"].into_iter().find(|f| args.flag(f))).or(args.overrides("export.").then_some("--export.*"))
+        {
             fail(&format!("{o}: export options without --export DIR, --video FILE or --audio FILE"));
         }
         return (c, None);

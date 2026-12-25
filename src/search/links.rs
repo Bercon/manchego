@@ -6,9 +6,9 @@
 use crate::js::js_short_names;
 use crate::recode::Coded;
 use crate::rng::Rng;
+use crate::search::PageCost;
 use crate::search::names::AS_WRITTEN;
 use crate::search::state::{MoveKind, SearchState};
-use crate::search::PageCost;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
@@ -39,7 +39,8 @@ pub struct Spots {
 /// The most names of a kind the spots are found for.
 const MOST: usize = 10_000;
 /// Names no page has, in the names' place to find them by.
-static MARKS: LazyLock<[Vec<String>; 2]> = LazyLock::new(|| ["Zqh", "Zqv"].map(|kind| (0..MOST).map(|k| format!("{kind}{k:04}")).collect()));
+static MARKS: LazyLock<[Vec<String>; 2]> =
+    LazyLock::new(|| ["Zqh", "Zqv"].map(|kind| (0..MOST).map(|k| format!("{kind}{k:04}")).collect()));
 const MARK: usize = 7;
 
 impl Spots {
@@ -59,7 +60,11 @@ impl Spots {
         let mut made: Vec<u8> = Vec::with_capacity(data.len());
         for (p, _) in page.match_indices("Zq") {
             let k: usize = page.get(p + 3..p + MARK)?.parse().ok()?;
-            let (who, name) = if page.as_bytes()[p + 2] == b'h' { (Named::Hole(k), names[k]) } else { (Named::Var(k), js_short_names()[state.js_names[k]].as_str()) };
+            let (who, name) = if page.as_bytes()[p + 2] == b'h' {
+                (Named::Hole(k), names[k])
+            } else {
+                (Named::Var(k), js_short_names()[state.js_names[k]].as_str())
+            };
             made.extend_from_slice(&page.as_bytes()[from..p]);
             at.push((made.len() as u32, name.len() as u32, who));
             made.extend_from_slice(name.as_bytes());
@@ -102,7 +107,8 @@ fn word(data: &[u8], p: usize, ends: bool) -> Option<&str> {
 }
 
 /// The places among the script's short names.
-static JS_PLACES: LazyLock<HashMap<&'static str, usize>> = LazyLock::new(|| js_short_names().iter().enumerate().map(|(k, n)| (n.as_str(), k)).collect());
+static JS_PLACES: LazyLock<HashMap<&'static str, usize>> =
+    LazyLock::new(|| js_short_names().iter().enumerate().map(|(k, n)| (n.as_str(), k)).collect());
 
 impl SearchState {
     fn text_of(&self, who: Named) -> &str {
@@ -382,7 +388,13 @@ impl Ties {
                 && let Some(y) = of(&ends, c.at - c.distance)
             {
                 let (to, other) = (at[x as usize].0, at[y as usize].0);
-                let more = data[..to as usize].iter().rev().zip(data[..other as usize].iter().rev()).take(MOST_ALIKE).take_while(|(x, y)| x == y).count() as u32;
+                let more = data[..to as usize]
+                    .iter()
+                    .rev()
+                    .zip(data[..other as usize].iter().rev())
+                    .take(MOST_ALIKE)
+                    .take_while(|(x, y)| x == y)
+                    .count() as u32;
                 pairs.push((x, y, saved(more, i.checked_sub(1).map(|k| (to.checked_sub(copies[k].end()), to - copies[k].at.min(to))))));
             }
         }
@@ -402,7 +414,9 @@ impl Ties {
     pub fn guess(&self, parent: Names, child: &SearchState) -> Option<i32> {
         // (apart, as they may cancel out)
         let mut out = [0; 3];
-        let changed = |i: usize| if i < self.holes { parent.0[i] != child.names[i] } else { parent.1[i - self.holes] != child.js_names[i - self.holes] };
+        let changed = |i: usize| {
+            if i < self.holes { parent.0[i] != child.names[i] } else { parent.1[i - self.holes] != child.js_names[i - self.holes] }
+        };
         let h = &child.a.holes;
         let text = |who: Named, names: &[u32], js: &[usize]| match who {
             Named::Hole(i) if names[i] == AS_WRITTEN => h.written[i].as_str(),
@@ -539,9 +553,9 @@ pub fn at_names(coded: &Coded, spots: &Spots) -> (usize, usize, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::build::{prepare, setup_search, Options};
+    use crate::build::{Options, prepare, setup_search};
     use crate::project::Project;
-    use crate::search::coded::{with_coding, CodedCost};
+    use crate::search::coded::{CodedCost, with_coding};
     use crate::search::optimizer::CostFn;
 
     fn start(example: &str) -> (Arc<PageCost>, SearchState) {
@@ -575,7 +589,9 @@ mod tests {
                 let spots = spots(&page, &state).unwrap();
                 let coded = state.coded.clone().unwrap();
                 assert!(spots.at.len() > 50);
-                assert!(spots.at.iter().all(|&(at, len, who)| coded.data[at as usize..(at + len) as usize] == *state.text_of(who).as_bytes()));
+                assert!(
+                    spots.at.iter().all(|&(at, len, who)| coded.data[at as usize..(at + len) as usize] == *state.text_of(who).as_bytes())
+                );
                 let (copies, ends, renames) = at_names(&coded, &spots);
                 assert!(renames <= ends && ends <= 2 * copies);
                 let mut child = state.clone();
@@ -584,7 +600,8 @@ mod tests {
                 }
                 made += 1;
                 child.verify().unwrap_or_else(|e| panic!("{example}: step {step}: {e}"));
-                crate::js::check_names(child.script.as_ref().unwrap(), &child.js_names).unwrap_or_else(|e| panic!("{example}: step {step}: {e}"));
+                crate::js::check_names(child.script.as_ref().unwrap(), &child.js_names)
+                    .unwrap_or_else(|e| panic!("{example}: step {step}: {e}"));
                 // (some renames change nothing else, and some make worse pages: both are gone on from)
                 if cost.cost(&mut child) < now + 8 {
                     state = child;
@@ -615,7 +632,8 @@ mod tests {
                 if step % 10 == 0 {
                     assert!(screened(&mut child, &ties, &mut rand).is_some());
                     child.verify().unwrap_or_else(|e| panic!("{example}: step {step}: {e}"));
-                    crate::js::check_names(child.script.as_ref().unwrap(), &child.js_names).unwrap_or_else(|e| panic!("{example}: step {step}: {e}"));
+                    crate::js::check_names(child.script.as_ref().unwrap(), &child.js_names)
+                        .unwrap_or_else(|e| panic!("{example}: step {step}: {e}"));
                     continue;
                 }
                 child.apply_move([MoveKind::ModuleNames, MoveKind::LocalNames, MoveKind::JsNames][rand.below(3)], &mut rand);
@@ -671,10 +689,16 @@ mod tests {
     #[test]
     fn skipped_names_are_not_renamed() {
         // (INCENDIUM has fields; its project file skips them and keeps its letters)
-        let free = [("opt.skip_moves", "letters"), ("opt.keep_short_names", "false"), ("opt.short_name_release", "0")].map(|(k, v)| (k.to_string(), v.to_string()));
+        let free = [("opt.skip_moves", "letters"), ("opt.keep_short_names", "false"), ("opt.short_name_release", "0")]
+            .map(|(k, v)| (k.to_string(), v.to_string()));
         let (page, state) = start_with("incendium", &free);
         let spots = spots(&page, &state).unwrap();
-        for (key, kind) in [("js_names", MoveKind::JsNames), ("fields", MoveKind::Fields), ("local_names", MoveKind::LocalNames), ("module_names", MoveKind::ModuleNames)] {
+        for (key, kind) in [
+            ("js_names", MoveKind::JsNames),
+            ("fields", MoveKind::Fields),
+            ("local_names", MoveKind::LocalNames),
+            ("module_names", MoveKind::ModuleNames),
+        ] {
             // how many of the renames change names of the kind
             let changes = |mut s: SearchState| -> usize {
                 let was = (s.names.clone(), s.js_names.clone());

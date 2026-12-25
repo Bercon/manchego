@@ -3,9 +3,9 @@
 //! for statement's own scope, a declaration visible after its declarator, locals shadowing module
 //! names, declare before use at module scope too) and overloads picked by exact argument types.
 
-use crate::glsl::ast::{is_stmt_choice, Id, Lang, Module, Node, Section};
-use crate::glsl::parse::{Result, BUILTIN_FUNCTIONS, BUILTIN_TYPES, BUILTIN_VARIABLES, KEYWORDS};
-use crate::glsl::types::{type_of, TypeEnv};
+use crate::glsl::ast::{Id, Lang, Module, Node, Section, is_stmt_choice};
+use crate::glsl::parse::{BUILTIN_FUNCTIONS, BUILTIN_TYPES, BUILTIN_VARIABLES, KEYWORDS, Result};
+use crate::glsl::types::{TypeEnv, type_of};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -209,7 +209,11 @@ impl<'m> Resolver<'m> {
             return Err(format!("GLSL: '{name}' declared twice in one scope"));
         }
         // an option prints inline: its own declarations join the enclosing scope
-        let clash = || format!("'{name}': a statement #alternative's option declares a name the code around it declares too (the option prints without braces)");
+        let clash = || {
+            format!(
+                "'{name}': a statement #alternative's option declares a name the code around it declares too (the option prints without braces)"
+            )
+        };
         if self.scopes.last().unwrap().contains_key(&alt_key(name)) {
             return Err(clash());
         }
@@ -234,7 +238,12 @@ impl<'m> Resolver<'m> {
             return Ok(());
         }
         let part = |x: Section| self.m.info.parts.get(x.0 as usize).cloned().unwrap_or_else(|| format!("part {}", x.0));
-        Err(format!("'{}' is declared in {} but used in {}: a part sees only common's declarations and its own", self.module_syms[s].name, part(at), part(cur)))
+        Err(format!(
+            "'{}' is declared in {} but used in {}: a part sees only common's declarations and its own",
+            self.module_syms[s].name,
+            part(at),
+            part(cur)
+        ))
     }
 
     fn ref_(&mut self, node: Id) -> Result<()> {
@@ -247,9 +256,10 @@ impl<'m> Resolver<'m> {
         }
         if self.m.lang == Lang::Wgsl {
             if let Node::Type { name: text, .. } = self.m.node(node)
-                && crate::wgsl::names::user_word_count(text) > 1 {
-                    return Err(format!("WGSL: the type '{text}' names more than one declaration (one per template type)"));
-                }
+                && crate::wgsl::names::user_word_count(text) > 1
+            {
+                return Err(format!("WGSL: the type '{text}' names more than one declaration (one per template type)"));
+            }
             if let Some(&s) = self.by_name.get(name) {
                 self.same_part(s)?;
                 self.module_syms[s].nodes.push(node);

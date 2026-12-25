@@ -398,7 +398,9 @@ impl<N: Number> Model<N> {
             if c.last != 255 {
                 let n = u32::from(c.last);
                 let i = usize::from(tables().class[n as usize + 2]) - 3;
-                let j = usize::from(u32::from(c.total) > 11 * (n + 1)) + 2 * usize::from(2 * n < u32::from(self.ctx(c.suffix.get()).last) + u32::from(masked)) + usize::from(c.flags);
+                let j = usize::from(u32::from(c.total) > 11 * (n + 1))
+                    + 2 * usize::from(2 * n < u32::from(self.ctx(c.suffix.get()).last) + u32::from(masked))
+                    + usize::from(c.flags);
                 let e = &mut self.escapes[i][j];
                 let r = e.sum >> e.shift;
                 e.sum = e.sum.wrapping_sub(r);
@@ -413,7 +415,12 @@ impl<N: Number> Model<N> {
                 let freq = |s: u8| u32::from(self.symbols[place(s)].freq);
                 let l = self.ctx(longer);
                 let at = l.stats.get() as usize * 2;
-                sum = self.sum - if l.last == 0 { freq(l.total as u8) } else { self.symbols[at..at + usize::from(l.last) + 1].iter().map(|s| freq(s.symbol)).sum() };
+                sum = self.sum
+                    - if l.last == 0 {
+                        freq(l.total as u8)
+                    } else {
+                        self.symbols[at..at + usize::from(l.last) + 1].iter().map(|s| freq(s.symbol)).sum()
+                    };
                 if let Some(s) = symbol {
                     coder.code(0, freq(s), sum + escape);
                     self.found = place(s) as u32;
@@ -612,7 +619,13 @@ impl<N: Number> Model<N> {
         };
         for &place in places[..n].iter().rev() {
             let new = self.contexts.len() as u32;
-            self.contexts.push(Context { last: 0, flags, total: u16::from(symbol) | u16::from(freq) << 8, stats: N::of(branch + 1), suffix: N::of(c) });
+            self.contexts.push(Context {
+                last: 0,
+                flags,
+                total: u16::from(symbol) | u16::from(freq) << 8,
+                stats: N::of(branch + 1),
+                suffix: N::of(c),
+            });
             self.units += 1;
             self.set_successor(place, N::CONTEXTS + new);
             c = new;
@@ -752,7 +765,10 @@ impl<N: Number> Model<N> {
                 cf = 1 + u32::from(cf > sf) + u32::from(cf >= 4u32.wrapping_mul(sf));
                 x.total += 4;
             } else {
-                cf = 4 + u32::from(cf > 9u32.wrapping_mul(sf)) + u32::from(cf > 12u32.wrapping_mul(sf)) + u32::from(cf > 15u32.wrapping_mul(sf));
+                cf = 4
+                    + u32::from(cf > 9u32.wrapping_mul(sf))
+                    + u32::from(cf > 12u32.wrapping_mul(sf))
+                    + u32::from(cf > 15u32.wrapping_mul(sf));
                 x.total = x.total.wrapping_add(cf as u16);
             }
             self.symbols[at + n] = Symbol { symbol: found.symbol, freq: cf as u8, successor: N::of(successor) };

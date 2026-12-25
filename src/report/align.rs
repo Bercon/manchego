@@ -31,7 +31,13 @@ fn renamable(a: Tok, b: Tok) -> bool {
 /// For each token of `page` that pairs with a differently written token of `readable`: (index in
 /// `page`, the readable token's text). None when the sequences are too far apart to align.
 pub fn align(page: &[Tok], readable: &[Tok]) -> Option<Vec<(usize, String)>> {
-    Some(pairs(page, readable)?.into_iter().filter(|&(i, j)| page[i].1 != readable[j].1).map(|(i, j)| (i, readable[j].1.to_string())).collect())
+    Some(
+        pairs(page, readable)?
+            .into_iter()
+            .filter(|&(i, j)| page[i].1 != readable[j].1)
+            .map(|(i, j)| (i, readable[j].1.to_string()))
+            .collect(),
+    )
 }
 
 /// Every pair of the alignment: (index in `page`, index in `readable`), in order. None when the
@@ -114,7 +120,8 @@ fn alignable(kind: Kind, text: &str) -> Tok<'_> {
 
 /// The code tokens of the page's region `r`, for aligning: their indices in the report, and each.
 pub(super) fn region_tokens(report: &Report, r: usize) -> (Vec<usize>, Vec<Tok<'_>>) {
-    let mine: Vec<usize> = (0..report.tokens.len()).filter(|&t| report.tokens[t].region as usize == r && significant(report.tokens[t].kind)).collect();
+    let mine: Vec<usize> =
+        (0..report.tokens.len()).filter(|&t| report.tokens[t].region as usize == r && significant(report.tokens[t].kind)).collect();
     let toks = mine.iter().map(|&t| &report.tokens[t]).map(|t| alignable(t.kind, &report.page[t.start..t.end])).collect();
     (mine, toks)
 }
@@ -129,7 +136,11 @@ mod tests {
     use super::*;
 
     fn toks(text: &str, lang: Lang) -> Vec<(Kind, String)> {
-        lex_text(text, lang).iter().filter(|t| !matches!(t.kind, Kind::Ws | Kind::Comment)).map(|t| (t.kind, text[t.start..t.end].to_string())).collect()
+        lex_text(text, lang)
+            .iter()
+            .filter(|t| !matches!(t.kind, Kind::Ws | Kind::Comment))
+            .map(|t| (t.kind, text[t.start..t.end].to_string()))
+            .collect()
     }
 
     fn names(page: &str, readable: &str, lang: Lang) -> Vec<(String, String)> {

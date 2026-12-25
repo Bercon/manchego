@@ -6,18 +6,86 @@ use std::sync::LazyLock;
 
 /// Insert length codes: the first length and the extra bits.
 pub const INSERT: [(u32, u32); 24] = [
-    (0, 0), (1, 0), (2, 0), (3, 0), (4, 0), (5, 0), (6, 1), (8, 1), (10, 2), (14, 2), (18, 3), (26, 3),
-    (34, 4), (50, 4), (66, 5), (98, 5), (130, 6), (194, 7), (322, 8), (578, 9), (1090, 10), (2114, 12), (6210, 14), (22594, 24),
+    (0, 0),
+    (1, 0),
+    (2, 0),
+    (3, 0),
+    (4, 0),
+    (5, 0),
+    (6, 1),
+    (8, 1),
+    (10, 2),
+    (14, 2),
+    (18, 3),
+    (26, 3),
+    (34, 4),
+    (50, 4),
+    (66, 5),
+    (98, 5),
+    (130, 6),
+    (194, 7),
+    (322, 8),
+    (578, 9),
+    (1090, 10),
+    (2114, 12),
+    (6210, 14),
+    (22594, 24),
 ];
 /// Copy length codes.
 pub const COPY: [(u32, u32); 24] = [
-    (2, 0), (3, 0), (4, 0), (5, 0), (6, 0), (7, 0), (8, 0), (9, 0), (10, 1), (12, 1), (14, 2), (18, 2),
-    (22, 3), (30, 3), (38, 4), (54, 4), (70, 5), (102, 5), (134, 6), (198, 7), (326, 8), (582, 9), (1094, 10), (2118, 24),
+    (2, 0),
+    (3, 0),
+    (4, 0),
+    (5, 0),
+    (6, 0),
+    (7, 0),
+    (8, 0),
+    (9, 0),
+    (10, 1),
+    (12, 1),
+    (14, 2),
+    (18, 2),
+    (22, 3),
+    (30, 3),
+    (38, 4),
+    (54, 4),
+    (70, 5),
+    (102, 5),
+    (134, 6),
+    (198, 7),
+    (326, 8),
+    (582, 9),
+    (1094, 10),
+    (2118, 24),
 ];
 /// Block length codes.
 pub const BLOCK: [(u32, u32); 26] = [
-    (1, 2), (5, 2), (9, 2), (13, 2), (17, 3), (25, 3), (33, 3), (41, 3), (49, 4), (65, 4), (81, 4), (97, 4), (113, 5),
-    (145, 5), (177, 5), (209, 5), (241, 6), (305, 6), (369, 7), (497, 8), (753, 9), (1265, 10), (2289, 11), (4337, 12), (8433, 13), (16625, 24),
+    (1, 2),
+    (5, 2),
+    (9, 2),
+    (13, 2),
+    (17, 3),
+    (25, 3),
+    (33, 3),
+    (41, 3),
+    (49, 4),
+    (65, 4),
+    (81, 4),
+    (97, 4),
+    (113, 5),
+    (145, 5),
+    (177, 5),
+    (209, 5),
+    (241, 6),
+    (305, 6),
+    (369, 7),
+    (497, 8),
+    (753, 9),
+    (1265, 10),
+    (2289, 11),
+    (4337, 12),
+    (8433, 13),
+    (16625, 24),
 ];
 
 /// The code of `v` in a table of (first value, extra bits).
@@ -65,13 +133,15 @@ pub const fn command_symbol(insert: usize, copy: usize, last_distance: bool) -> 
 
 /// The literal contexts of a mode (LSB6, MSB6, UTF8, signed).
 pub fn context(mode: u8, p1: u8, p2: u8) -> u8 {
-    let mode = [ContextType::CONTEXT_LSB6, ContextType::CONTEXT_MSB6, ContextType::CONTEXT_UTF8, ContextType::CONTEXT_SIGNED][mode as usize];
+    let mode =
+        [ContextType::CONTEXT_LSB6, ContextType::CONTEXT_MSB6, ContextType::CONTEXT_UTF8, ContextType::CONTEXT_SIGNED][mode as usize];
     Context(p1, p2, mode)
 }
 
 /// Per mode what the last byte says of a context, and what the one before that does.
-static CONTEXT_PARTS: LazyLock<[([u8; 256], [u8; 256]); 4]> =
-    LazyLock::new(|| [0, 1, 2, 3].map(|mode| (std::array::from_fn(|b| context(mode, b as u8, 0)), std::array::from_fn(|b| context(mode, 0, b as u8)))));
+static CONTEXT_PARTS: LazyLock<[([u8; 256], [u8; 256]); 4]> = LazyLock::new(|| {
+    [0, 1, 2, 3].map(|mode| (std::array::from_fn(|b| context(mode, b as u8, 0)), std::array::from_fn(|b| context(mode, 0, b as u8))))
+});
 
 /// The context of the place `p` of the page.
 pub fn context_at(mode: u8, data: &[u8], p: usize) -> u8 {

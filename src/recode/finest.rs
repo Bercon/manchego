@@ -4,7 +4,7 @@
 //! by dynamic programming over (place, space used, last length), kept small by a bound from the
 //! same paths with the space sold at a price instead. The code length code is searched.
 
-use super::codes::{repeats, LENGTH_CODE, LENGTH_ORDER};
+use super::codes::{LENGTH_CODE, LENGTH_ORDER, repeats};
 use std::collections::{HashMap, HashSet};
 
 /// All of the code space, in the longest code's share.
@@ -322,7 +322,14 @@ fn path(a: &Alphabet, q: &Said, bounds: &[Bound], limit: u32) -> Option<(u32, Ve
                     return;
                 }
                 let node = Node { cost, from: k, said, many: many as u16 };
-                at[to].entry(key(last, kind, used)).and_modify(|x| if (cost, k, said, node.many) < (x.cost, x.from, x.said, x.many) { *x = node }).or_insert(node);
+                at[to]
+                    .entry(key(last, kind, used))
+                    .and_modify(|x| {
+                        if (cost, k, said, node.many) < (x.cost, x.from, x.said, x.many) {
+                            *x = node
+                        }
+                    })
+                    .or_insert(node);
             };
             let c = a.counts[i];
             for (l, &said) in q[..16].iter().enumerate().skip(1) {
@@ -340,7 +347,15 @@ fn path(a: &Alphabet, q: &Said, bounds: &[Bound], limit: u32) -> Option<(u32, Ve
             }
             if kind != 1 && q[16] > 0 {
                 for m in 3..=RUN.min(a.stop - i).min(((FULL - used) >> (15 - last)) as usize) {
-                    go(i + m, last, 1, used + (FULL >> last) * m as u32, n.cost + repeats(16, m) * (u32::from(q[16]) + 2) + (a.sums[i + m] - a.sums[i]) * last as u32, 16, m);
+                    go(
+                        i + m,
+                        last,
+                        1,
+                        used + (FULL >> last) * m as u32,
+                        n.cost + repeats(16, m) * (u32::from(q[16]) + 2) + (a.sums[i + m] - a.sums[i]) * last as u32,
+                        16,
+                        m,
+                    );
                 }
             }
         }

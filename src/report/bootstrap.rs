@@ -1,6 +1,6 @@
 //! What the report's (i) says of the .cmd's bootstrap: its command line, explained.
 
-use super::{binary_text, StatInfo};
+use super::{StatInfo, binary_text};
 use crate::compress::Bootstrap;
 
 /// The bootstrap of `cmd`, its first `header` bytes, written for `server`.
@@ -50,9 +50,13 @@ pub fn bootstrap_info(server: Bootstrap, cmd: &[u8], header: usize) -> StatInfo 
             let exits = line.contains("&exit");
             let first = line.split("powershell").next().unwrap_or("");
             let lines = if exits {
-                format!("cmd runs the first line. `{first}` is an undefined variable to cmd, which expands it to nothing; the browser reads the line as the HTTP status line, and the next one, `Content-Encoding:br`, as the response's one header.")
+                format!(
+                    "cmd runs the first line. `{first}` is an undefined variable to cmd, which expands it to nothing; the browser reads the line as the HTTP status line, and the next one, `Content-Encoding:br`, as the response's one header."
+                )
             } else if let Some((label, _)) = first.split_once('\n').filter(|(l, _)| l.starts_with(':')) {
-                format!("`{label}` is the HTTP status line to the browser and a label to cmd, which skips it. `Content-Encoding:br` is the response's one header, and to cmd a command that can't exist: it prints an error and goes on.")
+                format!(
+                    "`{label}` is the HTTP status line to the browser and a label to cmd, which skips it. `Content-Encoding:br` is the response's one header, and to cmd a command that can't exist: it prints an error and goes on."
+                )
             } else {
                 "`http` is the HTTP status line to the browser and `Content-Encoding:br` the response's one header. The line break between them is a lone CR, which cmd drops: `httpContent-Encoding:br` is a command that can't exist, so cmd prints an error and goes on.".to_string()
             };
@@ -61,7 +65,8 @@ pub fn bootstrap_info(server: Bootstrap, cmd: &[u8], header: usize) -> StatInfo 
             } else {
                 "The compressed page has a NUL near its start and no CR LF or LF CR further on, which ends cmd there: no `exit` is needed."
             };
-            let browsers = if tcp == Bootstrap::Tcp { "\n- Chrome and Edge only: `output.server: tcp_firefox` works in Firefox too." } else { "" };
+            let browsers =
+                if tcp == Bootstrap::Tcp { "\n- Chrome and Edge only: `output.server: tcp_firefox` works in Firefox too." } else { "" };
             format!(
                 "The .cmd's first lines: the file is an HTTP response as well as a batch file.\n\
                  - {lines}\n\

@@ -25,13 +25,13 @@ pub mod state;
 mod state_tests;
 
 use crate::compress;
-use crate::js::{js_short_names, ScriptNames};
+use crate::js::{ScriptNames, js_short_names};
 use crate::page::PageTemplate;
 use optimizer::CostFn;
-use profile::{time, Step};
+use profile::{Step, time};
 use state::SearchState;
-use std::collections::HashMap;
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -201,7 +201,15 @@ impl PageCost {
     }
 
     pub fn new(templates: Vec<PageTemplate>, script: Option<Arc<ScriptNames>>) -> PageCost {
-        PageCost { templates, script, modes: compress::MODES.to_vec(), cache: Some(CostCache::default()), bits: false, early_stop: 0, order: Default::default() }
+        PageCost {
+            templates,
+            script,
+            modes: compress::MODES.to_vec(),
+            cache: Some(CostCache::default()),
+            bits: false,
+            early_stop: 0,
+            order: Default::default(),
+        }
     }
 
     /// The script's variable names for this state (empty without a script).
@@ -224,7 +232,12 @@ impl PageCost {
     /// script. After print_shaders.
     fn write_page<'n>(&self, state: &SearchState, names: &[&'n str], var: impl Fn(usize) -> &'n str) -> Vec<u8> {
         let page = time(Step::Page, || {
-            self.templates[state.alias].write(|part, out| state.push_code(part, names, out), |k| names[state.a.uniform_syms[k]], var, &state.page_choices)
+            self.templates[state.alias].write(
+                |part, out| state.push_code(part, names, out),
+                |k| names[state.a.uniform_syms[k]],
+                var,
+                &state.page_choices,
+            )
         });
         time(Step::Key, || compress::into_page_bytes(page))
     }
@@ -302,8 +315,8 @@ impl CostFn for PageCost {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::build::{prepare, setup_search, Options};
-    use crate::glsl::program::{split_program, PrintMode};
+    use crate::build::{Options, prepare, setup_search};
+    use crate::glsl::program::{PrintMode, split_program};
     use crate::project::Project;
     use crate::rng::Rng;
     use crate::search::polish;
@@ -337,7 +350,10 @@ mod tests {
             let common = &code[0];
             let first = |what: &str| common.find(what).unwrap_or_else(|| panic!("{what} in {common}"));
             assert!(first("sampler3D") == first("precision highp sampler3D") + "precision highp ".len(), "{common}");
-            assert!(["float ", "vec2 ", "vec3 ", "vec4 "].iter().all(|t| common.find(t).is_none_or(|at| at > first("precision highp float"))), "{common}");
+            assert!(
+                ["float ", "vec2 ", "vec3 ", "vec4 "].iter().all(|t| common.find(t).is_none_or(|at| at > first("precision highp float"))),
+                "{common}"
+            );
         }
         assert!(moved > 100, "{moved} moves made");
     }
@@ -376,7 +392,8 @@ mod tests {
     #[test]
     fn pages_from_kept_texts() {
         let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
-        let mut projects: Vec<_> = std::fs::read_dir(examples).unwrap().map(|d| d.unwrap().path().join("manchego.yaml")).filter(|p| p.exists()).collect();
+        let mut projects: Vec<_> =
+            std::fs::read_dir(examples).unwrap().map(|d| d.unwrap().path().join("manchego.yaml")).filter(|p| p.exists()).collect();
         projects.sort();
         assert!(projects.len() > 5);
         optimizer::par_map(&projects, 4, |path| {
@@ -391,7 +408,13 @@ mod tests {
                     (start.keep_short, start.release, start.letter_moves, start.group_moves) = (true, 0.1, 0.1, 0.5);
                 }
                 if round == 2 {
-                    let long = start.a.module_syms.iter().chain(&start.a.locals).map(|s| s.name.clone()).filter(|n| n.len() > 3 && !n.starts_with("main"));
+                    let long = start
+                        .a
+                        .module_syms
+                        .iter()
+                        .chain(&start.a.locals)
+                        .map(|s| s.name.clone())
+                        .filter(|n| n.len() > 3 && !n.starts_with("main"));
                     let long: Vec<String> = long.collect();
                     start.kept_names = Arc::new(long.iter().take(1).cloned().collect());
                     start.pinned = Arc::new(long.iter().rev().take(2).cloned().zip(["Q".to_string(), "ab".to_string()]).collect());

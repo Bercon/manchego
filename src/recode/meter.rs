@@ -2,8 +2,10 @@
 
 use super::codes::{Bits, Care, Code, Tables};
 use super::maps::{clusters, map_form, map_symbols, move_to_front, tidy};
-use super::symbols::{command_symbol, copy_code, distance_alphabet, distance_context, insert_code, turned, BLOCK, COPY, FIRST_RING, INSERT};
-use super::tally::{map_key, number_bits, put_number, sent_map, split_bits, switch_counts, Histogram, Seen, Split, HEADER};
+use super::symbols::{
+    BLOCK, COPY, FIRST_RING, INSERT, command_symbol, copy_code, distance_alphabet, distance_context, insert_code, turned,
+};
+use super::tally::{HEADER, Histogram, Seen, Split, map_key, number_bits, put_number, sent_map, split_bits, switch_counts};
 use super::{Coding, Copy, Page};
 
 /// The symbols of a coding, counted.
@@ -154,8 +156,13 @@ impl Meter {
             tidy(&mut self.tables, &mut n.literal_map, &mut n.literal_trees, &n.used_literal);
             tidy(&mut self.tables, &mut n.distance_map, &mut n.distance_trees, &n.used_distance);
             // (the block switches' few codes aren't worth it)
-            let trees = [(&n.literal_trees, &n.literals, 256), (&n.command_split.types, &n.commands, 704), (&n.distance_trees, &n.distances, alphabet)];
-            self.tables.know(trees.iter().flat_map(|&(trees, h, alphabet)| trees.iter().map(move |&t| (&h[t as usize].counts[..], alphabet))));
+            let trees = [
+                (&n.literal_trees, &n.literals, 256),
+                (&n.command_split.types, &n.commands, 704),
+                (&n.distance_trees, &n.distances, alphabet),
+            ];
+            self.tables
+                .know(trees.iter().flat_map(|&(trees, h, alphabet)| trees.iter().map(move |&t| (&h[t as usize].counts[..], alphabet))));
         }
     }
 
@@ -174,7 +181,11 @@ impl Meter {
             }
         }
         let alphabet = distance_alphabet(c.postfix, c.direct);
-        for (kind, trees, h, alphabet) in [(0, &n.literal_trees, &n.literals, 256), (1, &n.command_split.types, &n.commands, 704), (2, &n.distance_trees, &n.distances, alphabet)] {
+        for (kind, trees, h, alphabet) in [
+            (0, &n.literal_trees, &n.literals, 256),
+            (1, &n.command_split.types, &n.commands, 704),
+            (2, &n.distance_trees, &n.distances, alphabet),
+        ] {
             for &t in trees {
                 let h = &h[t as usize];
                 bits += seen.get(h.key(kind, alphabet) ^ (care as u64) << 62, || tables.bits(&h.counts, alphabet, care));
@@ -188,7 +199,8 @@ impl Meter {
         self.count(page, c);
         let (n, tables, care) = (&self.counted, &mut self.tables, self.care);
         let alphabet = distance_alphabet(c.postfix, c.direct);
-        let mut lengths = |h: &[Histogram], alphabet: usize| h.iter().map(|h| tables.code(&h.counts, alphabet, care).0.lengths).collect::<Vec<_>>();
+        let mut lengths =
+            |h: &[Histogram], alphabet: usize| h.iter().map(|h| tables.code(&h.counts, alphabet, care).0.lengths).collect::<Vec<_>>();
         let (literals, commands, distances) = (lengths(&n.literals, 256), lengths(&n.commands, 704), lengths(&n.distances, alphabet));
         let mut out = Costs { literals: vec![0; page.data.len()], copies: Vec::with_capacity(c.copies.len()) };
         let mut at = [&c.literal_blocks, &c.command_blocks, &c.distance_blocks].map(|blocks| Walker { blocks, k: 0 });

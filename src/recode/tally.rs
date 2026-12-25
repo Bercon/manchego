@@ -2,7 +2,7 @@
 //! changes (`state`).
 
 use super::codes::{Bits, Care, Tables};
-use super::symbols::{code_of, command_symbol, BLOCK};
+use super::symbols::{BLOCK, code_of, command_symbol};
 use std::collections::HashMap;
 
 /// A value per symbol whose sum over a histogram tells it from others (splitmix64).
@@ -99,7 +99,13 @@ impl Split {
         let mut types = Vec::with_capacity(self.blocks.len());
         for &(t, _) in &self.blocks {
             let t = t as usize;
-            types.push(if t == last + 1 { 1 } else if t == before { 0 } else { t + 2 });
+            types.push(if t == last + 1 {
+                1
+            } else if t == before {
+                0
+            } else {
+                t + 2
+            });
             (before, last) = (last, t);
         }
         let lengths: Vec<usize> = self.blocks.iter().map(|b| code_of(&BLOCK, b.1)).collect();
@@ -188,7 +194,12 @@ pub fn split_bits(tables: &mut Tables, s: &Split, care: Care) -> u32 {
 pub fn sent_map(map: &[u8], types: &[u8], per: usize, used: &[bool], trees: &mut Vec<u8>, out: &mut Vec<u8>) {
     trees.clear();
     out.clear();
-    let first = types.iter().enumerate().flat_map(|(k, &t)| (0..per).map(move |c| (k, t as usize, c))).find(|&(k, _, c)| used[k * per + c]).map_or(0, |(_, t, c)| map[t * per + c]);
+    let first = types
+        .iter()
+        .enumerate()
+        .flat_map(|(k, &t)| (0..per).map(move |c| (k, t as usize, c)))
+        .find(|&(k, _, c)| used[k * per + c])
+        .map_or(0, |(_, t, c)| map[t * per + c]);
     let mut last = 0u8;
     trees.push(first);
     for (k, &t) in types.iter().enumerate() {

@@ -1,7 +1,7 @@
 //! The preprocessor, the tokenizer and the parser: (source, minimal print or error) tables.
 
-use crate::glsl::parse::{parse, preprocess};
 use crate::glsl::ast::Lang;
+use crate::glsl::parse::{parse, preprocess};
 use crate::glsl::print::print_module;
 use crate::glsl::program::parse_program_lang;
 
@@ -47,24 +47,45 @@ fn resolve_errors() {
     // (common|scene[|post], the error)
     let glsl = [
         ("|float sin;void main(){}", "error: GLSL: 'sin' redeclares a builtin or keyword"),
-        ("|float f(float x){return x;}float f(float y){return y;}void main(){}", "error: 'f' is declared twice in scene (one declaration per name: no overloads or prototypes)"),
+        (
+            "|float f(float x){return x;}float f(float y){return y;}void main(){}",
+            "error: 'f' is declared twice in scene (one declaration per name: no overloads or prototypes)",
+        ),
         ("|void main(){float a;float a;}", "error: GLSL: 'a' declared twice in one scope"),
         ("|void main(){a=1.;}", "error: GLSL: 'a' is not declared (before its use)"),
         ("|void main(){float a=b;float b;}", "error: GLSL: 'b' is not declared (before its use)"),
-        ("float a;|float a;void main(){}", "error: 'a' is declared in both common and scene: the shaders are minimized as one program, so give it one name per part or move it to common.glsl"),
-        ("|float a;void main(){}|void main(){a=1.;}", "error: 'a' is declared in scene but used in post: a part sees only common's declarations and its own"),
-        ("|float f(){return 1.;}void main(){}|void main(){gl_FragColor=vec4(f());}", "error: 'f' is declared in scene but used in post: a part sees only common's declarations and its own"),
+        (
+            "float a;|float a;void main(){}",
+            "error: 'a' is declared in both common and scene: the shaders are minimized as one program, so give it one name per part or move it to common.glsl",
+        ),
+        (
+            "|float a;void main(){}|void main(){a=1.;}",
+            "error: 'a' is declared in scene but used in post: a part sees only common's declarations and its own",
+        ),
+        (
+            "|float f(){return 1.;}void main(){}|void main(){gl_FragColor=vec4(f());}",
+            "error: 'f' is declared in scene but used in post: a part sees only common's declarations and its own",
+        ),
         ("float c;|float a=c;void main(){}|void main(){c=1.;}", "float c,a=c;void main(){}void main_post(){c=1.;}"),
-        ("|float a;void main(){}|float a;void main(){}","error: 'a' is declared in both scene and post: the shaders are minimized as one program, so give it one name per part or move it to common.glsl"),
+        (
+            "|float a;void main(){}|float a;void main(){}",
+            "error: 'a' is declared in both scene and post: the shaders are minimized as one program, so give it one name per part or move it to common.glsl",
+        ),
     ];
     let wgsl = [
         ("|fn f(){}fn f(){}", "error: 'f' is declared twice in scene (one declaration per name: no overloads or prototypes)"),
         ("|fn f(){a=1;}", "error: WGSL: 'a' is not declared"),
         ("|fn f(){let a=1;let b=a;}", "fn f(){let a=1;let b=a;}"),
         ("@compute @workgroup_size(1) fn c(){}|", "error: common: WGSL entry point 'c': one per part, none in common"),
-        ("|@compute @workgroup_size(1) fn c(){}@compute @workgroup_size(1) fn d(){}", "error: scene: WGSL entry point 'd': one per part, none in common"),
-        ("|const k=1;@compute @workgroup_size(1) fn c(){}|@compute @workgroup_size(1) fn d(){let x=k;}", "error: 'k' is declared in scene but used in post: a part sees only common's declarations and its own"),
-        ("|fn main2(){}","error: scene: WGSL names starting with main are kept for the entry points"),
+        (
+            "|@compute @workgroup_size(1) fn c(){}@compute @workgroup_size(1) fn d(){}",
+            "error: scene: WGSL entry point 'd': one per part, none in common",
+        ),
+        (
+            "|const k=1;@compute @workgroup_size(1) fn c(){}|@compute @workgroup_size(1) fn d(){let x=k;}",
+            "error: 'k' is declared in scene but used in post: a part sees only common's declarations and its own",
+        ),
+        ("|fn main2(){}", "error: scene: WGSL names starting with main are kept for the entry points"),
     ];
     let failed: Vec<String> = glsl
         .iter()
@@ -97,7 +118,10 @@ fn preprocess_tokenize_parse() {
         ("#if 1\\nfloat a;", "error: GLSL: #if without #endif"),
         ("#define\\n", "error: GLSL line 1: #define needs a name"),
         ("#error boom", "error: GLSL line 1: #error boom"),
-        ("#extension GL_OES_standard_derivatives : enable", "error: GLSL line 1: unsupported directive \"#extension GL_OES_standard_derivatives : enable\""),
+        (
+            "#extension GL_OES_standard_derivatives : enable",
+            "error: GLSL line 1: unsupported directive \"#extension GL_OES_standard_derivatives : enable\"",
+        ),
         ("#define F(a,b) a+b\\nfloat x=F((1.,2.),3.);", "float x=(1.,2.)+3.;"),
         ("#define F(a,b) a+b\\nfloat x=F(1.);", "error: GLSL: macro F takes 2 arguments"),
         ("#define F(a) a\\nfloat F=1.;", "float F=1.;"),

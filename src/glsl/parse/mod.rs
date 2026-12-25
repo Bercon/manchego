@@ -12,16 +12,16 @@ mod tokens;
 mod words;
 
 pub use preprocess::{preprocess, strip_comments};
-pub use tokens::{count, exponent, line_of, tokenize, Kind, Tok};
+pub use tokens::{Kind, Tok, count, exponent, line_of, tokenize};
 pub use words::{
-    binary_level, intern, is_builtin_type, is_io, is_writable, ASSIGN, ASSIGN_OPS, BUILTIN_FUNCTIONS, BUILTIN_TYPES, BUILTIN_VARIABLES, COMMA, KEYWORDS, PRIMARY,
-    TERNARY, UNARY,
+    ASSIGN, ASSIGN_OPS, BUILTIN_FUNCTIONS, BUILTIN_TYPES, BUILTIN_VARIABLES, COMMA, KEYWORDS, PRIMARY, TERNARY, UNARY, binary_level,
+    intern, is_builtin_type, is_io, is_writable,
 };
 
 use crate::glsl::ast::{Id, Module, Node};
 use std::collections::HashSet;
 use tokens::parse_literal;
-use words::{is_keyword, qualified_io, DECL_QUALS, HIGHEST_BINARY, INTERPOLATION, IO_KINDS, LOWEST_BINARY, PARAM_QUALS, PRECISIONS};
+use words::{DECL_QUALS, HIGHEST_BINARY, INTERPOLATION, IO_KINDS, LOWEST_BINARY, PARAM_QUALS, PRECISIONS, is_keyword, qualified_io};
 
 pub type Result<T> = std::result::Result<T, String>;
 
@@ -224,7 +224,9 @@ impl<'a> Parser<'a> {
                         _ => None,
                     })
                     .collect();
-                let last = (i + 1..m.decls.len()).rev().find(|&j| matches!(m.node(m.decls[j]), Node::Function { name, .. } if called.contains(name.as_str())));
+                let last = (i + 1..m.decls.len())
+                    .rev()
+                    .find(|&j| matches!(m.node(m.decls[j]), Node::Function { name, .. } if called.contains(name.as_str())));
                 if let Some(j) = last {
                     let d = m.decls.remove(i);
                     m.decls.insert(j, d);
@@ -379,7 +381,11 @@ impl<'a> Parser<'a> {
                     let n = init.and_then(|i| match self.m.node(i) {
                         Node::Call { callee, args } => {
                             let c = self.m.type_name(*callee);
-                            if c.ends_with("[]") { Some(args.len().to_string()) } else { c.find('[').map(|k| c[k + 1..c.len() - 1].to_string()) }
+                            if c.ends_with("[]") {
+                                Some(args.len().to_string())
+                            } else {
+                                c.find('[').map(|k| c[k + 1..c.len() - 1].to_string())
+                            }
                         }
                         _ => None,
                     });

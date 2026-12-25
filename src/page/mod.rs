@@ -93,8 +93,7 @@ pub enum JsNames<'a> {
 /// The tags a browser recognizes as HTML at the start of a response that has no Content-Type
 /// (WHATWG MIME Sniffing, "identifying a resource with an unknown MIME type").
 const SNIFF_TAGS: [&str; 17] = [
-    "!doctype html", "html", "head", "script", "iframe", "h1", "div", "font", "table", "a", "style",
-    "title", "b", "body", "br", "p", "!--",
+    "!doctype html", "html", "head", "script", "iframe", "h1", "div", "font", "table", "a", "style", "title", "b", "body", "br", "p", "!--",
 ];
 
 /// Whether a browser shows the page as HTML when it comes without a Content-Type, as the .cmd
@@ -103,10 +102,7 @@ pub fn sniffs_as_html(page: &str) -> bool {
     let rest = page.trim_start_matches(['\t', '\n', '\x0c', '\r', ' ']).as_bytes();
     SNIFF_TAGS.iter().any(|tag| {
         let n = tag.len() + 1;
-        rest.len() > n
-            && rest[0] == b'<'
-            && rest[1..n].eq_ignore_ascii_case(tag.as_bytes())
-            && (rest[n] == b' ' || rest[n] == b'>')
+        rest.len() > n && rest[0] == b'<' && rest[1..n].eq_ignore_ascii_case(tag.as_bytes()) && (rest[n] == b' ' || rest[n] == b'>')
     })
 }
 
@@ -293,7 +289,12 @@ fn find_word_token(js: &str) -> Option<String> {
 impl PageSources {
     /// The compressor option set (js::VARIANTS) whose page compresses smallest with this shader
     /// code (each with its best aliases), set in js_variant; the .cmd sizes, VARIANTS' order.
-    pub fn pick_js_variant(&mut self, code: &[String], uniforms: &[(String, String)], modes: &[crate::compress::Mode]) -> Result<Vec<usize>> {
+    pub fn pick_js_variant(
+        &mut self,
+        code: &[String],
+        uniforms: &[(String, String)],
+        modes: &[crate::compress::Mode],
+    ) -> Result<Vec<usize>> {
         // the variants at once, each on its own copy of the sources
         let variants: Vec<usize> = (0..crate::js::VARIANTS.len()).collect();
         let sizes = crate::search::optimizer::par_map(&variants, variants.len(), |&v| -> Result<usize> {
@@ -340,7 +341,8 @@ fn release_script_context(src: &PageSources, debug: bool, aliases: &Aliases) -> 
     let (mut js, context) = release_script_raw(src, debug, aliases)?;
     if !src.site_opts.kinds.is_empty() {
         let found = crate::js_sites::mark(&js, src.auto_base, &src.site_opts)?;
-        let same = |a: &crate::annotations::Group, b: &crate::annotations::Group| a.kind == b.kind && a.members == b.members && a.auto == b.auto;
+        let same =
+            |a: &crate::annotations::Group, b: &crate::annotations::Group| a.kind == b.kind && a.members == b.members && a.auto == b.auto;
         let matches = found.groups.len() == src.auto_groups().len() && found.groups.iter().zip(src.auto_groups()).all(|(a, b)| same(a, b));
         js = if matches {
             found.text
@@ -348,7 +350,12 @@ fn release_script_context(src: &PageSources, debug: bool, aliases: &Aliases) -> 
             // the debug page's own code may have other sites: it prints them as written
             crate::js_sites::drop_barriers(&js)
         } else {
-            let at = found.groups.iter().zip(src.auto_groups()).position(|(a, b)| !same(a, b)).unwrap_or(found.groups.len().min(src.auto_groups().len()));
+            let at = found
+                .groups
+                .iter()
+                .zip(src.auto_groups())
+                .position(|(a, b)| !same(a, b))
+                .unwrap_or(found.groups.len().min(src.auto_groups().len()));
             return Err(format!(
                 "the script's sites (js_sites) differ from one build of the script to the next: {} and {} groups, from group {at}: {:?} / {:?}",
                 found.groups.len(),
@@ -431,7 +438,11 @@ fn has_with_context(js: &str, context: &str) -> bool {
 /// Inside `with (context)` a script name that is one of the context's properties, or a key the
 /// alias loop gives one, would mean that property: the search's names are kept off every key of
 /// every letter choice it switches between, and off the properties' own names.
-pub fn reserve_loop_keys(src: &PageSources, names: std::sync::Arc<crate::js::ScriptNames>, choices: &[Aliases]) -> std::sync::Arc<crate::js::ScriptNames> {
+pub fn reserve_loop_keys(
+    src: &PageSources,
+    names: std::sync::Arc<crate::js::ScriptNames>,
+    choices: &[Aliases],
+) -> std::sync::Arc<crate::js::ScriptNames> {
     if !has_with_context(&src.js, &src.context) {
         return names;
     }
@@ -516,7 +527,9 @@ pub fn rename_uniforms(js: &str, uniforms: &[(String, String)]) -> String {
     let mut rest = js;
     while let Some(at) = rest.find('`') {
         let name = &rest[at + 1..];
-        let new = name.find('`').and_then(|n| uniforms.iter().find(|(old, _)| !old.starts_with('$') && *old == name[..n]).map(|(_, new)| (n, new)));
+        let new = name
+            .find('`')
+            .and_then(|n| uniforms.iter().find(|(old, _)| !old.starts_with('$') && *old == name[..n]).map(|(_, new)| (n, new)));
         out.push_str(&rest[..=at]);
         rest = name;
         if let Some((n, new)) = new {
@@ -619,7 +632,9 @@ mod tests {
     fn shader_defines() {
         let glsl = "#define N 7\nconst float L = 349.5;\nconst int K=3;float CONSTANT_X = 1.;\n";
         let wgsl = "const W = 1920;\nconst H: f32 = 1e3f;\noverride Q = 2.;const U = 2u;\nconst NAMED = vec2f(1, 2);";
-        for (text, name, want) in [(glsl, "N", "7"), (glsl, "L", "349.5"), (glsl, "K", "3"), (wgsl, "W", "1920"), (wgsl, "H", "1e3"), (wgsl, "U", "2")] {
+        for (text, name, want) in
+            [(glsl, "N", "7"), (glsl, "L", "349.5"), (glsl, "K", "3"), (wgsl, "W", "1920"), (wgsl, "H", "1e3"), (wgsl, "U", "2")]
+        {
             assert_eq!(shader_define(text, name).as_deref(), Ok(want), "{name}");
         }
         assert_eq!(shader_define(glsl, "X").unwrap_err(), "neither #define X nor const X found");
@@ -629,7 +644,8 @@ mod tests {
 
     #[test]
     fn sniffing() {
-        for ok in ["<html><canvas>", "<HTML>", "\n <p><canvas id=s>", "<b>x", "<script>a</script>", "<!DOCTYPE html>", "<body onload=f()>"] {
+        for ok in ["<html><canvas>", "<HTML>", "\n <p><canvas id=s>", "<b>x", "<script>a</script>", "<!DOCTYPE html>", "<body onload=f()>"]
+        {
             assert!(sniffs_as_html(ok), "{ok}");
         }
         for bad in ["<canvas id=F>", "Click<canvas>", "<html", "<htmlx>", "<bx>", "<html\n>", ""] {

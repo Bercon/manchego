@@ -42,7 +42,9 @@ pub fn search_plot(history: &[(usize, usize, usize)], polished: usize, fin: usiz
         best_steps.push((s as f64, b as f64));
     }
     let mut out = vec![
-        format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" font-family="Segoe UI, sans-serif" font-size="12">"#),
+        format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" font-family="Segoe UI, sans-serif" font-size="12">"#
+        ),
         format!(r##"<rect width="{w}" height="{h}" fill="#fff"/>"##),
         format!(r##"<text x="{left}" y="22" font-size="14" fill="#222">{}</text>"##, escape(title)),
     ];
@@ -54,7 +56,11 @@ pub fn search_plot(history: &[(usize, usize, usize)], polished: usize, fin: usiz
         let anchor = if x(v) > w - right - 30.0 { "end" } else { "middle" };
         out.push(format!(r##"<text x="{:.1}" y="{}" text-anchor="{anchor}" fill="#666">{}</text>"##, x(v), h - bottom + 16.0, g(v)));
     }
-    out.push(format!(r##"<text x="{}" y="{}" text-anchor="middle" fill="#666">steps</text>"##, float_repr((left + w - right) / 2.0), h - 8.0));
+    out.push(format!(
+        r##"<text x="{}" y="{}" text-anchor="middle" fill="#666">steps</text>"##,
+        float_repr((left + w - right) / 2.0),
+        h - 8.0
+    ));
     out.push(format!(r##"<line x1="{left}" x2="{}" y1="{}" y2="{}" stroke="#999"/>"##, w - right, h - bottom, h - bottom));
     let cur: Vec<(f64, f64)> = history.iter().map(|&(a, _, c)| (a as f64, c as f64)).collect();
     out.push(line(&cur, "#bbb", 1));

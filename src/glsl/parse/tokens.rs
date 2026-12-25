@@ -1,7 +1,7 @@
 //! The GLSL tokenizer and literals; the token type and the number helpers serve WGSL's too.
 
-use super::words::OPS;
 use super::Result;
+use super::words::OPS;
 use crate::glsl::ast::Literal;
 use crate::glsl::dec::Dec;
 

@@ -3,9 +3,9 @@
 
 use crate::glsl::ast::{Id, Lang, Literal, Module, Node};
 use crate::glsl::dec::Dec;
-use crate::glsl::effects::{walk, Effects};
+use crate::glsl::effects::{Effects, walk};
 use crate::glsl::print::{comma_allowed, format_literal};
-use crate::glsl::types::{swizzle_indices, type_of, vec_size, ScopedTypes, TypeEnv};
+use crate::glsl::types::{ScopedTypes, TypeEnv, swizzle_indices, type_of, vec_size};
 use std::collections::HashSet;
 
 pub const FIELD_SETS: [&str; 3] = ["xyzw", "rgba", "stpq"];
@@ -74,10 +74,8 @@ fn add_literal_spellings(m: &mut Module) {
         })
         .flatten()
         .collect();
-    let lits: Vec<Id> = all
-        .into_iter()
-        .filter(|&n| !options.contains(&n) && matches!(m.node(n), Node::Literal(l) if decimal_text(l).is_some()))
-        .collect();
+    let lits: Vec<Id> =
+        all.into_iter().filter(|&n| !options.contains(&n) && matches!(m.node(n), Node::Literal(l) if decimal_text(l).is_some())).collect();
     for n in lits {
         let Node::Literal(l) = m.node(n).clone() else { unreachable!() };
         let text = decimal_text(&l).unwrap();
@@ -112,7 +110,9 @@ fn replace_literal(m: &mut Module, (call, k, arg, lit): (Id, usize, Id, Id), cho
 /// constructor is an f32 or converts to one, so both are the same value. (Generic `vec3(..)`
 /// takes its type from its arguments: not there.)
 fn add_wgsl_ctor_choices(m: &mut Module) {
-    let float_ctor = |name: &str| matches!(name, "f32" | "vec2f" | "vec3f" | "vec4f") || name.contains("<f32>") || (name.starts_with("mat") && name.ends_with('f'));
+    let float_ctor = |name: &str| {
+        matches!(name, "f32" | "vec2f" | "vec3f" | "vec4f") || name.contains("<f32>") || (name.starts_with("mat") && name.ends_with('f'))
+    };
     let mut found: Vec<(Id, usize, Id, Id)> = Vec::new();
     for d in m.decls.clone() {
         for n in walk(m, d) {
@@ -163,10 +163,7 @@ fn single_return(m: &Module, mut s: Id) -> Option<Id> {
 /// `select` abstract).
 fn add_select_returns(m: &mut Module) {
     let fx = Effects::new(m, &m.decls);
-    let selectable = |ty: &str| {
-        matches!(ty, "f32" | "f16" | "i32" | "u32" | "bool")
-            || ty.starts_with("vec")
-    };
+    let selectable = |ty: &str| matches!(ty, "f32" | "f16" | "i32" | "u32" | "bool") || ty.starts_with("vec");
     for d in m.decls.clone() {
         let Node::Function { ret, .. } = m.node(d).clone() else { continue };
         if !matches!(m.node(ret), Node::Type { name, .. } if selectable(name)) {
@@ -187,7 +184,11 @@ fn add_select_returns(m: &mut Module) {
                     _ => None,
                 };
                 let ok = found.is_some_and(|(c, a, b, _)| {
-                    fx.pure(m, a) && fx.pure(m, b) && fx.pure(m, c) && crate::glsl::tree::wgsl_concrete(m, a) && crate::glsl::tree::wgsl_concrete(m, b)
+                    fx.pure(m, a)
+                        && fx.pure(m, b)
+                        && fx.pure(m, c)
+                        && crate::glsl::tree::wgsl_concrete(m, a)
+                        && crate::glsl::tree::wgsl_concrete(m, b)
                 });
                 match found {
                     Some((cond, a, b, n)) if ok => {
@@ -234,9 +235,10 @@ pub fn add_print_choices(m: &mut Module) -> (Vec<Id>, Vec<(Id, Vec<u8>)>) {
                 Node::If { then, other, .. } => {
                     let mut v = vec![*then];
                     if let Some(o) = other
-                        && matches!(m.node(*o), Node::Block { .. }) {
-                            v.push(*o);
-                        }
+                        && matches!(m.node(*o), Node::Block { .. })
+                    {
+                        v.push(*o);
+                    }
                     v
                 }
                 Node::For { body, .. } | Node::While { body, .. } | Node::DoWhile { body, .. } => vec![*body],
@@ -244,9 +246,10 @@ pub fn add_print_choices(m: &mut Module) -> (Vec<Id>, Vec<(Id, Vec<u8>)>) {
                     for (k, &a) in args.iter().enumerate() {
                         let lit = unsigned(m, a);
                         if let Node::Literal(l) = m.node(lit)
-                            && int_text(l).is_some() {
-                                ctor_args.push((n, k, a, lit));
-                            }
+                            && int_text(l).is_some()
+                        {
+                            ctor_args.push((n, k, a, lit));
+                        }
                     }
                     vec![]
                 }
@@ -334,7 +337,8 @@ impl SwizzleFinder {
                 if *op == "*" && self.scalar_mul.is_some() {
                     // (WGSL: `?vec3` and `?` are types the inference doesn't know)
                     let known = |e: Id| type_of(&self.t, m, e).is_some_and(|t| !t.starts_with("mat") && !t.starts_with('?'));
-                    if known(*left) && known(*right)
+                    if known(*left)
+                        && known(*right)
                         && let Some(set) = self.scalar_mul.as_mut()
                     {
                         set.insert(e);
@@ -362,9 +366,11 @@ impl SwizzleFinder {
                 self.expr(m, *expr);
                 if let Some(t) = type_of(&self.t, m, *expr)
                     && let Some(idx) = swizzle_indices(name)
-                        && vec_size(&t) > 1 && !self.t.is_struct(&t) {
-                            self.found.push((e, idx));
-                        }
+                    && vec_size(&t) > 1
+                    && !self.t.is_struct(&t)
+                {
+                    self.found.push((e, idx));
+                }
             }
             Node::Choice { options, .. } => {
                 for &o in options {
@@ -490,8 +496,7 @@ pub fn swappable_binaries(m: &Module) -> Vec<Id> {
         COMMUTATIVE
     };
     let fx = Effects::new(m, &m.decls);
-    all
-        .into_iter()
+    all.into_iter()
         .filter(|n| !loop_conds.contains(n))
         .filter(|&n| match m.node(n) {
             Node::Binary { op, left, right } => {

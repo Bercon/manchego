@@ -1,8 +1,8 @@
 //! The report's links: which bytes of the source files each token of the page came from (map.rs), and
 //! the parameters whose values it holds.
 
-use super::align::{pairs, region_tokens, significant, text_tokens, Tok};
-use super::map::{key, seed_extend, SrcTok};
+use super::align::{Tok, pairs, region_tokens, significant, text_tokens};
+use super::map::{SrcTok, key, seed_extend};
 use super::{Doc, Kind, Lang, Link, Report};
 
 /// The documents region `r`'s code comes from: (doc, its own) where own are the part's own files
@@ -51,7 +51,10 @@ pub(super) fn region_links(report: &Report, r: usize, readable: Option<(&str, La
         .iter()
         .flat_map(|&(n, own)| {
             let d = &report.docs[n];
-            d.tokens.iter().filter(|t| significant(t.2)).map(move |&(s, e, k)| (key(k, &d.text[s..e]), SrcTok { doc: n, start: s, end: e, own }))
+            d.tokens
+                .iter()
+                .filter(|t| significant(t.2))
+                .map(move |&(s, e, k)| (key(k, &d.text[s..e]), SrcTok { doc: n, start: s, end: e, own }))
         })
         .collect();
     let keys: Vec<String> = theirs.iter().map(|(k, t)| key(*k, t)).collect();
@@ -113,7 +116,10 @@ fn entries(d: &Doc) -> Vec<Entry> {
             while m < toks.len() {
                 let (s2, e2, k2) = toks[m];
                 let w = &text[s2..e2];
-                if d2 == 0 && (w == "," || w == "}" && depth == 1) || k2 == Kind::Attr && d2 == 0 && depth == 0 && col(s2) <= key_col || col(s2) == 0 && depth == 0 {
+                if d2 == 0 && (w == "," || w == "}" && depth == 1)
+                    || k2 == Kind::Attr && d2 == 0 && depth == 0 && col(s2) <= key_col
+                    || col(s2) == 0 && depth == 0
+                {
                     break;
                 }
                 match w {
@@ -138,11 +144,7 @@ fn entries(d: &Doc) -> Vec<Entry> {
 /// string) a token replaced by its value links to that token's entry, and to the constants its
 /// value names.
 pub(super) fn parameter_links(report: &Report, links: &[(usize, Link)]) -> Vec<Link> {
-    let Some(pd) = report
-        .docs
-        .iter()
-        .position(|d| d.role.split(", ").any(|r| r == "parameters"))
-    else {
+    let Some(pd) = report.docs.iter().position(|d| d.role.split(", ").any(|r| r == "parameters")) else {
         return vec![];
     };
     let all = entries(&report.docs[pd]);
@@ -153,7 +155,9 @@ pub(super) fn parameter_links(report: &Report, links: &[(usize, Link)]) -> Vec<L
             continue;
         }
         let text = &report.docs[l.doc].text[l.at.0..l.at.1];
-        let words = text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).filter(|w| w.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_'));
+        let words = text
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .filter(|w| w.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_'));
         for w in words {
             let Some(e) = find("tokens", w) else { continue };
             out.push(Link { page: l.page, doc: pd, at: e.at, exact: true });

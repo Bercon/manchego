@@ -6,15 +6,15 @@ mod output;
 mod search;
 
 use output::finish_build;
-pub use search::{run_search, setup_search, SearchSetup, Searched};
+pub use search::{SearchSetup, Searched, run_search, setup_search};
 
 use crate::api::Api;
 use crate::compress;
 use crate::glsl::ast::Node;
-use crate::glsl::minify::{minify_program, Program, TreeCost, PASSES};
-use crate::glsl::parse::{is_io, Result};
-use crate::glsl::program::{names_for, split_program, PrintMode};
-use crate::page::{self, best_aliases, build_page_with, Aliases, JsNames};
+use crate::glsl::minify::{PASSES, Program, TreeCost, minify_program};
+use crate::glsl::parse::{Result, is_io};
+use crate::glsl::program::{PrintMode, names_for, split_program};
+use crate::page::{self, Aliases, JsNames, best_aliases, build_page_with};
 use crate::project::{Project, Queue, SearchCost};
 use crate::search::optimizer::Options as SearchOptions;
 use crate::search::state::{MoveKind, SearchState};
@@ -133,11 +133,15 @@ fn pin_names(state: &mut SearchState, project: &Project, script: &[(String, Stri
     if names.is_empty() {
         return Ok(());
     }
-    let in_shaders = |from: &String| state.a.module_syms.iter().chain(&state.a.locals).any(|s| &s.name == from) || state.a.original.iter().any(|(_, n)| n == from);
+    let in_shaders = |from: &String| {
+        state.a.module_syms.iter().chain(&state.a.locals).any(|s| &s.name == from) || state.a.original.iter().any(|(_, n)| n == from)
+    };
     names.retain(|(from, to)| in_shaders(from) || !script.contains(&(from.clone(), to.clone())));
     for (from, to) in &names {
         if !short.contains(to) {
-            return Err(format!("names: '{from}' -> '{to}': '{to}' is not a name the shaders may use (a reserved word, builtin or substituted letter?)"));
+            return Err(format!(
+                "names: '{from}' -> '{to}': '{to}' is not a name the shaders may use (a reserved word, builtin or substituted letter?)"
+            ));
         }
         if !state.a.module_syms.iter().chain(&state.a.locals).any(|s| &s.name == from) && !state.a.original.iter().any(|(_, n)| n == from) {
             return Err(format!("names: '{from}': no shader or script name '{from}'"));
@@ -177,7 +181,8 @@ pub fn search_options(project: &Project, resumed: bool) -> SearchOptions {
     o.wide_polish = s.polish.wide(s.steps);
     o.auto_polish = s.polish == crate::project::Polish::Auto && o.wide_polish;
     o.early_stop = s.early_stop;
-    o.mildest_ascent = s.mildest_ascent.unwrap_or(if o.wide_polish { crate::project::MILDEST_ASCENT_WIDE } else { crate::project::MILDEST_ASCENT });
+    o.mildest_ascent =
+        s.mildest_ascent.unwrap_or(if o.wide_polish { crate::project::MILDEST_ASCENT_WIDE } else { crate::project::MILDEST_ASCENT });
     o
 }
 
@@ -239,7 +244,9 @@ fn end_line(p: &mut Prepared, o: &Options) -> Result<()> {
     });
     let mut tried: Vec<_> = tried.into_iter().flatten().collect();
     tried.sort_by_key(|t| t.0);
-    let short = tried.into_iter().find_map(|(_, s, page)| crate::zip::cmd(&page).ok().filter(|c| c.1 == crate::zip::HEADER && c.0.len() < file.len()).map(|c| (s, c.0.len())));
+    let short = tried.into_iter().find_map(|(_, s, page)| {
+        crate::zip::cmd(&page).ok().filter(|c| c.1 == crate::zip::HEADER && c.0.len() < file.len()).map(|c| (s, c.0.len()))
+    });
     if let Some((state, size)) = short {
         crate::note!("ZIP: a page with the short header, {size} bytes instead of {}", file.len());
         (p.state, p.aliases) = (state, Some(aliases));
@@ -308,7 +315,11 @@ pub fn prepare(project: &Project, o: &Options) -> Result<Prepared> {
     let mut tree_cost = TreeCost::new(&src)?;
     tree_cost.rename = rename;
     tree_cost.grouped_locals = project.group_local_names;
-    let program = Program { lang: project.api.lang(), substituted_letters: project.substituted_letters.clone(), script_names: project.script_names()? };
+    let program = Program {
+        lang: project.api.lang(),
+        substituted_letters: project.substituted_letters.clone(),
+        script_names: project.script_names()?,
+    };
     let mut tree = minify_program(&program, &sources, &passes, Some(&tree_cost), o.search.threads, o.log_passes)?;
     if project.api == Api::WebGl1 && tree.decls.iter().any(|&d| matches!(tree.node(d), Node::VarDecl { kind, .. } if is_io(kind))) {
         return Err("the shaders declare in / out variables, which are GLSL ES 3.00: set api: webgl2 in manchego.yaml".into());

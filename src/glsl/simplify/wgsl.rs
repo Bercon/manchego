@@ -24,10 +24,11 @@ pub(super) fn wgsl_pointers(m: &mut Module) -> bool {
                 let Node::Unary { op, expr } = m.node(c).clone() else { continue };
                 // the inner of `*&x` / `&*p`
                 if let Node::Unary { op: inner_op, expr: x } = m.node(expr).clone()
-                    && ((op == "*" && inner_op == "&") || (op == "&" && inner_op == "*")) {
-                        new[k] = x;
-                        continue;
-                    }
+                    && ((op == "*" && inner_op == "&") || (op == "&" && inner_op == "*"))
+                {
+                    new[k] = x;
+                    continue;
+                }
                 // `(*p)[i]`, `(*p).f`: the deref is the indexed / member expression
                 let is_base = k == 0 && matches!(m.node(n), Node::Index { .. } | Node::Member { .. });
                 if op == "*" && is_base {
@@ -53,19 +54,27 @@ pub(super) fn wgsl_int_literals(m: &mut Module) -> bool {
     if m.lang != Lang::Wgsl {
         return false;
     }
-    let user: HashSet<String> = m.decls.iter().filter_map(|&d| match m.node(d) {
-        Node::Function { name, .. } => Some(name.clone()),
-        _ => None,
-    }).collect();
+    let user: HashSet<String> = m
+        .decls
+        .iter()
+        .filter_map(|&d| match m.node(d) {
+            Node::Function { name, .. } => Some(name.clone()),
+            _ => None,
+        })
+        .collect();
     // builtins whose float arguments all have one type (select: the first two)
     let same_type = |name: &str| -> Option<usize> {
         match name {
-            "min" | "max" | "clamp" | "mix" | "pow" | "step" | "smoothstep" | "atan2" | "distance" | "dot" | "fma" | "cross" => Some(usize::MAX),
+            "min" | "max" | "clamp" | "mix" | "pow" | "step" | "smoothstep" | "atan2" | "distance" | "dot" | "fma" | "cross" => {
+                Some(usize::MAX)
+            }
             "select" => Some(2),
             _ => None,
         }
     };
-    let float_ctor = |name: &str| matches!(name, "f32" | "vec2f" | "vec3f" | "vec4f") || name.contains("<f32>") || (name.starts_with("mat") && name.ends_with('f'));
+    let float_ctor = |name: &str| {
+        matches!(name, "f32" | "vec2f" | "vec3f" | "vec4f") || name.contains("<f32>") || (name.starts_with("mat") && name.ends_with('f'))
+    };
     let concrete = Concrete::new(m);
     let wgsl_concrete = |m: &Module, e: Id| concrete.is(m, e);
     let mut todo: Vec<Id> = Vec::new();
@@ -136,7 +145,8 @@ pub(super) fn wgsl_constructors(m: &mut Module) -> bool {
             let Node::Call { callee, args } = m.node(n).clone() else { continue };
             let name = m.type_name(callee).to_string();
             let b = name.as_bytes();
-            let typed_vec = b.len() == 5 && name.starts_with("vec") && matches!(b[3], b'2'..=b'4') && matches!(b[4], b'f' | b'i' | b'u' | b'h');
+            let typed_vec =
+                b.len() == 5 && name.starts_with("vec") && matches!(b[3], b'2'..=b'4') && matches!(b[4], b'f' | b'i' | b'u' | b'h');
             if !typed_vec {
                 continue;
             }

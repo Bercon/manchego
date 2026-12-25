@@ -19,11 +19,7 @@ fn pow10(n: u64) -> BigUint {
 }
 
 fn digit_count(x: &BigUint) -> u64 {
-    if x.is_zero() {
-        1
-    } else {
-        x.to_str_radix(10).len() as u64
-    }
+    if x.is_zero() { 1 } else { x.to_str_radix(10).len() as u64 }
 }
 
 impl Dec {
@@ -105,21 +101,13 @@ impl Dec {
     }
     /// The integer value (truncated toward zero).
     pub fn to_i128(&self) -> Option<i128> {
-        let mag = if self.exp >= 0 {
-            &self.coef * pow10(self.exp as u64)
-        } else {
-            &self.coef / pow10((-self.exp) as u64)
-        };
+        let mag = if self.exp >= 0 { &self.coef * pow10(self.exp as u64) } else { &self.coef / pow10((-self.exp) as u64) };
         let v = mag.to_i128()?;
         Some(if self.neg { -v } else { v })
     }
     /// The digits of an integer value.
     pub fn int_string(&self) -> String {
-        let mag = if self.exp >= 0 {
-            &self.coef * pow10(self.exp as u64)
-        } else {
-            &self.coef / pow10((-self.exp) as u64)
-        };
+        let mag = if self.exp >= 0 { &self.coef * pow10(self.exp as u64) } else { &self.coef / pow10((-self.exp) as u64) };
         let s = mag.to_str_radix(10);
         if self.neg && !mag.is_zero() { format!("-{s}") } else { s }
     }

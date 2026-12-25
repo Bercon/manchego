@@ -1,0 +1,7 @@
+# Only options that stable rustfmt takes.
+max_width = 140
+# Calls, chains, struct literals and short ifs stay on one line up to max_width
+# (rustfmt's defaults break most of them at 50-60 characters)
+use_small_heuristics = "Max"
+# Tables of words fill their lines instead of taking a line for each word
+short_array_element_width_threshold = 50

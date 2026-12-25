@@ -9,10 +9,9 @@ use crate::glsl::parse::is_builtin_type;
 const SWIZZLE_SETS: [&str; 3] = ["xyzw", "rgba", "stpq"];
 
 const SAME_AS_FIRST: &[&str] = &[
-    "radians", "degrees", "sin", "cos", "tan", "asin", "acos", "atan", "pow", "exp", "log", "exp2", "log2", "sqrt",
-    "inversesqrt", "abs", "sign", "floor", "ceil", "fract", "mod", "min", "max", "clamp", "mix", "normalize",
-    "faceforward", "reflect", "refract", "matrixCompMult", "not", "dFdx", "dFdy", "fwidth",
-    // GLSL ES 3.00
+    "radians", "degrees", "sin", "cos", "tan", "asin", "acos", "atan", "pow", "exp", "log", "exp2", "log2", "sqrt", "inversesqrt", "abs",
+    "sign", "floor", "ceil", "fract", "mod", "min", "max", "clamp", "mix", "normalize", "faceforward", "reflect", "refract",
+    "matrixCompMult", "not", "dFdx", "dFdy", "fwidth", // GLSL ES 3.00
     "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "trunc", "round", "roundEven", "transpose", "inverse",
     // WGSL (`select(f, t, c)`: f's type)
     "inverseSqrt", "saturate", "fma", "atan2", "select", "dpdx", "dpdy", "quantizeToF16",
@@ -36,11 +35,7 @@ pub fn vec_size(t: &str) -> usize {
         "float" | "int" | "bool" => 1,
         _ => {
             let (head, last) = t.split_at(t.len().saturating_sub(1));
-            if matches!(last, "2" | "3" | "4") && matches!(head, "vec" | "ivec" | "bvec") {
-                last.parse().unwrap()
-            } else {
-                0
-            }
+            if matches!(last, "2" | "3" | "4") && matches!(head, "vec" | "ivec" | "bvec") { last.parse().unwrap() } else { 0 }
         }
     }
 }
@@ -111,7 +106,18 @@ fn wgsl_canonical(name: &str) -> String {
         (h.to_string(), rest.strip_suffix('>').map(|e| e.to_string()))
     } else if n.len() > 4 && (n.starts_with("vec") || n.starts_with("mat")) && n.ends_with(['f', 'i', 'u', 'h']) {
         let (h, last) = n.split_at(n.len() - 1);
-        (h.to_string(), Some(match last { "f" => "f32", "i" => "i32", "u" => "u32", _ => "f16" }.to_string()))
+        (
+            h.to_string(),
+            Some(
+                match last {
+                    "f" => "f32",
+                    "i" => "i32",
+                    "u" => "u32",
+                    _ => "f16",
+                }
+                .to_string(),
+            ),
+        )
     } else {
         (n.clone(), None)
     };
@@ -165,7 +171,11 @@ pub fn canonical_name(m: &Module, name: &str) -> String {
 
 /// A type the inference names, as the module's language writes it.
 pub fn spelled(m: &Module, canonical: &str) -> String {
-    if m.lang == crate::glsl::ast::Lang::Wgsl { wgsl_spelling(canonical).unwrap_or_else(|| canonical.to_string()) } else { canonical.to_string() }
+    if m.lang == crate::glsl::ast::Lang::Wgsl {
+        wgsl_spelling(canonical).unwrap_or_else(|| canonical.to_string())
+    } else {
+        canonical.to_string()
+    }
 }
 
 fn arith_type(a: Option<String>, b: Option<String>) -> Option<String> {
@@ -405,16 +415,56 @@ mod tests {
     fn expression_types() {
         // (expression, its type; "-" unknown), each the initializer of a local in main
         let cases = [
-            ("gl_PointCoord", "vec2"), ("gl_FragDepth", "float"), ("gl_VertexID", "int"), ("gl_MaxDrawBuffers", "int"),
-            ("gl_FrontFacing", "bool"), ("true", "bool"), ("0x1u", "uint"), ("1", "int"), ("p", "vec3"),
-            ("p.x", "float"), ("q.yx", "ivec2"), ("r.xy", "bvec2"), ("s.f", "float"), ("s.g.y", "float"), ("s.nope", "-"),
-            ("p.length()", "int"), ("a[1]", "float"), ("p[0]", "float"), ("q[0]", "int"), ("M[0]", "vec3"), ("s[0]", "-"),
-            ("float[](1.,2.)", "float[2]"), ("float[2](1.,2.)", "float[2]"), ("S(1.,vec2(1.))", "S"), ("h(1.)", "float"),
-            ("any(r)", "bool"), ("determinant(M)", "float"), ("textureSize(t,0)", "-"), ("texture2D(t,p.xy)", "vec4"),
-            ("lessThan(p,p)", "bvec3"), ("equal(1.,1.)", "-"), ("cross(p,p)", "vec3"), ("length(p)", "float"),
-            ("step(1.,p)", "vec3"), ("smoothstep(0.,1.,p)", "vec3"), ("abs(q)", "ivec2"), ("transpose(M)", "mat3"),
-            ("(1.,p)", "vec3"), ("r.x?p:p", "vec3"), ("!true", "bool"), ("-q", "ivec2"), ("q*2", "ivec2"), ("p*2.", "vec3"),
-            ("2.*p", "vec3"), ("M*p", "vec3"), ("p*M", "vec3"), ("M*M", "mat3"), ("p<p", "bool"), ("p+q", "-"), ("(1. /*| 2. */)", "float"),
+            ("gl_PointCoord", "vec2"),
+            ("gl_FragDepth", "float"),
+            ("gl_VertexID", "int"),
+            ("gl_MaxDrawBuffers", "int"),
+            ("gl_FrontFacing", "bool"),
+            ("true", "bool"),
+            ("0x1u", "uint"),
+            ("1", "int"),
+            ("p", "vec3"),
+            ("p.x", "float"),
+            ("q.yx", "ivec2"),
+            ("r.xy", "bvec2"),
+            ("s.f", "float"),
+            ("s.g.y", "float"),
+            ("s.nope", "-"),
+            ("p.length()", "int"),
+            ("a[1]", "float"),
+            ("p[0]", "float"),
+            ("q[0]", "int"),
+            ("M[0]", "vec3"),
+            ("s[0]", "-"),
+            ("float[](1.,2.)", "float[2]"),
+            ("float[2](1.,2.)", "float[2]"),
+            ("S(1.,vec2(1.))", "S"),
+            ("h(1.)", "float"),
+            ("any(r)", "bool"),
+            ("determinant(M)", "float"),
+            ("textureSize(t,0)", "-"),
+            ("texture2D(t,p.xy)", "vec4"),
+            ("lessThan(p,p)", "bvec3"),
+            ("equal(1.,1.)", "-"),
+            ("cross(p,p)", "vec3"),
+            ("length(p)", "float"),
+            ("step(1.,p)", "vec3"),
+            ("smoothstep(0.,1.,p)", "vec3"),
+            ("abs(q)", "ivec2"),
+            ("transpose(M)", "mat3"),
+            ("(1.,p)", "vec3"),
+            ("r.x?p:p", "vec3"),
+            ("!true", "bool"),
+            ("-q", "ivec2"),
+            ("q*2", "ivec2"),
+            ("p*2.", "vec3"),
+            ("2.*p", "vec3"),
+            ("M*p", "vec3"),
+            ("p*M", "vec3"),
+            ("M*M", "mat3"),
+            ("p<p", "bool"),
+            ("p+q", "-"),
+            ("(1. /*| 2. */)", "float"),
         ];
         let decls: String = cases.iter().enumerate().map(|(k, (e, _))| format!("float x{k}={e};")).collect();
         let src = format!(
@@ -425,7 +475,9 @@ mod tests {
         let r = Resolver::new(&m, &m.decls).unwrap();
         let inits: Vec<_> = (0..m.nodes.len() as u32)
             .filter_map(|n| match m.node(n) {
-                Node::VarDecl { name, init: Some(i), .. } if name.starts_with('x') && name[1..].parse::<usize>().is_ok() => Some((name[1..].parse::<usize>().unwrap(), *i)),
+                Node::VarDecl { name, init: Some(i), .. } if name.starts_with('x') && name[1..].parse::<usize>().is_ok() => {
+                    Some((name[1..].parse::<usize>().unwrap(), *i))
+                }
                 _ => None,
             })
             .collect();

@@ -15,7 +15,7 @@ pub use assign::{compound_assign, drop_self_assign};
 pub use locals::{inline_local, multi_use_candidates, multi_use_locals};
 pub use loops::{float_loop, float_loops};
 
-use crate::glsl::ast::{tree_eq, Id, Lang, Module, Node};
+use crate::glsl::ast::{Id, Lang, Module, Node, tree_eq};
 use crate::glsl::dce::{self, terminates};
 use crate::glsl::effects::walk;
 use crate::glsl::fold;
@@ -65,15 +65,16 @@ fn drop_else_after_return(m: &mut Module) -> bool {
         for block in blocks(m, fbody(m, f)) {
             for (k, s) in stmts_of(m, block).into_iter().enumerate() {
                 if let Node::If { then, other: Some(o), .. } = m.node(s).clone()
-                    && terminates(m, then) {
-                        if let Node::If { other, .. } = m.node_mut(s) {
-                            *other = None;
-                        }
-                        let mut st = stmts_of(m, block);
-                        st.insert(k + 1, o);
-                        set_stmts(m, block, st);
-                        return true;
+                    && terminates(m, then)
+                {
+                    if let Node::If { other, .. } = m.node_mut(s) {
+                        *other = None;
                     }
+                    let mut st = stmts_of(m, block);
+                    st.insert(k + 1, o);
+                    set_stmts(m, block, st);
+                    return true;
+                }
             }
         }
     }
@@ -119,14 +120,15 @@ fn ternary_returns(m: &mut Module) -> bool {
                         return true;
                     }
                 } else if k + 1 < st.len()
-                    && let Some(b) = single_return(m, st[k + 1]) {
-                        let t = m.add(Node::Ternary { cond, a, b });
-                        let r = m.add(Node::Return { expr: Some(t) });
-                        let mut st = st.clone();
-                        st.splice(k..k + 2, [r]);
-                        set_stmts(m, block, st);
-                        return true;
-                    }
+                    && let Some(b) = single_return(m, st[k + 1])
+                {
+                    let t = m.add(Node::Ternary { cond, a, b });
+                    let r = m.add(Node::Return { expr: Some(t) });
+                    let mut st = st.clone();
+                    st.splice(k..k + 2, [r]);
+                    set_stmts(m, block, st);
+                    return true;
+                }
             }
         }
     }
@@ -142,7 +144,8 @@ fn vector_ctors(m: &mut Module) -> bool {
     for f in functions(m) {
         for n in walk(m, fbody(m, f)) {
             let Node::Call { callee, args } = m.node(n).clone() else { continue };
-            let wgsl_vec = m.lang == Lang::Wgsl && matches!(m.type_name(callee), "vec2f" | "vec3f" | "vec4f" | "vec2i" | "vec3i" | "vec4i" | "vec2u" | "vec3u" | "vec4u");
+            let wgsl_vec = m.lang == Lang::Wgsl
+                && matches!(m.type_name(callee), "vec2f" | "vec3f" | "vec4f" | "vec2i" | "vec3i" | "vec4i" | "vec2u" | "vec3u" | "vec4u");
             if !(wgsl_vec || matches!(m.type_name(callee), "vec2" | "vec3" | "vec4" | "ivec2" | "ivec3" | "ivec4")) || args.len() < 2 {
                 continue;
             }

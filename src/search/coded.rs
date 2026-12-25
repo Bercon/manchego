@@ -10,14 +10,14 @@
 
 use crate::compress;
 use crate::recode::{self, Coded, Coding, Effort, Follower};
-use crate::search::optimizer::{announce_walks, par_map, run_walks, stopped, Checkpointed, CostFn, Options, Pool, Run};
-use crate::search::polish::polish;
-use crate::search::profile::{time, Step};
+use crate::rng::Rng;
 use crate::search::links;
 use crate::search::odds::Odds;
+use crate::search::optimizer::{Checkpointed, CostFn, Options, Pool, Run, announce_walks, par_map, run_walks, stopped};
+use crate::search::polish::polish;
+use crate::search::profile::{Step, time};
 use crate::search::state::{MoveKind, SearchState};
-use crate::rng::Rng;
-use crate::search::{page_key, PageCost, PageKey};
+use crate::search::{PageCost, PageKey, page_key};
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 use std::time::Instant;
@@ -93,7 +93,9 @@ impl CostFn for CodedCost {
     }
     fn hopeless(&self, parent: &SearchState, child: &SearchState) -> bool {
         (parent.names != child.names || parent.js_names != child.js_names)
-            && links::ties(&self.page, parent).and_then(|t| t.guess((&parent.names, &parent.js_names), child)).is_some_and(|g| g > HOPELESS * 16)
+            && links::ties(&self.page, parent)
+                .and_then(|t| t.guess((&parent.names, &parent.js_names), child))
+                .is_some_and(|g| g > HOPELESS * 16)
     }
     fn cost(&self, state: &mut SearchState) -> usize {
         let data = self.page.page(state);
@@ -147,7 +149,15 @@ pub fn search(start: SearchState, page: Arc<PageCost>, o: &Options, polish_only:
     let first = cost.cost(&mut state);
     let mut best = polish(&mut state, cost.as_ref(), o.threads, true);
     crate::note!("Coded search: {} bits at its first coding, {} polished", first, best);
-    let mut found = Run { best: state.clone(), best_cost: best, history: vec![(0, first, first)], times: vec![0.0], steps: 0, seconds: 0.0, checkpoints: vec![] };
+    let mut found = Run {
+        best: state.clone(),
+        best_cost: best,
+        history: vec![(0, first, first)],
+        times: vec![0.0],
+        steps: 0,
+        seconds: 0.0,
+        checkpoints: vec![],
+    };
     found.log(0, best, best, began);
     let mut starts = vec![state];
     let endless = o.steps == 0;
@@ -190,7 +200,13 @@ pub fn search(start: SearchState, page: Arc<PageCost>, o: &Options, polish_only:
         let mut order: Vec<usize> = (0..runs.len()).collect();
         order.sort_by_key(|&i| (runs[i].best_cost, i));
         order.truncate(KEPT);
-        crate::note!("Round {}: {} to {} bits, {} the median", round + 1, runs[order[0]].best_cost, runs.iter().map(|r| r.best_cost).max().unwrap(), median(&runs));
+        crate::note!(
+            "Round {}: {} to {} bits, {} the median",
+            round + 1,
+            runs[order[0]].best_cost,
+            runs.iter().map(|r| r.best_cost).max().unwrap(),
+            median(&runs)
+        );
         starts = order.iter().map(|&i| runs[i].best.clone()).collect();
         best = best.min(runs[winner].best_cost);
         if o.checkpoints {
@@ -214,7 +230,10 @@ pub fn search(start: SearchState, page: Arc<PageCost>, o: &Options, polish_only:
         && let (Some(coded), Some(spots)) = (&state.coded, links::spots(&page, &state))
     {
         let (copies, ends, renames) = links::at_names(coded, &spots);
-        eprintln!("Copies: {copies} from the page; {ends} of their {} ends are at two words that differ, {renames} at a name to give", 2 * copies);
+        eprintln!(
+            "Copies: {copies} from the page; {ends} of their {} ends are at two words that differ, {renames} at a name to give",
+            2 * copies
+        );
     }
     (found.best, found.best_cost) = (state, best);
     let coding = found.best.coded.as_ref().map(|c| c.coding.clone());
@@ -242,7 +261,10 @@ fn end_line(state: SearchState, cost: usize, page: &PageCost, o: &Options) -> (S
     tried.sort_by_key(|t| t.0);
     let n = tried.len();
     let found = tried.into_iter().find(|t| short(&t.1));
-    crate::note!("ZIP: {n} pages near the best end cmd's line, {}", found.as_ref().map_or("none fit".into(), |f| format!("the smallest {:+} bits", f.0 as isize - cost as isize)));
+    crate::note!(
+        "ZIP: {n} pages near the best end cmd's line, {}",
+        found.as_ref().map_or("none fit".into(), |f| format!("the smallest {:+} bits", f.0 as isize - cost as isize))
+    );
     found.map_or((state, cost), |(c, s)| (s, c))
 }
 

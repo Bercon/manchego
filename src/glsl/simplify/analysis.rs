@@ -2,7 +2,7 @@
 //! a statement sits.
 
 use crate::glsl::ast::{Id, Lang, Module, Node};
-use crate::glsl::effects::{walk, Effects};
+use crate::glsl::effects::{Effects, walk};
 use crate::glsl::resolve::Resolver;
 use crate::glsl::tree::*;
 use std::collections::{HashMap, HashSet};
@@ -86,8 +86,12 @@ pub(super) fn remote_names(m: &Module) -> (HashSet<String>, HashSet<String>) {
     }
     for n in m.decls.iter().flat_map(|&d| walk(m, d)) {
         match m.node(n) {
-            Node::VarDecl { name, ty, .. } | Node::Param { name, ty, .. } if m.type_name(*ty).starts_with("ptr<") => pointers.extend([name.clone()]),
-            Node::VarDecl { name, init: Some(i), .. } if matches!(m.node(*i), Node::Unary { op: "&", .. }) => pointers.extend([name.clone()]),
+            Node::VarDecl { name, ty, .. } | Node::Param { name, ty, .. } if m.type_name(*ty).starts_with("ptr<") => {
+                pointers.extend([name.clone()])
+            }
+            Node::VarDecl { name, init: Some(i), .. } if matches!(m.node(*i), Node::Unary { op: "&", .. }) => {
+                pointers.extend([name.clone()])
+            }
             Node::Unary { op: "&", expr } => remote.extend(names_in(m, *expr)),
             Node::Call { callee, args } if m.type_name(*callee) == "textureStore" => remote.extend(names_in(m, args[0])),
             _ => {}
@@ -145,7 +149,9 @@ pub(super) fn unwritten(m: &Module, stmts: &[Id], names: &HashSet<String>, ctx: 
         if written_names(m, s, &ctx.funcs).iter().any(|n| names.contains(n)) {
             return false;
         }
-        if global_reads && walk(m, s).iter().any(|&n| matches!(m.node(n), Node::Call { callee, .. } if ctx.fx.impure.contains(m.type_name(*callee)))) {
+        if global_reads
+            && walk(m, s).iter().any(|&n| matches!(m.node(n), Node::Call { callee, .. } if ctx.fx.impure.contains(m.type_name(*callee))))
+        {
             return false;
         }
     }
@@ -167,12 +173,14 @@ pub(super) fn declared_in(m: &Module, stmts: &[Id]) -> HashSet<String> {
 /// The value's inputs that may change: written locals / globals it names, globals its calls read.
 pub(super) fn value_reads(m: &Module, init: Id, written: &HashSet<String>, ctx: &Ctx) -> (HashSet<String>, HashSet<String>) {
     let names = names_in(m, init);
-    let mut reads: HashSet<String> = names.iter().filter(|n| written.contains(*n) || ctx.written_globals.contains(*n) || ctx.remote.contains(*n)).cloned().collect();
+    let mut reads: HashSet<String> =
+        names.iter().filter(|n| written.contains(*n) || ctx.written_globals.contains(*n) || ctx.remote.contains(*n)).cloned().collect();
     for x in walk(m, init) {
         if let Node::Call { callee, .. } = m.node(x)
-            && let Some(r) = ctx.reads.get(m.type_name(*callee)) {
-                reads.extend(r.iter().cloned());
-            }
+            && let Some(r) = ctx.reads.get(m.type_name(*callee))
+        {
+            reads.extend(r.iter().cloned());
+        }
     }
     (names, reads)
 }

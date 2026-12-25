@@ -2,11 +2,11 @@
 //! its parse, the rest is parsed again at the code lengths of the first. A few milliseconds less
 //! than a stream of Brotli's own, and a smaller one, as the first page's coding was searched.
 
-use super::held::Codes;
 use super::dictionary::Met;
-use super::parse::{alike, Costs, Offers, View, Window};
-use super::state::{lengths, ring_after, Counts, Edit, Lengths, Places, State, Work};
-use super::symbols::{context, turned, FIRST_RING};
+use super::held::Codes;
+use super::parse::{Costs, Offers, View, Window, alike};
+use super::state::{Counts, Edit, Lengths, Places, State, Work, lengths, ring_after};
+use super::symbols::{FIRST_RING, context, turned};
 use super::{Coding, Copy, Meter, Page, Word};
 use crate::rng::Rng;
 use std::sync::OnceLock;
@@ -331,7 +331,8 @@ impl Offers for Finder {
                 while tries > 0 && p + longest < n && old != NONE {
                     let at = self.to[old as usize] as usize;
                     if at != NONE as usize {
-                        let may = if longest >= 3 { ends(at, longest) == ends(p, longest) } else { data[at + longest] == data[p + longest] };
+                        let may =
+                            if longest >= 3 { ends(at, longest) == ends(p, longest) } else { data[at + longest] == data[p + longest] };
                         if may {
                             let len = alike(&data[p..], &data[at..], n - p);
                             if len > longest {

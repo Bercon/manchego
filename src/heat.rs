@@ -127,7 +127,11 @@ mod tests {
             let bytes = h.total_bits() / 8.0;
             // the symbols only: below the stream, but most of it
             assert!(bytes < h.stream_bytes as f64 && bytes > h.stream_bytes as f64 * 0.7, "{bytes} of {}", h.stream_bytes);
-            assert!(h.refs.iter().all(|r| r.kind != Kind::Copy || page[r.at..r.at + r.len] == page[r.at - r.distance..r.at - r.distance + r.len]));
+            assert!(
+                h.refs
+                    .iter()
+                    .all(|r| r.kind != Kind::Copy || page[r.at..r.at + r.len] == page[r.at - r.distance..r.at - r.distance + r.len])
+            );
         }
     }
 }

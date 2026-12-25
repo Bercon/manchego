@@ -200,7 +200,9 @@ fn sizes(args: &[String]) {
                 let y = it.next().unwrap_or_else(|| fail("-e: a setting"));
                 settings.push((y.clone(), parse_setting(y)));
             }
-            "--threads" => threads = it.next().and_then(|t| t.parse().ok()).filter(|&t| t > 0).unwrap_or_else(|| fail("--threads: a count")),
+            "--threads" => {
+                threads = it.next().and_then(|t| t.parse().ok()).filter(|&t| t > 0).unwrap_or_else(|| fail("--threads: a count"))
+            }
             _ => pages.push(a.clone()),
         }
     }
@@ -308,9 +310,19 @@ fn recode(args: &[String]) {
         }
         println!(
             "{:<34} {} bits, {} copies, blocks {}/{}/{}, trees {}/{}; quick {:+}, exact {:+} ({} as written); searched {:+} bits, {:+} bytes, {secs:.1} s",
-            name(Path::new(p)), bits(&first), coding.copies.len(), coding.literal_blocks.len(), coding.command_blocks.len(), coding.distance_blocks.len(),
-            coding.literal_map.iter().max().unwrap() + 1, coding.distance_map.iter().max().unwrap() + 1,
-            quick - bits(&first), exact - bits(&first), bits(&again) - exact, bits(&last) - bits(&first), last.len() as i64 - first.len() as i64
+            name(Path::new(p)),
+            bits(&first),
+            coding.copies.len(),
+            coding.literal_blocks.len(),
+            coding.command_blocks.len(),
+            coding.distance_blocks.len(),
+            coding.literal_map.iter().max().unwrap() + 1,
+            coding.distance_map.iter().max().unwrap() + 1,
+            quick - bits(&first),
+            exact - bits(&first),
+            bits(&again) - exact,
+            bits(&last) - bits(&first),
+            last.len() as i64 - first.len() as i64
         );
         for (k, v) in [first.len() as i64, again.len() as i64, last.len() as i64, bits(&last) - bits(&first)].into_iter().enumerate() {
             sums[k] += v;
@@ -320,7 +332,15 @@ fn recode(args: &[String]) {
     }
     println!(
         "{} pages: {} bytes, exact codes {:+}, searched {:+} ({:+.2} a page, {:+.1} bits; {} smaller, {} bigger), {:.0} s",
-        pages.len(), sums[0], sums[1] - sums[0], sums[2] - sums[0], (sums[2] - sums[0]) as f64 / pages.len() as f64, sums[3] as f64 / pages.len() as f64, wins[0], wins[1], began.elapsed().as_secs_f64()
+        pages.len(),
+        sums[0],
+        sums[1] - sums[0],
+        sums[2] - sums[0],
+        (sums[2] - sums[0]) as f64 / pages.len() as f64,
+        sums[3] as f64 / pages.len() as f64,
+        wins[0],
+        wins[1],
+        began.elapsed().as_secs_f64()
     );
 }
 
@@ -334,7 +354,11 @@ fn follow(pages: &[String]) {
     for p in pages {
         let data = built_page(p);
         let page = recode::Page::new(&data);
-        let c = recode::improve(&page, &[recode::read(&compress::smallest_stream(&data), &data).unwrap()], recode::Effort { chains: 8, steps: 40_000 });
+        let c = recode::improve(
+            &page,
+            &[recode::read(&compress::smallest_stream(&data), &data).unwrap()],
+            recode::Effort { chains: 8, steps: 40_000 },
+        );
         let base = recode::Coded::new(&data, c, &mut f);
         let bits = |d: &[u8]| compress::bits_cost(d, &compress::MODES[..1]) as i64;
         let brotli = bits(&data);
@@ -349,7 +373,13 @@ fn follow(pages: &[String]) {
                         let (a, b) = (b'a' + rand.below(26) as u8, b'a' + rand.below(26) as u8);
                         let from = rand.below(n * 3 / 4);
                         for x in &mut d[from..from + n / 4] {
-                            *x = if *x == a { b } else if *x == b { a } else { *x };
+                            *x = if *x == a {
+                                b
+                            } else if *x == b {
+                                a
+                            } else {
+                                *x
+                            };
                         }
                     }
                     1 => {
@@ -379,7 +409,14 @@ fn follow(pages: &[String]) {
                 own.push(own_bits - brotli);
             }
             let mean = |v: &[i64]| v.iter().sum::<i64>() as f64 / v.len() as f64;
-            println!("  {}: followed {:+.1} bits, encoded {:+.1}; {:.2} ms, {:.2} ms", ["letters", "traded", "removed", "swapped"][kind], mean(&by), mean(&own), secs[1] * 5.0, secs[0] * 5.0);
+            println!(
+                "  {}: followed {:+.1} bits, encoded {:+.1}; {:.2} ms, {:.2} ms",
+                ["letters", "traded", "removed", "swapped"][kind],
+                mean(&by),
+                mean(&own),
+                secs[1] * 5.0,
+                secs[0] * 5.0
+            );
         }
     }
 }

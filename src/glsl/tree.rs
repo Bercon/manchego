@@ -1,7 +1,7 @@
 //! Tree helpers shared by the passes (expression children, substitution,
 //! replacement by identity, written names, locals, functions and their blocks).
 
-use crate::glsl::ast::{children, Id, Module, Node};
+use crate::glsl::ast::{Id, Module, Node, children};
 use crate::glsl::effects::{qual_last, walk};
 use std::collections::{HashMap, HashSet};
 
@@ -301,9 +301,10 @@ pub fn written_names(m: &Module, node: Id, funcs: &HashMap<String, Id>) -> HashS
                     let Node::Function { params, .. } = m.node(f) else { unreachable!() };
                     for (&p, &a) in params.iter().zip(args) {
                         if is_out(m, p)
-                            && let Node::Ident { name } = m.node(lhs_root(m, a)) {
-                                out.insert(name.clone());
-                            }
+                            && let Node::Ident { name } = m.node(lhs_root(m, a))
+                        {
+                            out.insert(name.clone());
+                        }
                     }
                 }
             }
@@ -416,10 +417,14 @@ impl Concrete {
                 _ => None,
             })
             .collect();
-        let funcs = m.decls.iter().filter_map(|&d| match m.node(d) {
-            Node::Function { name, .. } => Some(name.clone()),
-            _ => None,
-        }).collect();
+        let funcs = m
+            .decls
+            .iter()
+            .filter_map(|&d| match m.node(d) {
+                Node::Function { name, .. } => Some(name.clone()),
+                _ => None,
+            })
+            .collect();
         Concrete { consts, funcs }
     }
 
@@ -444,7 +449,13 @@ pub fn wgsl_literal_fits(lit: &crate::glsl::ast::Literal, ptype: &str) -> bool {
             matches!((t.chars().last().unwrap(), ptype), ('u', "u32") | ('i', "i32") | ('f', "f32") | ('h', "f16"))
         }
         Some(_) => false,
-        None => if lit.is_float { ptype == "f32" } else { ptype == "i32" },
+        None => {
+            if lit.is_float {
+                ptype == "f32"
+            } else {
+                ptype == "i32"
+            }
+        }
     }
 }
 
@@ -464,7 +475,9 @@ pub fn wgsl_literal_as(m: &mut Module, e: Id, ptype: &str) -> Option<Id> {
         return None;
     }
     let new = match ptype {
-        "u32" if !negated => crate::glsl::ast::Literal { value: lit.value.clone(), is_float: false, hex_text: Some(format!("{}u", lit.value.to_i128()?)) },
+        "u32" if !negated => {
+            crate::glsl::ast::Literal { value: lit.value.clone(), is_float: false, hex_text: Some(format!("{}u", lit.value.to_i128()?)) }
+        }
         "f32" => crate::glsl::ast::Literal { value: lit.value, is_float: true, hex_text: None },
         _ => return None,
     };

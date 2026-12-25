@@ -57,8 +57,10 @@ pub fn to_alt_calls(js: &str) -> Result<String> {
             *n = (*n).max(i);
         }
     }
-    let expression: std::collections::HashSet<usize> =
-        marks.iter().filter_map(|&(at, _, gi)| gi.filter(|&(g, i)| i == 0 && last[&g] >= 2 && in_expression(&js[..at])).map(|(g, _)| g)).collect();
+    let expression: std::collections::HashSet<usize> = marks
+        .iter()
+        .filter_map(|&(at, _, gi)| gi.filter(|&(g, i)| i == 0 && last[&g] >= 2 && in_expression(&js[..at])).map(|(g, _)| g))
+        .collect();
     if expression.is_empty() {
         return Ok(js.to_string());
     }
@@ -116,7 +118,8 @@ pub(super) fn in_expression(before: &str) -> bool {
     if "=([,?+-*/%&|^!~<>".contains(c) {
         return true;
     }
-    let word: String = b.chars().rev().take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '$').collect::<Vec<_>>().into_iter().rev().collect();
+    let word: String =
+        b.chars().rev().take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '$').collect::<Vec<_>>().into_iter().rev().collect();
     matches!(word.as_str(), "return" | "typeof" | "void" | "in" | "of" | "new" | "delete" | "await" | "yield" | "instanceof")
 }
 
@@ -152,7 +155,7 @@ pub fn from_alt_calls(js: &str) -> Result<String> {
     }
     use oxc::allocator::Allocator;
     use oxc::ast::ast::*;
-    use oxc::ast_visit::{walk, Visit};
+    use oxc::ast_visit::{Visit, walk};
     use oxc::span::{GetSpan, SourceType};
 
     #[derive(Default)]

@@ -38,10 +38,10 @@ pub use codes::Care;
 pub use follow::{Coded, Follower};
 pub use meter::Meter;
 pub use read::read;
-pub use search::{another, improve, Effort};
+pub use search::{Effort, another, improve};
 
-pub use dictionary::word_bytes;
 use dictionary::word_bits;
+pub use dictionary::word_bytes;
 use symbols::{contexts, distance_symbol, long_distance_symbol};
 
 /// The longest page: distances reach all of it.
@@ -105,7 +105,11 @@ impl Copy {
     /// word is a distance past the start of the page.
     #[inline]
     fn distance_symbol(&self, c: &Coding, ring: &[u32; 4]) -> (usize, u32, u32) {
-        if self.distance == 0 { long_distance_symbol(self.at + 1 + self.word.id, c.postfix, c.direct) } else { distance_symbol(self.distance, ring, c.postfix, c.direct) }
+        if self.distance == 0 {
+            long_distance_symbol(self.at + 1 + self.word.id, c.postfix, c.direct)
+        } else {
+            distance_symbol(self.distance, ring, c.postfix, c.direct)
+        }
     }
 }
 
@@ -252,7 +256,12 @@ mod tests {
             assert!(contexts(mode, &data) == whole, "mode {mode}");
             assert!((0..data.len()).all(|p| context_at(mode, &data, p) == whole[p]), "mode {mode}");
             for n in 0..4 {
-                assert!(contexts(mode, &data[600..600 + n]) == (0..n).map(|i| context(mode, if i > 0 { data[599 + i] } else { 0 }, if i > 1 { data[598 + i] } else { 0 })).collect::<Vec<_>>());
+                assert!(
+                    contexts(mode, &data[600..600 + n])
+                        == (0..n)
+                            .map(|i| context(mode, if i > 0 { data[599 + i] } else { 0 }, if i > 1 { data[598 + i] } else { 0 }))
+                            .collect::<Vec<_>>()
+                );
             }
         }
     }

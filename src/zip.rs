@@ -1,9 +1,9 @@
 //! `output.server: zip`: the `.cmd` is a ZIP file too. Windows' own tar.exe unpacks the page from it
 //! to `.htm` beside it, and cmd opens that in the default browser (docs/BOOTSTRAP.md).
 
-use crate::compress::{line_break_pair, CMD_BUFFER};
-use crate::ppmd;
+use crate::compress::{CMD_BUFFER, line_break_pair};
 use crate::glsl::parse::Result;
+use crate::ppmd;
 
 /// The header with the page's name, up to the packed page: cmd's line ends in the CRC, whose first
 /// byte is an LF (`short`).
@@ -15,7 +15,8 @@ const AROUND: f64 = 5.5;
 
 pub fn crc32(data: &[u8]) -> u32 {
     static TABLE: std::sync::OnceLock<[u32; 256]> = std::sync::OnceLock::new();
-    let table = TABLE.get_or_init(|| std::array::from_fn(|i| (0..8).fold(i as u32, |c, _| c >> 1 ^ if c & 1 == 1 { 0xEDB8_8320 } else { 0 })));
+    let table =
+        TABLE.get_or_init(|| std::array::from_fn(|i| (0..8).fold(i as u32, |c, _| c >> 1 ^ if c & 1 == 1 { 0xEDB8_8320 } else { 0 })));
     !data.iter().fold(!0, |c, &b| c >> 8 ^ table[(c as u8 ^ b) as usize])
 }
 

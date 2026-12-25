@@ -2,7 +2,7 @@
 //! page in tests/snapshots/ byte for byte, and its .cmd size. After a change that is meant to
 //! change the output, `MANCHEGO_BLESS=1 cargo test --release --test examples` rewrites them.
 
-use manchego::build::{build, Options};
+use manchego::build::{Options, build};
 use manchego::project::{Project, SearchCost};
 use manchego::search::optimizer::Options as SearchOptions;
 use std::path::PathBuf;
@@ -82,7 +82,9 @@ macro_rules! examples {
     )*};
 }
 
-examples!(core_critical, feenikslintu, fluid_dynamics_101, highway_4k, incendium, knits_n_sips, kornell_box, minimal, newton_protocol, virgo_1302);
+examples!(
+    core_critical, feenikslintu, fluid_dynamics_101, highway_4k, incendium, knits_n_sips, kornell_box, minimal, newton_protocol, virgo_1302
+);
 
 /// `output.bootstrap: cmd_safe`: the entry as without it, and beside it the same page as
 /// `output.server: safe` builds, whichever server the entry has.
@@ -191,7 +193,9 @@ fn walks_rebuild(project: &Project, o: &Options) {
         })
         .collect();
     // the report's walk alone gives the page (more than one walk may end on it)
-    let k = (0..alone.len()).find(|&k| all.report_page.contains(&format!("--seed {} --walks 1", 5 + k))).expect("the report's rebuild command is one walk alone");
+    let k = (0..alone.len())
+        .find(|&k| all.report_page.contains(&format!("--seed {} --walks 1", 5 + k)))
+        .expect("the report's rebuild command is one walk alone");
     assert!(alone[k] == all.page, "the walks' page is the report's walk's alone");
 }
 
@@ -254,7 +258,10 @@ fn minimal_annotated_search() {
         "intro.js",
         &[
             ("c.width = P_W;\nc.height = P_H;", "/*@REORDER*/c.width = P_W; /*@AND*/c.height = P_H; /*@END_REORDER*/"),
-            ("g.enableVertexAttribArray(0);", "/*@ALTERNATIVE*/g.enableVertexAttribArray(0); /*@OR*/g.enableVertexAttribArray(!1); /*@END_ALTERNATIVE*/"),
+            (
+                "g.enableVertexAttribArray(0);",
+                "/*@ALTERNATIVE*/g.enableVertexAttribArray(0); /*@OR*/g.enableVertexAttribArray(!1); /*@END_ALTERNATIVE*/",
+            ),
         ],
     );
     project.html = edit("intro.html", &[("<html>Click", "<html>/*@ALTERNATIVE*/Click/*@OR*/click/*@END_ALTERNATIVE*/")]);
@@ -351,7 +358,8 @@ fn script_include() {
     let plain = build(&Project::load(&root().join("examples/minimal/manchego.yaml")).unwrap(), &no_search()).unwrap();
     let out = build(&project, &no_search()).unwrap();
     assert_eq!(String::from_utf8_lossy(&out.page), String::from_utf8_lossy(&plain.page));
-    let roles: Vec<String> = project.files().unwrap().into_iter().map(|(f, r)| format!("{}: {r}", f.file_name().unwrap().to_string_lossy())).collect();
+    let roles: Vec<String> =
+        project.files().unwrap().into_iter().map(|(f, r)| format!("{}: {r}", f.file_name().unwrap().to_string_lossy())).collect();
     assert!(roles.contains(&"setup.js: script".to_string()), "{roles:?}");
     let script = out.coverage.iter().find(|c| c.0 == "script").unwrap();
     let before = plain.coverage.iter().find(|c| c.0 == "script").unwrap();
@@ -365,7 +373,9 @@ fn script_include() {
 #[test]
 fn webgl_with_calls() {
     let with_g = |t: String| {
-        let t = t.replace("CODE_WEBGL_ALIASES;\n", "CODE_WEBGL_ALIASES;\nwith (g) {\n").replace("requestAnimationFrame(f)\n})()\n}", "requestAnimationFrame(f)\n})()\n}}");
+        let t = t
+            .replace("CODE_WEBGL_ALIASES;\n", "CODE_WEBGL_ALIASES;\nwith (g) {\n")
+            .replace("requestAnimationFrame(f)\n})()\n}", "requestAnimationFrame(f)\n})()\n}}");
         t.replace("g.", "/*@WEBGL*/.")
     };
     let project = minimal_variant("webgl_with", |f, t| if f == "intro.js" { with_g(t) } else { t });
@@ -389,7 +399,9 @@ fn webgl_with_calls() {
         assert!(page.contains(&format!("{key}(")) || page.contains(&format!("{m}(")), "{m} ({key}): {page}");
         assert!(!manchego::page::RESERVED_ALIASES.contains(&key.as_str()) || page.contains(&format!("{m}(")), "{m}");
     }
-    let bad = minimal_variant("webgl_with_unknown", |f, t| if f == "intro.js" { with_g(t).replace("/*@WEBGL*/.drawArrays", "/*@WEBGL*/.drawArray") } else { t });
+    let bad = minimal_variant("webgl_with_unknown", |f, t| {
+        if f == "intro.js" { with_g(t).replace("/*@WEBGL*/.drawArrays", "/*@WEBGL*/.drawArray") } else { t }
+    });
     let e = build(&bad, &no_search()).err().unwrap();
     assert!(e.contains("/*@WEBGL*/") && e.contains("drawArray"), "{e}");
 }
