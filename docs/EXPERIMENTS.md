@@ -388,6 +388,42 @@ smaller. 18 builds, at the same time:
 - How exact a number has to be is the author's to say, one number at a time where it matters, by writing it that short. That is the same in every build. knits_n_sips
   shows what it can be worth.
 
+### The ends chosen by a short final stage (25 December 2026)
+
+A walk's cost is 23–32 bytes above the written size on a 4 KB page, by an amount that varies by 2–4 bytes, as much as close ends do. So the search
+picks among its ends half blindly. Rank correlation of a cost with the final size, over the 32 ends of a round at 20k steps (one seed):
+
+| Ends of | Cost | highway_4k | newton_protocol |
+|---|---|---:|---:|
+| Round 1 | the walk's | 0.80 | 0.71 |
+| Round 4 | the walk's | 0.29 | 0.55 |
+| Round 4 | after a final stage of 8 chains of 48k steps | 0.55 | 0.81 |
+
+**Kept from 200k steps:** all 32 ends of a round get a short final stage (4 chains of 96k steps, after the last round 8 of 192k), and the best 8 by that go
+on with the codings it found. Against the code before, the mean a page with its standard error:
+
+| Build | Steps | Bytes a page | Smaller / same / bigger | Processor time |
+|---|---:|---:|---|---:|
+| The seven 4K intros, two seeds | 200k | −3.5 ±0.8 | 11 / 2 / 1 | 1.23× |
+| The same, twice the steps instead | 400k | −4.5 ±1.1 | 10 / 0 / 4 | 1.90× |
+| The two 1 KB intros, three seeds | 200k | −0.8 ±0.6 | 3 / 2 / 1 | 1.33× |
+| The seven 4K intros, one seed | 2M | −4.4 ±2.1 | 6 / 0 / 1 | 1.01× |
+| The same, four times the effort | 2M | −3.9 ±1.5 | 6 / 0 / 1 | 1.06× |
+
+At 2M one page (core_critical, −16) gives half of the gain; the other six are −2.5 on average. Whether more effort helps there is unresolved.
+
+**Not in shorter builds,** where steps give more. At 20k, 27 builds a row on the nine examples:
+
+| Variant | Bytes a page | Processor time |
+|---|---:|---:|
+| The best 16 ends between the rounds (2 chains of 24k), all 32 after the last (4 of 48k) | −2.4 ±0.7 | 1.40× |
+| The same on three other seeds | −1.7 ±0.9 | 1.39× |
+| 30k steps instead, on those seeds | −3.8 ±1.4 | 1.42× |
+| After the last round alone | −1.1 ±0.6 | 1.23× |
+| Between the rounds alone | −0.3 ±0.7 | 1.19× |
+
+**What steps give:** the seven 4K intros were 3,573 bytes on average at 20k, 3,549 at 200k, 3,545 at 400k and 3,537 at 2M (one seed; 3,533 with this).
+
 ## Search algorithms
 
 Measured on the search at Brotli's cost (`search.cost: brotli`).

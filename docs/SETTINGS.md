@@ -453,7 +453,7 @@ At the default steps `coded` makes a page 15 to 108 bytes smaller than `brotli`,
 
 Default `20k`. A walk's steps in all its rounds (a step is one candidate taken): `20000`, `20k`, `1.5m`, or `inf`, until Ctrl+C. `0` is no search (`--no-search`). The walks run at once, so the time is about that of one walk: on 32 threads about 2 000 steps a second for a 4K intro, 5 000 for a 1K one (with `cost: brotli`, a few hundred).
 
-Use a few thousand for a quick look while working on the intro, the default for a good build, and more for the release. Command line: `--steps`.
+Use a few thousand for a quick look while working on the intro, the default for a good build, and more for the release. From 200k steps the search also picks each round's best ends more carefully ([INTERNALS.md](INTERNALS.md#4-size-search)). Command line: `--steps`.
 
 ### `search.seed`
 

@@ -25,6 +25,14 @@ use std::time::Instant;
 /// The rounds of walks, and how many of the best ends the next round goes on from.
 const ROUNDS: usize = 4;
 const KEPT: usize = 8;
+/// From this many steps a walk, the best ends of each round get a short final stage, and the next round
+/// starts from the best by that: the walks' own cost tells close ends apart badly. The work is the same
+/// for any number of steps; a shorter search gains more from as much time in steps.
+const RECODED_FROM: usize = 200_000;
+/// How many of the ends, and the effort for each: between the rounds, and after the last.
+const RECODED: usize = 32;
+const RECODE_BETWEEN: Effort = Effort { chains: 4, steps: 96_000 };
+const RECODE_LAST: Effort = Effort { chains: 8, steps: 192_000 };
 /// The steps of a round when there is no end to them.
 const ENDLESS_STEPS: usize = 5_000;
 /// The temperature in bits at the start and the end of the first round's walks; each round's is
@@ -199,7 +207,6 @@ pub fn search(start: SearchState, page: Arc<PageCost>, o: &Options, polish_only:
         found.steps += runs[winner].steps;
         let mut order: Vec<usize> = (0..runs.len()).collect();
         order.sort_by_key(|&i| (runs[i].best_cost, i));
-        order.truncate(KEPT);
         crate::note!(
             "Round {}: {} to {} bits, {} the median",
             round + 1,
@@ -207,7 +214,13 @@ pub fn search(start: SearchState, page: Arc<PageCost>, o: &Options, polish_only:
             runs.iter().map(|r| r.best_cost).max().unwrap(),
             median(&runs)
         );
+        // (an endless search has 0 steps; one stopped goes straight to the end)
+        let recoded = !zip && o.steps >= RECODED_FROM && !stopped();
+        order.truncate(if recoded { RECODED } else { KEPT });
         starts = order.iter().map(|&i| runs[i].best.clone()).collect();
+        if recoded {
+            starts = recode_ends(&starts, if round + 1 == ROUNDS { RECODE_LAST } else { RECODE_BETWEEN }, o.threads);
+        }
         best = best.min(runs[winner].best_cost);
         if o.checkpoints {
             found.checkpoints.push(checkpoint(&found, &starts[0], &page, began));
@@ -280,4 +293,22 @@ fn checkpoint(found: &Run, state: &SearchState, page: &PageCost, began: Instant)
     let mut state = state.clone();
     let cost = page.cost(&mut state);
     (found.steps, began.elapsed().as_secs_f64(), cost, state.clone(), (cost, state))
+}
+
+/// The best KEPT of the ends by a short final stage each, with the codings it found.
+fn recode_ends(ends: &[SearchState], effort: Effort, threads: usize) -> Vec<SearchState> {
+    let mut done = par_map(ends, (threads / effort.chains).max(1), |s| {
+        let coded = s.coded.as_ref().expect("a walk's coding");
+        let page = recode::Page::new(&coded.data);
+        let coding = recode::improve(&page, std::slice::from_ref(&coded.coding), effort);
+        let bits = recode::Meter::best().bits(&page, &coding);
+        let coded = Coded::new(&coded.data, coding, &mut Follower::default());
+        let mut s = s.clone();
+        s.coded = Some(Arc::new(coded));
+        (bits, s)
+    });
+    // (stable: equal ones in the walks' order)
+    done.sort_by_key(|d| d.0);
+    done.truncate(KEPT);
+    done.into_iter().map(|d| d.1).collect()
 }

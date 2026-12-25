@@ -31,33 +31,27 @@ The most promising first, by expected gain against the risk.
 
 | # | Step | Expected gain |
 |---:|---|---|
-| 1 | [A walk's cost nearer the final stage's](#1-a-walks-cost-nearer-the-final-stages) | unknown, perhaps the largest |
-| 2 | [Many starts for 1 KB intros](#2-many-starts-for-1-kb-intros) | up to 10 bytes on some |
-| 3 | [Turns in long builds](#3-turns-in-long-builds) | a few bytes a page at 100k steps |
-| 4 | [Moves in a script with `with`](#4-moves-in-a-script-with-with) | unknown |
-| 5 | [What the format still allows](#5-what-the-format-still-allows) | about half a byte a page, a byte on some |
+| 1 | [Many starts for 1 KB intros](#1-many-starts-for-1-kb-intros) | up to 10 bytes on some |
+| 2 | [Turns in long builds](#2-turns-in-long-builds) | a few bytes a page at 100k steps |
+| 3 | [Moves in a script with `with`](#3-moves-in-a-script-with-with) | unknown |
+| 4 | [What the format still allows](#4-what-the-format-still-allows) | about half a byte a page, a byte on some |
 
-### 1. A walk's cost nearer the final stage's
-
-The coding a walk carries is 23–32 bytes above the written one on a 4 KB page, and that gap varies by 2–4 bytes, as much as the pages do. Among the 32
-ends of one highway_4k build the walks' cost and the final size have rank correlation 0.23, 0.48 after the polish. So the search picks among its ends half blindly.
-
-### 2. Many starts for 1 KB intros
+### 1. Many starts for 1 KB intros
 
 The start is the same for every seed. From 16 to 32 different ones kornell_box came out 8–12 bytes smaller, on one seed; fluid_dynamics_101 didn't. A small page's
 walks are cheap, so it can afford them. 4 KB pages can't, or can they? Lets say we run 10min, what is best use of that time to come out with the smallest intro when Brotli encoded (which is super fast I think?).
 
-### 3. Turns in long builds
+### 2. Turns in long builds
 
 A coding by the final stage, then a cool round of walks from it, several times. At 20k steps it is level with more steps. At 100k and up, where steps give less, it
 isn't measured. The same goes for crossover: names and declarations taken from another walk's end.
 
-### 4. Moves in a script with `with`
+### 3. Moves in a script with `with`
 
 Every global of such a script counts as a property that may be the object's, which rules out most orders and operand flips. The script's own names, which the object
 doesn't have, could be freed.
 
-### 5. What the format still allows
+### 4. What the format still allows
 
 The final stage chooses the parse, the block types, the context maps and the codes, but where the format has several ways to say the same thing it
 mostly takes a fixed one. Bits saved on 26 finished pages, their codings otherwise unchanged:
