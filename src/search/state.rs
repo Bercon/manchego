@@ -22,6 +22,7 @@ use crate::js::ScriptNames;
 use crate::search::choices::FIELD_SETS;
 use crate::search::edits::set_any_name;
 use crate::search::names::{Fixed, AS_WRITTEN};
+use crate::search::odds::Odds;
 use crate::search::printed::Printed;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -156,6 +157,8 @@ pub struct SearchState {
     /// the shares of the random moves that are one of the polish's single changes, and one of its
     /// wide moves (search::coded; 0 in the walks at Brotli's cost)
     pub polish_moves: (f64, f64),
+    /// the odds the walks at the final coding draw the moves by that are no renames
+    pub odds: Option<Arc<Odds>>,
 }
 
 impl SearchState {
@@ -195,6 +198,7 @@ impl SearchState {
             coded: None,
             packed: None,
             polish_moves: (0.0, 0.0),
+            odds: None,
             stop_estimate: None,
             letters: Vec::new(),
             letter_moves: 0.0,

@@ -12,6 +12,7 @@ mod links;
 mod moves;
 mod mutate;
 mod names;
+mod odds;
 pub mod optimizer;
 mod pairs;
 pub mod polish;

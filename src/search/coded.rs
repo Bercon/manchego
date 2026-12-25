@@ -14,6 +14,7 @@ use crate::search::optimizer::{announce_walks, par_map, run_walks, stopped, Chec
 use crate::search::polish::polish;
 use crate::search::profile::{time, Step};
 use crate::search::links;
+use crate::search::odds::Odds;
 use crate::search::state::{MoveKind, SearchState};
 use crate::rng::Rng;
 use crate::search::{page_key, PageCost, PageKey};
@@ -36,6 +37,8 @@ const POLISH_MOVES: (f64, f64) = (0.15, 0.15);
 const SCREENED: f64 = 0.5;
 /// The share of them that rename a cluster of names (links::a_cluster).
 const CLUSTERS: f64 = 0.15;
+/// The share of the other moves that are drawn by what they cost at the start of the round (search::odds).
+const BY_ODDS: f64 = 0.5;
 /// The guess, in bits, above which the polish leaves a rename out.
 const HOPELESS: i32 = 32;
 /// The windows of the page parsed again by a move that left the page as it was.
@@ -82,7 +85,8 @@ impl CostFn for CodedCost {
             return links::a_cluster(state, &spots, rand).then_some(MoveKind::Clusters);
         }
         if !state.given || rand.f64() >= SCREENED * state.free_names() {
-            return None;
+            let odds = state.odds.clone().filter(|_| rand.f64() < BY_ODDS)?;
+            return odds.draw(state, rand);
         }
         let ties = links::ties(&self.page, state)?;
         links::screened(state, &ties, rand)
@@ -171,6 +175,10 @@ pub fn search(start: SearchState, page: Arc<PageCost>, o: &Options, polish_only:
             rounds: Some((found.steps, o.steps)),
             ..o.clone()
         };
+        if !zip {
+            let odds = Odds::of(&starts, cost.as_ref(), o.threads);
+            starts.iter_mut().zip(odds).for_each(|(s, odds)| s.odds = Some(odds));
+        }
         let pool_of = |threads: usize| Pool::new(threads, cost.clone(), so.remutate);
         let (runs, winner) = run_walks(&starts, &so, &pool_of);
         let at = began.elapsed().as_secs_f64() - runs[winner].seconds;

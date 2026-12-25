@@ -305,7 +305,7 @@ Default: every move on. The search changes one thing at a time and keeps the cha
 - `glsl.kind`, `wgsl.kind` or `js.kind` turns it off in that language only. With `skip_moves: [js.statements]`, the shaders' statements still move but the script's don't.
 - The language must have such moves (`js.swizzles` and `wgsl.commas` are errors), and `glsl` / `wgsl` must be the shaders' language.
 
-Each move kind is drawn with a fixed weight (relative, they are not normalized here). The default search draws only some of its steps so; the others are renames the page asks for and moves of the polish ([INTERNALS.md](INTERNALS.md#the-walks-moves)).
+Each move kind is drawn with a fixed weight (relative, they are not normalized here). The default search draws only some of its steps so; the others are renames the page asks for, moves drawn by what they cost at the start of the round, and moves of the polish ([INTERNALS.md](INTERNALS.md#the-walks-moves)).
 
 After the walks a greedy polish makes the move kinds that are on:
 - the quick one tries every single flip of operand order, alternatives, comma bodies, swizzle letters and alias choice, and every letter trade;
