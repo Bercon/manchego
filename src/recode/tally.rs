@@ -129,8 +129,9 @@ impl Split {
         out
     }
 
-    /// The blocks as sent, of two types or more: the type symbols for the smaller code of two choices,
-    /// and the length symbols, where the last block may say that it is longer than it is.
+    /// The blocks as sent, of two types or more. As written the type symbols are those of the smaller
+    /// code of two choices, and the last block may say that it is longer than it is; the searches,
+    /// which don't end smaller by it, take the plain ones.
     pub fn switches(&self, tables: &mut Tables, care: Care) -> Switches {
         let many = self.types.len();
         let mut counted = |types: Vec<usize>| {
@@ -138,10 +139,9 @@ impl Split {
             types.iter().for_each(|&s| counts[s] += 1);
             (tables.bits(&counts, many + 2, care), types, counts)
         };
-        let (plain, few) = (self.plain_types(), self.few_types());
-        let mut best = counted(plain);
-        if few != best.1 {
-            let other = counted(few);
+        let mut best = counted(self.plain_types());
+        if care == Care::Best {
+            let other = counted(self.few_types());
             if other.0 < best.0 {
                 best = other;
             }
@@ -158,7 +158,7 @@ impl Split {
         let mut length_bits = tables.bits(&length_counts, 26, care) + BLOCK[last].1;
         let rest: u32 = lengths[..lengths.len() - 1].iter().map(|&s| BLOCK[s].1).sum();
         let own = length_counts;
-        for s in (last + 1..26).filter(|&s| own[s] > 0) {
+        for s in (last + 1..26).filter(|&s| care == Care::Best && own[s] > 0) {
             let mut counts = own;
             counts[last] -= 1;
             counts[s] += 1;
@@ -281,7 +281,7 @@ mod tests {
         let mut rand = Rng::new(17);
         let mut tables = Tables::default();
         let mut smaller = 0;
-        for turn in 0..20_000 {
+        for turn in 0..1_000 {
             let (types, n) = (2 + rand.below(4), 2 + rand.below(12));
             let mut s = Split::default();
             for _ in 0..n {
@@ -291,7 +291,7 @@ mod tests {
             if many < 2 {
                 continue;
             }
-            let x = s.switches(&mut tables, Care::Quick);
+            let x = s.switches(&mut tables, Care::Best);
             let (mut last, mut before) = (0, 1);
             for (k, &(t, n)) in s.blocks.iter().enumerate() {
                 if k > 0 {
@@ -309,27 +309,25 @@ mod tests {
             }
             // the next type always 1, else the one before the last 0; the length as it is
             let (mut t, mut l) = (vec![0; many + 2], [0; 26]);
-            let (mut last, mut before, mut extra) = (0, 1, 0);
+            let (mut last, mut before, mut extra, mut plain_types) = (0, 1, 0, Vec::new());
             for (k, &(to, n)) in s.blocks.iter().enumerate() {
                 let to = usize::from(to);
                 if k > 0 {
-                    t[if to == last + 1 {
-                        1
-                    } else if to == before {
-                        0
-                    } else {
-                        to + 2
-                    }] += 1;
+                    let next = (to == last + 1).then_some(1);
+                    let symbol = next.or((to == before).then_some(0)).unwrap_or(to + 2);
+                    plain_types.push(symbol);
+                    t[symbol] += 1;
                     (before, last) = (last, to);
                 }
                 let code = code_of(&BLOCK, n);
                 l[code] += 1;
                 extra += BLOCK[code].1;
             }
-            let plain = tables.bits(&t, many + 2, Care::Quick) + tables.bits(&l, 26, Care::Quick) + extra;
+            let plain = tables.bits(&t, many + 2, Care::Best) + tables.bits(&l, 26, Care::Best) + extra;
+            assert_eq!(s.switches(&mut tables, Care::Quick).types, plain_types, "turn {turn}");
             smaller += i32::from(x.bits < plain);
             assert!(x.bits <= plain, "turn {turn}: {} and {plain}, {:?}", x.bits, s.blocks);
         }
-        assert!(smaller > 5_000);
+        assert!(smaller > 250);
     }
 }

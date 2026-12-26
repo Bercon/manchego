@@ -496,8 +496,11 @@ fn change_map(now: &State, rand: &mut Rng, costs: &mut Vec<u32>, new: &mut Vec<(
     (!new.is_empty()).then_some(k)
 }
 
-/// The smallest coding found from `starts`. The same whatever the number of threads.
+/// The smallest coding found from `starts`. The same whatever the number of threads. Its copies are said by
+/// the first symbols that name their distances: others are left to `settle`, as good as moves here.
 pub fn improve(page: &Page, starts: &[Coding], e: Effort) -> Coding {
+    let mut starts = starts.to_vec();
+    starts.iter_mut().flat_map(|c| &mut c.copies).for_each(|x| x.name = 0);
     let matches = Matches::new(&page.data);
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     let mut chains: Vec<Chain> = (0..e.chains).map(|k| Chain { round: 0, number: k, from: starts[k % starts.len()].clone() }).collect();

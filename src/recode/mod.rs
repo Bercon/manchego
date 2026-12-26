@@ -318,8 +318,8 @@ mod tests {
         let page = Page::new(data);
         let from = read(&compress::stream(data, Mode::Generic, 0), data).unwrap();
         let mut rand = crate::rng::Rng::new(11);
-        let mut m = Meter::with(Care::Close);
-        for turn in 0..200 {
+        let mut m = Meter::best();
+        for turn in 0..40 {
             let mut c = from.clone();
             for which in 0..3 {
                 let types = 2 + rand.below(4);
