@@ -114,6 +114,41 @@ impl SearchState {
         changed
     }
 
+    /// Another start for the walks, the k-th: shuffled ranks (with `clones` of other clone groups),
+    /// declarations and statements in another order, other choices and the k-th set of swizzle letters,
+    /// which the walks seldom change, as the names around fit the set. Only what the enabled move kinds
+    /// may change.
+    pub fn start_over(&mut self, rand: &mut Rng, k: usize, clones: bool) {
+        fn shuffle<T>(v: &mut [T], rand: &mut Rng) {
+            for i in (1..v.len()).rev() {
+                v.swap(i, rand.below(i + 1));
+            }
+        }
+        if clones {
+            self.local_groups = Arc::new(crate::search::clones::clone_groups(self, Some(rand)));
+        }
+        if self.shader_on(MoveKind::ModuleNames) {
+            shuffle(&mut self.module_rank, rand);
+        }
+        if self.shader_on(MoveKind::LocalNames) {
+            shuffle(&mut Arc::make_mut(&mut self.local_groups)[..], rand);
+        }
+        if self.shader_on(MoveKind::Fields) {
+            shuffle(&mut self.fields, rand);
+        }
+        if self.js_on(MoveKind::JsNames) && self.js_names.len() > 1 {
+            (0..4 * self.js_names.len()).for_each(|_| self.swap_js_names(rand));
+        }
+        if self.shader_on(MoveKind::Decls) {
+            (0..4 * self.module.decls.len()).for_each(|_| self.swap_decls(rand));
+        }
+        if self.shader_on(MoveKind::FieldSet) && !self.a.swizzles.is_empty() {
+            self.field_set = k % self.a.field_sets;
+            self.apply_field_set();
+        }
+        self.randomize(rand, &vec![true; self.linked_groups()]);
+    }
+
     /// Swap members i and j of page group g (an alternative: i = 0 picks member j).
     pub fn swap_page(&mut self, g: usize, i: usize, j: usize) {
         Arc::make_mut(&mut self.page_choices)[g].swap(i, j);

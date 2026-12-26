@@ -456,6 +456,37 @@ mod tests {
         text(&mut s);
     }
 
+    /// The other starts of a small page's search (start_over) are valid, with the rankings' names and with
+    /// names of their own, and each is another page.
+    #[test]
+    fn other_starts_are_valid() {
+        let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+        let mut projects: Vec<_> =
+            std::fs::read_dir(examples).unwrap().map(|d| d.unwrap().path().join("manchego.yaml")).filter(|p| p.exists()).collect();
+        projects.sort();
+        crate::search::optimizer::par_map(&projects, 4, |path| {
+            let mut o = Options { log_passes: false, ..Options::default() };
+            o.search.threads = 1;
+            let p = prepare(&Project::load(path).unwrap(), &o).unwrap();
+            let setup = setup_search(p.state.clone(), &p.src, p.rename, p.clone_names, &o).unwrap();
+            let mut pages = std::collections::HashSet::from([setup.cost.page(&mut setup.start.clone())]);
+            for k in 1..8 {
+                let mut s = setup.start.clone();
+                s.start_over(&mut Rng::new(k), k as usize, p.clone_names);
+                for given in [false, true] {
+                    if given {
+                        s.give_names();
+                    }
+                    s.verify().unwrap_or_else(|e| panic!("{}: start {k}: {e}", path.display()));
+                    if let Some(script) = &s.script {
+                        crate::js::check_names(script, &s.js_names).unwrap_or_else(|e| panic!("{}: start {k}: {e}", path.display()));
+                    }
+                }
+                assert!(pages.insert(setup.cost.page(&mut s)), "{}: start {k} is one of the others", path.display());
+            }
+        });
+    }
+
     /// Any moves of the names leave each name meaning what it did, in the shaders and in the script,
     /// and a chain made again undoes itself.
     #[test]

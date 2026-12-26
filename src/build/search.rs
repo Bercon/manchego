@@ -363,7 +363,7 @@ fn coded_search(
     o: &Options,
 ) -> Result<(SearchState, Searched)> {
     let start = starts.into_iter().min_by_key(|s| cost.cost(&mut s.clone())).unwrap();
-    let (mut run, coding) = crate::search::coded::search(start, cost.clone(), so, o.polish_only);
+    let (mut run, coding) = crate::search::coded::search(start, cost.clone(), so, o.polish_only, o.resume.is_none());
     write_checkpoints(setup, std::slice::from_ref(&run), base_step, so, o)?;
     if o.walk_costs {
         println!("Walk costs (bits): {}", run.best_cost);

@@ -14,7 +14,7 @@ use crate::rng::Rng;
 use crate::search::links;
 use crate::search::odds::Odds;
 use crate::search::optimizer::{Checkpointed, CostFn, Options, Pool, Run, announce_walks, par_map, run_walks, stopped};
-use crate::search::polish::polish;
+use crate::search::polish::{consistent_start, polish};
 use crate::search::profile::{Step, time};
 use crate::search::state::{MoveKind, SearchState};
 use crate::search::{PageCost, PageKey, page_key};
@@ -33,6 +33,11 @@ const RECODED_FROM: usize = 200_000;
 const RECODED: usize = 32;
 const RECODE_BETWEEN: Effort = Effort { chains: 4, steps: 96_000 };
 const RECODE_LAST: Effort = Effort { chains: 8, steps: 192_000 };
+/// The starts of a small page's first round, the consistent one with them, and the size in bits up to which
+/// a page is small. On a 4 KB page the others are still hundreds of bits behind after the first round, so the
+/// walks they took are lost.
+const STARTS: usize = 8;
+const SMALL: usize = 2048 * 8;
 /// The steps of a round when there is no end to them.
 const ENDLESS_STEPS: usize = 5_000;
 /// The temperature in bits at the start and the end of the first round's walks; each round's is
@@ -139,14 +144,15 @@ pub(crate) fn with_coding(mut state: SearchState, page: &PageCost, effort: Effor
 /// The search from `start`, in bits (compress::cost_of_bits): `o.steps` a walk in all, over the
 /// rounds; 0: the rounds over and over until Ctrl+C. With `polish_only` there are no walks. The
 /// best state has its coding. A seed gives the same search on any number of threads, for the same
-/// number of walks.
-pub fn search(start: SearchState, page: Arc<PageCost>, o: &Options, polish_only: bool) -> (Run, Option<Coding>) {
+/// number of walks. A `fresh` start isn't a checkpoint's: a small page's search takes others beside it.
+pub fn search(start: SearchState, page: Arc<PageCost>, o: &Options, polish_only: bool, fresh: bool) -> (Run, Option<Coding>) {
     let began = Instant::now();
     // a ZIP .cmd's page has one coding, of the size PageCost counts itself
     let zip = compress::bootstrap_in_use() == compress::Bootstrap::Zip;
     let cost: Arc<dyn CostFn> = if zip { page.clone() } else { Arc::new(CodedCost { page: page.clone() }) };
     // the walks go on improving the first coding
     let effort = Effort { chains: 8, steps: (24 * o.steps).clamp(24_000, 240_000) };
+    let plain = start.clone();
     let mut state = if zip { start } else { with_coding(start, &page, effort) };
     if zip {
         page.tune_order(&state);
@@ -168,6 +174,10 @@ pub fn search(start: SearchState, page: Arc<PageCost>, o: &Options, polish_only:
     };
     found.log(0, best, best, began);
     let mut starts = vec![state];
+    if fresh && !zip && !polish_only && first <= SMALL {
+        starts.extend(other_starts(&plain, &page, o, Effort { chains: 1, steps: effort.steps / 4 }));
+        crate::note!("Starts: {}, as the page is small", starts.len());
+    }
     let endless = o.steps == 0;
     let per_round = if endless { ENDLESS_STEPS } else { o.steps.div_ceil(ROUNDS) };
     if !polish_only {
@@ -251,6 +261,23 @@ pub fn search(start: SearchState, page: Arc<PageCost>, o: &Options, polish_only:
     (found.best, found.best_cost) = (state, best);
     let coding = found.best.coded.as_ref().map(|c| c.coding.clone());
     (found, coding)
+}
+
+/// Starts unlike the consistent one, `start` (SearchState::start_over), each made consistent and given a
+/// coding. The walks polish them well enough themselves.
+fn other_starts(start: &SearchState, page: &PageCost, o: &Options, effort: Effort) -> Vec<SearchState> {
+    let numbers: Vec<usize> = (1..STARTS.min(o.walks)).collect();
+    let each = o.threads.div_ceil(numbers.len().max(1));
+    par_map(&numbers, o.threads, |&k| {
+        let mut rand = Rng::new(o.seed ^ (k as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x57a7);
+        let mut s = start.clone();
+        s.start_over(&mut rand, k, o.clone_names);
+        consistent_start(&mut s, page, each);
+        let mut s = with_coding(s, page, effort);
+        s.polish_moves = POLISH_MOVES;
+        s.give_names();
+        s
+    })
 }
 
 /// The smallest page near `state`'s that gets a ZIP .cmd's short header (zip::cmd): 1 page in 256 has
