@@ -7,7 +7,7 @@
 //! else moves any more.
 
 use crate::glsl::ast::Lang;
-use crate::recode::{self, Coded, Coding, Effort, Follower, Page};
+use crate::recode::{self, Coded, Coding, Effort, Follower, Meter, Page};
 use crate::report::intro::PartSpan;
 use crate::report::lex::lex_page;
 use crate::report::{Kind, Lang as Text};
@@ -25,7 +25,7 @@ pub struct More {
     /// where its shader parts are
     pub spans: Vec<PartSpan>,
     pub coding: Coding,
-    /// how many bytes were put in, and the bits before and after
+    /// how many bytes were put in, and the bits of the stream without them and with them, each searched as long
     pub bytes: usize,
     pub before: u32,
     pub bits: u32,
@@ -39,7 +39,7 @@ struct Spare {
 }
 
 /// The page with the spare bytes that make it smaller, its shader parts at `spans`. None if there
-/// are none. The same on any number of threads.
+/// are none, or if all of them together don't make it smaller than the page without. The same on any number of threads.
 pub fn put_in(page: &str, spans: &[PartSpan], lang: Lang, coding: &Coding, threads: usize) -> Option<More> {
     std::thread_local! {
         static FOLLOWER: RefCell<Follower> = RefCell::default();
@@ -47,7 +47,8 @@ pub fn put_in(page: &str, spans: &[PartSpan], lang: Lang, coding: &Coding, threa
     let follow = |c: &Coded, data: Vec<u8>| FOLLOWER.with_borrow_mut(|f| c.follow(data, f));
     let mut places = places(page, spans, lang);
     let mut now = FOLLOWER.with_borrow_mut(|f| Coded::new(page.as_bytes(), coding.clone(), f));
-    let first = now.bits;
+    // the page without them, its coding improved as long
+    let mut plain = now.clone();
     let mut kept: Vec<Spare> = Vec::new();
     for _ in 0..ROUNDS {
         let with = |now: &Coded, kept: &[Spare], s: Spare| {
@@ -72,15 +73,19 @@ pub fn put_in(page: &str, spans: &[PartSpan], lang: Lang, coding: &Coding, threa
             break;
         }
         places.retain(|p| kept.iter().all(|k| k.at != p.at));
-        let coding = recode::improve(&Page::new(&now.data), &[now.coding.clone()], BETWEEN);
-        now = FOLLOWER.with_borrow_mut(|f| Coded::new(&now.data, coding, f));
+        let better = par_map(&[&now, &plain], threads, |c| improved(c));
+        [now, plain] = better.try_into().unwrap();
     }
     if kept.is_empty() {
         return None;
     }
+    // as written: the quick codes' bits are off by more than most of these bytes save
+    let written = par_map(&[&now, &plain], threads, |c| Meter::best().bits(&Page::new(&c.data), &c.coding));
+    if written[0] >= written[1] {
+        return None;
+    }
     let moved = |at: usize| at + kept.iter().filter(|x| x.at < at).count();
     let to: Vec<PartSpan> = spans.iter().map(|&(s, e, k)| (moved(s), moved(e), k)).collect();
-    let bits = now.bits;
     let new = String::from_utf8(now.data).expect("ASCII put into text");
     // (the script's places are from the report's lexer, which only has to be good enough to look at)
     same_page((page, spans), (&new, &to), lang).then_some(More {
@@ -88,9 +93,16 @@ pub fn put_in(page: &str, spans: &[PartSpan], lang: Lang, coding: &Coding, threa
         spans: to,
         coding: now.coding,
         bytes: kept.len(),
-        before: first,
-        bits,
+        before: written[1],
+        bits: written[0],
     })
+}
+
+/// The page with its coding improved, or as it was where that is no smaller.
+fn improved(c: &Coded) -> Coded {
+    let coding = recode::improve(&Page::new(&c.data), std::slice::from_ref(&c.coding), BETWEEN);
+    let new = Coded::new(&c.data, coding, &mut Follower::default());
+    if new.bits < c.bits { new } else { c.clone() }
 }
 
 /// Every place for a spare byte: in the shaders and the scripts, between two tokens and in the
@@ -238,7 +250,8 @@ mod tests {
         let four = put_in(&text, &spans, Lang::Glsl, &coding, 4).expect("some");
         assert_eq!((&one.page, &one.spans, one.bits), (&four.page, &four.spans, four.bits));
         assert!(one.bits < one.before && one.page.len() == text.len() + one.bytes);
-        assert!(one.coding.fits(&Page::new(one.page.as_bytes())));
+        let new = Page::new(one.page.as_bytes());
+        assert!(one.coding.fits(&new) && Meter::best().bits(&new, &one.coding) == one.bits);
         assert_eq!(&one.page[one.spans[0].0 - 1..one.spans[0].0], "`");
     }
 }
