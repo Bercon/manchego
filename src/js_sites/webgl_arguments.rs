@@ -247,6 +247,12 @@ impl Calls<'_, '_> {
         self.cx.key(o).is_some_and(|(k, _)| k == self.key || k == Key::Global(WEBGL_WITH.to_string()))
     }
 
+    /// Whether arguments hold an annotation's marker: they may be others than they are here. (A bare
+    /// call inside `with` among them is the context's, as `g.name()` is.)
+    fn held(&self, arguments: Span) -> bool {
+        self.cx.text(arguments).contains("/*@")
+    }
+
     fn call(&mut self, method: &str, args: &[Argument]) {
         // (an argument's place is known only without a spread before it)
         if args.iter().any(Argument::is_spread) {
@@ -341,7 +347,7 @@ impl<'a> Visit<'a> for Calls<'_, '_> {
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
         if let Expression::StaticMemberExpression(m) = &it.callee
             && !it.optional
-            && !self.cx.marked(Span::new(m.span.end, it.span.end))
+            && !self.held(Span::new(m.span.end, it.span.end))
             && self.on_context(m)
         {
             self.call(m.property.name.as_str(), &it.arguments);
@@ -575,6 +581,14 @@ mod tests {
         assert!(triangle(&all));
         // the first corner a call's undefined, a strip, two draws, blending
         assert!(triangle(&all.replace("(4,0,3)", "(5,g.uniform1f(l,t),3);g.drawArrays(4,0,3);g.enable(3042)")));
+        // the same calls bare, inside `with`
+        let bare = format!("{SETUP}{VERTEX}with(g){{{}}}", DRAWN.replace("g.", "WEBGL_WITH_CONTEXT."));
+        assert!(triangle(&bare));
+        let first = "(4,WEBGL_WITH_CONTEXT.uniform1f(WEBGL_WITH_CONTEXT.getUniformLocation(p,`t`),t),3)";
+        assert!(triangle(&bare.replace("(4,0,3)", first)));
+        assert!(!triangle(&bare.replace("(4,0,3)", &first.replace(",3)", ",6)"))));
+        assert!(!triangle(&bare.replace("with(g)", "with(o)").replace("(4,0,3)", first)));
+        assert!(!triangle(&bare.replace("(4,0,3)", "(4,/*@0.0@*/0/*@0.1@*/,3)")));
         let refused = [
             // read, drawn or changed otherwise
             all.replace("35044)", "35044);g.bufferSubData(34962,0,x)"),
