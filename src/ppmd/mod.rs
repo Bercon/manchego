@@ -102,13 +102,15 @@ mod tests {
     use crate::compress::test_pages;
 
     /// The bits summed up are the bytes written: the code, 2 bytes of parameters and 4 to end it.
+    /// The coder has written all but the last 32 bits less its range, and that is 2^15 or more: at least
+    /// the bits less 17, so 2.125 bytes under the sum.
     #[test]
     fn bits_are_the_bytes_written() {
         for p in test_pages() {
             for order in ORDERS {
                 let n = encode(&p, order, |_| true).len() as f64;
                 let b = bits(&p, order) / 8.0;
-                assert!((b + 4.5..b + 9.0 + 0.002 * b).contains(&n), "order {order}: {n} bytes for {b}");
+                assert!((b + 6.0 - 2.125..b + 9.0 + 0.002 * b).contains(&n), "order {order}: {n} bytes for {b}");
             }
         }
     }
