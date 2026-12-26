@@ -49,6 +49,13 @@ fn merge_one(m: &mut Module) -> bool {
             .collect();
         // WGSL: parameters are immutable
         let wgsl = m.lang == Lang::Wgsl;
+        // (a pointer kept in a local may read one where its name isn't)
+        let pointed = order.iter().any(|&n| {
+            matches!(m.node(n), Node::VarDecl { init: Some(i), .. } if walk(m, *i).iter().any(|&x| matches!(m.node(x), Node::Unary { op: "&", .. })))
+        });
+        if pointed {
+            continue;
+        }
         let params: Vec<&Symbol> =
             local_syms.iter().filter(|s| !wgsl && matches!(m.node(s.decl()), Node::Param { qual: "" | "in", .. })).collect();
         let decl_names: Vec<(usize, String)> = order

@@ -300,6 +300,16 @@ fn passes_on_pointers_and_constructors() {
         "{BUF}fn w(p:ptr<function,f32>){{*p+=1.;}}@compute @workgroup_size(1) fn main(@builtin(global_invocation_id) g:vec3u){{var s=A[g.x];w(&s);w(&s);A[g.x]=s;}}"
     ));
     assert!(out.contains("+=1") || out.matches("+1").count() >= 2, "{out}");
+    // s can take over a, unless a pointer to a is read after it
+    let reused = |rest: &str| {
+        let src =
+            format!("{BUF}@compute @workgroup_size(1) fn main(@builtin(global_invocation_id) g:vec3u){{var a:f32=A[g.x];a*=a;{rest}}}");
+        let lang = crate::glsl::ast::Lang::Wgsl;
+        let mut m = crate::glsl::program::parse_program_lang(lang, &[("common", ""), ("main", &src)], "").unwrap();
+        crate::glsl::reuse::reuse_dead_vars(&mut m)
+    };
+    assert_eq!(reused("A[0]=a;var s:f32=A[g.y];s*=s;A[1]=s;"), 1);
+    assert_eq!(reused("let p=&a;A[0]=a;var s:f32=A[g.y];s*=s;A[1]=s+*p;"), 0);
 }
 
 #[test]
