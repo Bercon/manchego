@@ -892,10 +892,14 @@ impl State {
                 self.split_bits[kind] = self.measure_split(kind, w);
             }
         }
-        // a map is sent otherwise only if an entry came into use or went out of it
+        // a map is sent otherwise only if an entry came into use, by one symbol or several, or went out of it
         for (k, kind) in [(0, 0), (1, 2)] {
-            let turned =
-                self.n.in_block[kind].len() > 1 || w.uses.iter().any(|u| u.kind == kind as u8 && self.n.in_entry[k][u.entry as usize] <= 1);
+            let came = |entry: u16| w.uses.iter().filter(|u| u.more && u.kind == kind as u8 && u.entry == entry).count();
+            let changed = |u: &Use| {
+                let n = self.n.in_entry[k][u.entry as usize] as usize;
+                n <= 1 || n <= w.uses.len() && n <= came(u.entry)
+            };
+            let turned = self.n.in_block[kind].len() > 1 || w.uses.iter().any(|u| u.kind == kind as u8 && changed(u));
             if turned {
                 self.measure_map(k, w);
             }
@@ -921,5 +925,32 @@ impl State {
         }
         w.touched = touched;
         kept
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An edit that brings an entry of the literals' map into use by several symbols at once, and its cluster with it.
+    #[test]
+    fn an_entry_used_several_times_at_once_is_counted() {
+        // (by the byte before: the second copy's literals are the only ones after a b, three of them, and an
+        // edit of it alone changes no other entry that is used less than twice)
+        let page = Page::new(b"aababababaa");
+        let mut c = Coding::plain();
+        c.modes[0] = 0;
+        let copy = |at, len| Copy { at, len, distance: 2, ..Copy::default() };
+        c.copies = vec![copy(3, 2), copy(5, 5)];
+        c.literal_map[usize::from(b'b' & 63)] = 1;
+        let mut w = Work::default();
+        let mut now = State::new(&page, c, &mut w);
+        for new in [vec![], vec![copy(5, 5)]] {
+            let edit = Edit { from: 1, to: now.c.copies.len(), new };
+            assert!(now.try_edit(&page, &edit, i32::MAX, &mut w, |_| true));
+            let fresh = State::new(&page, now.c.clone(), &mut w);
+            assert_eq!(fresh.used[0].len(), 3 - now.c.copies.len());
+            assert_eq!((now.bits, now.map_bits, &now.used), (fresh.bits, fresh.map_bits, &fresh.used));
+        }
     }
 }
