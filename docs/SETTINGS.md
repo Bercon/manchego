@@ -385,7 +385,7 @@ Default `true`. A float literal with an exponent may also print without it (`1e-
 
 ### `opt.spare_bytes`
 
-Default `true`. After a search at the final coding, puts spaces between tokens and the zeros of `.5` and `1.` into the page where they make it smaller: a copy that would end there runs on. Then a page that ends in `</script>` gets the end that a word of Brotli's dictionary makes cheapest: `}</script>` may become `}`, a line break, `</script>` and a line break, or an unfinished `<script ` may follow, which browsers drop. The page's markup, scripts and shaders keep their tokens. It takes about a byte a page off for 2.5% more processor time.
+Default `true`. After a search at the final coding, puts spaces between tokens and the zeros of `.5` and `1.` into the page where they make it smaller: a copy that would end there runs on. Then a page that ends in `</script>` gets the end that a word of Brotli's dictionary makes cheapest: `}</script>` may become `}`, a line break, `</script>` and a line break, or an unfinished `<script ` may follow, which browsers drop. Last the markup is written the way that makes the page smallest: `ID=` for `id=`, attributes or the declarations of a `style` in another order, with quotes or a space more. The elements, the scripts and the shaders stay the same. All of it takes some 3 bytes a page off for about 7% more processor time at 20k steps, and a smaller part of a longer build.
 
 ### `opt.letter_moves`
 

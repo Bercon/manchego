@@ -18,6 +18,7 @@
 //!   recode            a Brotli stream coded anew: smaller than the encoder makes it
 //!   spare             bytes put in where they make the stream smaller
 //!   ending            the page's end as a word of Brotli's dictionary
+//!   markup            tags, attributes and styles written the way that makes the stream smallest
 //!   ppmd              PPMd, the coder of the ZIP .cmd
 //!   zip               the .cmd that is a ZIP file too
 //!   heat              what each byte of the page costs in the packed stream
@@ -46,6 +47,7 @@ pub mod js;
 pub mod js_assigned;
 pub mod js_sites;
 pub mod log;
+mod markup;
 pub mod page;
 pub mod plot;
 pub mod ppmd;

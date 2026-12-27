@@ -79,6 +79,14 @@ pub(super) fn finish_build(project: &Project, o: &Options, p: Prepared, searched
             page = ended.page.replace("<html>\n", "<html>");
             coding = Some(ended.coding);
         }
+        if !zip
+            && let (Some(at), Some(from)) = (&spans, &coding)
+            && let Some(new) = crate::markup::rewritten(&text(&page)?, at, from, threads)
+        {
+            crate::note!("The markup: {:?} for {:?}, {} bits smaller", new.to, new.from, new.saved);
+            page = new.page.replace("<html>\n", "<html>");
+            (spans, coding) = (Some(new.spans), Some(new.coding));
+        }
     }
     let packed = pack(project, &page, coding.as_ref(), effort, &mut report)?;
 
