@@ -458,6 +458,12 @@ The first three took the 54 builds of six seeds from 160,328 to 160,068 bytes.
 - **A letter emptied in one move:** +0.4 ±1.0 as 3% of the moves, +1.0 ±0.9 as 10%. No letter can be emptied wholly: on every page looked at some of its names have no other.
 - **Two near copies made one in one move:** +0.7 ±1.1 as 1% of the candidates, +0.8 ±0.9 as 4%. The 1 KB pages have no pair to make alike, and no finished 4 KB page got smaller by one.
   In mid-walk they beat today's clusters 94 bits to 15 per 1,000 candidates when the guess picks the best of 16, but clusters picked so do as well, and whole builds gained nothing.
+- **Clusters picked as the best of 16 by the guess:** −0.3 ±0.9. The two 1 KB intros alone looked good, −1.3 ±0.5, but on six fresh seeds it was −0.4 ±0.8.
+- **Three to six names of one function changed at once,** searched by the guess alone and costed once, as 10% of the moves: −0.6 ±1.1. On finished pages it finds changes no single
+  rename does, 1–8 bits on up to five of nine pages, but the best blocks by the guess mostly cost 10–60 bits: its error is larger than what there is to save.
+- **A guess fitted as the walk goes:** not built. On the second half of recorded walks its correlation with the cost is 0.79 with ten weights fitted on what the walk costs anyway, against 0.78 for
+  the fixed one, as the guess has already picked those candidates. Random renames costed only for the fit give 0.84, and 0.85 with twenty weights, for an eighth more candidates. Not tried in a
+  build: of 32 random renames the one those ten weights pick costs 9.8 bits, today's pick 15.7 and the cheapest 1.7.
 
 **Bugs found on the way:**
 
