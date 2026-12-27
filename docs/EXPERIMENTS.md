@@ -484,6 +484,14 @@ The first three took the 54 builds of six seeds from 160,328 to 160,068 bytes. T
   (0.0 ±1.7) for 1.20× the time, so their limit stays. Crossover wasn't tried.
 - **Walks from codings of other shapes** (eight, with half to twice the literal trees or one to three command types): −2.1 ±1.6 on four 4 KB intros at about 1.11×, no more than steps give for the time. Of the
   best 96 ends of the first round 69 have the page's own number of trees, 25 fewer, 2 more, and none more command types.
+- **Short final stages between the rounds of a 1 KB page from 100k steps on,** as builds have from 200k: −0.9 ±0.5 on twelve fresh seeds against 199k steps, which take as much time. It looked like −1.6 ±0.7 before the
+  last polish came in. They cost what 100k steps do, so shorter builds can't afford them.
+- **Shader locals as one variable of the module:** 27–56 locals qualify on each of the five 4 KB WebGL intros and before the search they save 14–47 bytes, after it nothing: +11.7 ±2.5 as a pass and +1.0 ±1.1 as a choice between the rounds
+  (seeds 0 and 100). A type said again is nearly free, while the new declaration and a name taken in every function that uses it aren't.
+- **Components of vectors in another order:** not built. Half a bit a page over the legal orders of 27 finished pages, 5 bits at best. If `dot`, `length`, `normalize` and `reflect` may take vectors permuted alike 2 bits, nearly all on
+  knits_n_sips.
+- **Page groups swapped in the consistent start:** +4.4 ±1.6 on 18 builds (seeds 0 and 100), though the start itself is 46 ±11 bits smaller.
+- **A final stage that aims** its changes at the places or the kinds that were taken lately: +0.1 to +2.5 bits a page, 27 pages. The changes that can be aimed take a tenth of its time and make a tenth of its gains.
 
 **Bugs found on the way:**
 
@@ -491,6 +499,8 @@ The first three took the 54 builds of six seeds from 160,328 to 160,068 bytes. T
   `a=1;b=window.a`, `arguments[0]`, `eval`; an array's elements in `new Float32Array(a)`, `[...a]`, `String(a)` or a template; an element's id after `document.write`. No example was affected:
   their pages are byte for byte the same.
 - **WGSL:** `reuse` could give a local's place to another while a pointer still read it. No example was affected.
+- **The coding's bits counted along a walk could be too few:** a context map wasn't measured again when one change brought an entry into use by several symbols at once. The written file was right, but
+  a walk could keep a change for bits it didn't save.
 
 ## Search algorithms
 
