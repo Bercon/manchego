@@ -464,6 +464,14 @@ The first three took the 54 builds of six seeds from 160,328 to 160,068 bytes.
 - **A guess fitted as the walk goes:** not built. On the second half of recorded walks its correlation with the cost is 0.79 with ten weights fitted on what the walk costs anyway, against 0.78 for
   the fixed one, as the guess has already picked those candidates. Random renames costed only for the fit give 0.84, and 0.85 with twenty weights, for an eighth more candidates. Not tried in a
   build: of 32 random renames the one those ten weights pick costs 9.8 bits, today's pick 15.7 and the cheapest 1.7.
+- **The shader passes raced:** whole builds with one pass skipped. Skipping costs 6.3 bytes on average on seed 0 (18 of the 45 pairs of page and pass give another file at all). The two best, chosen on
+  three seeds, gave −0.7 ±2.7 on three others, so always taking each page's best program is worth −0.15 bytes a page. core_critical without `simplify` is the likeliest, −5.3 over six
+  seeds, three of which chose it. Not measured: two passes skipped, one close call decided otherwise, long builds.
+- **Turns in builds of 100k steps** (three times the final stage on the best 8 ends, then a cool round of 12.5k steps): +3.6 ±2.3 against 130k steps on three 4 KB intros and three seeds, though
+  they take 1.15× its time. Steps still pay there: 130k gave −9.7 ±2.3 against 100k on seed 0. The short final stages between the rounds, which builds have from 200k steps, are level with 130k steps
+  (0.0 ±1.7) for 1.20× the time, so their limit stays. Crossover wasn't tried.
+- **Walks from codings of other shapes** (eight, with half to twice the literal trees or one to three command types): −2.1 ±1.6 on four 4 KB intros at about 1.11×, no more than steps give for the time. Of the
+  best 96 ends of the first round 69 have the page's own number of trees, 25 fewer, 2 more, and none more command types.
 
 **Bugs found on the way:**
 
