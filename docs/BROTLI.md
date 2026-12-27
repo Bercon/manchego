@@ -26,6 +26,8 @@ encoder, and quality 11 makes them one after another, each from an estimate of t
      a little, and chosen again every 2,000 steps.
    - *Trials.* Now and then codes are merged or parted, or a block type added, whatever it costs, with up to
      2,000 steps to make up for it. Otherwise their number would stay what the encoder chose.
+   After a search, three quarters of the steps come before the [last polish](INTERNALS.md#the-search-step-by-step) and
+   the last quarter on the page as written.
 3. **Writes** the stream, each code's lengths and their description chosen together by a shortest path
    (`finest`), the context maps' free entries and code numbers for the smallest maps (`maps`), and decodes it to
    check that it is the page. Where the format has several ways to say the same thing, it takes the ones that

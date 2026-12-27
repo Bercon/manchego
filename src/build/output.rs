@@ -56,7 +56,11 @@ pub(super) fn finish_build(project: &Project, o: &Options, p: Prepared, searched
     let mut report = vec![format!("Shaders minified: {} bytes", sizes.join(", "))];
     report.extend(alias_report(&src, &aliases));
 
-    let effort = crate::recode::Effort::after(searched.as_ref().map_or(0, |s| s.history.last().unwrap().0));
+    let mut effort = crate::recode::Effort::after(searched.as_ref().map_or(0, |s| s.history.last().unwrap().0));
+    if searched.as_ref().is_some_and(|s| s.coding.is_some()) {
+        // (the search's last polish took the first part)
+        effort = effort.parts().1;
+    }
     let zip = project.server == compress::Bootstrap::Zip;
     let text = |page: &str| String::from_utf8(compress::page_bytes(page)).map_err(|e| e.to_string());
     let mut spans = shader_spans(&text(&page)?, &code, |c| make(c).map(|p| p.1))?;

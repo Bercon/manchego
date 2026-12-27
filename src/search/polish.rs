@@ -35,6 +35,8 @@ pub enum Move {
     Link(usize),
     /// one use of a local prints its value, or its name (SearchState::toggle_use)
     Use(usize, usize),
+    /// all the script's joins written one way (SearchState::join_all)
+    Joins(usize),
 }
 
 impl Move {
@@ -43,7 +45,7 @@ impl Move {
             Move::Op(_) | Move::Flips(_) => MoveKind::Operands,
             Move::SortRuns(_) => MoveKind::Statements,
             Move::Choice(..) | Move::Parens => MoveKind::Choices,
-            Move::Comma(_) => MoveKind::Commas,
+            Move::Comma(_) | Move::Joins(_) => MoveKind::Commas,
             Move::Fields(_) => MoveKind::FieldSet,
             Move::Alias(_) => MoveKind::Alias,
             Move::Page(..) => MoveKind::Page,
@@ -127,6 +129,7 @@ pub fn apply(state: &mut SearchState, mv: &Move) -> bool {
         Move::Letter(p, q) => state.swap_letters(p, q),
         Move::Link(k) => state.toggle_link(k),
         Move::Use(k, i) => state.toggle_use(k, i),
+        Move::Joins(k) => state.join_all(k),
         Move::Parens => state.module.cond_parens = !state.module.cond_parens,
         Move::Alias(k) => state.alias = k,
     }
@@ -274,7 +277,7 @@ fn keep_improving(state: &mut SearchState, cost: &dyn CostFn, threads: usize, ms
 }
 
 /// The group moves: operand flips and statement sorts that make a spelling the same everywhere.
-fn group_moves_of(state: &SearchState) -> Vec<Move> {
+pub(super) fn group_moves_of(state: &SearchState) -> Vec<Move> {
     let mut out: Vec<Move> = Vec::new();
     if state.shader_on(MoveKind::Operands) {
         out.extend(op_groups(state).into_iter().map(|f| Move::Flips(std::sync::Arc::new(f))));

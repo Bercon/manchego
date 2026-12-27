@@ -11,6 +11,7 @@
 use crate::compress;
 use crate::recode::{self, Coded, Coding, Effort, Follower};
 use crate::rng::Rng;
+use crate::search::last::last_polish;
 use crate::search::links;
 use crate::search::odds::Odds;
 use crate::search::optimizer::{Checkpointed, CostFn, Options, Pool, Run, announce_walks, par_map, run_walks, stopped};
@@ -243,6 +244,9 @@ pub fn search(start: SearchState, page: Arc<PageCost>, o: &Options, polish_only:
     best = polish(&mut state, cost.as_ref(), o.threads, true);
     if zip {
         (state, best) = end_line(state, best, &page, o);
+    } else {
+        last_polish(&mut state, &page, cost.as_ref(), o.threads, Effort::after(found.steps).parts().0);
+        best = cost.cost(&mut state);
     }
     found.log(found.steps, best, best, began);
     found.seconds = began.elapsed().as_secs_f64();

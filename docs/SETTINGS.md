@@ -479,7 +479,7 @@ Default unset: all hardware threads. The worker threads, shared out among the wa
 
 ### `search.polish`
 
-*brotli only*: the search at the final coding always ends with the wide polish, which takes it a few seconds. Default `auto`: `wide` when the walks make 100k steps or more (or `inf`), else `quick`; the build log says when it chose `wide`. The polish after the walks:
+*brotli only*: the search at the final coding always ends with the wide polish and [the last one](INTERNALS.md#the-search-step-by-step), which take it some seconds. Default `auto`: `wide` when the walks make 100k steps or more (or `inf`), else `quick`; the build log says when it chose `wide`. The polish after the walks:
 - `quick`: the smallest walk's end, with every single change (operand order, alternatives, comma bodies, swizzle letters, alias choice) until none helps.
 - `wide`: after that, also every pair swap of the names and orders and every relocation ([opt.skip_moves](#optskip_moves)). It does this on the three smallest walks and keeps the smallest. A 20 000-step walk tries only a few of these moves from where it ends.
 

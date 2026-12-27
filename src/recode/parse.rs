@@ -209,9 +209,9 @@ pub trait Offers {
     fn at(&mut self, p: usize) -> (&[(u32, u32)], &[(u32, Word)]);
 }
 
-impl Offers for &Matches {
+impl Offers for &Matches<'_> {
     fn at(&mut self, p: usize) -> (&[(u32, u32)], &[(u32, Word)]) {
-        (&self.copies[p], &self.words[p])
+        (self.copies(p), self.words(p))
     }
 }
 

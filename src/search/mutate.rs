@@ -154,6 +154,28 @@ impl SearchState {
         Arc::make_mut(&mut self.page_choices)[g].swap(i, j);
     }
 
+    /// Whether page group g is one of the script's joins that may change, `a(),b()` or `a();b()`.
+    fn is_join(&self, g: usize) -> bool {
+        self.page_groups[g].site == MoveKind::Commas && self.group_on(g)
+    }
+
+    /// The ways to write all of them (join_all) that change more than one.
+    pub fn join_moves(&self) -> Vec<usize> {
+        let others = |k: usize| (0..self.page_groups.len()).filter(|&g| self.is_join(g) && self.page_choices[g][0] != k).count();
+        (0..2).filter(|&k| others(k) > 1).collect()
+    }
+
+    /// Writes all the script's joins the k-th way: as in the script the build found them in, or the other.
+    pub fn join_all(&mut self, k: usize) {
+        for g in 0..self.page_groups.len() {
+            if self.is_join(g)
+                && let Some(at) = self.page_choices[g].iter().position(|&c| c == k)
+            {
+                self.swap_page(g, 0, at);
+            }
+        }
+    }
+
     /// A random change to page group g: another member first (an alternative), or two members
     /// trading places or one moved to another's place (swap).
     fn move_group(&mut self, g: usize, rand: &mut Rng) {

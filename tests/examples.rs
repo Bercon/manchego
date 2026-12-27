@@ -437,7 +437,7 @@ fn glsl_substituted_letters_and_script_names() {
         assert!(page.contains(&format!(",`{name}`)")), "{page}");
         assert!(page.contains(&format!("uniform float {name};")), "{page}");
         // Q only as a name of its own
-        assert!(page.contains("fract(Q*"), "{page}");
+        assert!(page.contains("Q*") || page.contains("*Q"), "{page}");
         assert!(!page.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').any(|w| w.len() > 1 && w.contains('Q')), "{page}");
     }
 }

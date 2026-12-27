@@ -40,7 +40,7 @@ pub use codes::Care;
 pub use follow::{Coded, Follower};
 pub use meter::Meter;
 pub use read::read;
-pub use search::{Effort, another, improve};
+pub use search::{Effort, Known, another, improve, touch_up};
 pub use ways::settle;
 
 use dictionary::word_bits;

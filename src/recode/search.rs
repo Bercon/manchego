@@ -3,11 +3,13 @@
 
 use super::dictionary::DICTIONARY;
 use super::finest::Reach;
+use super::held::Codes;
 use super::parse::{Own, Window, alike};
 use super::state::{Edit, State, Work};
 use super::{Blocks, Care, Coding, Copy, Meter, Page, Word};
 use crate::rng::Rng;
 use crate::search::optimizer::par_map;
+use std::sync::OnceLock;
 
 /// How long `improve` looks.
 #[derive(Clone, Copy, Debug)]
@@ -29,6 +31,13 @@ impl Effort {
     /// or so without a search.
     pub fn after(steps: usize) -> Effort {
         Effort { steps: (30 * steps).clamp(30_000, 1_500_000), ..Effort::default() }
+    }
+
+    /// This in two: for the page the search ends with, before its last polish, and for the page as
+    /// written, whose coding is then close to its best.
+    pub fn parts(self) -> (Effort, Effort) {
+        let last = self.steps / 4;
+        (Effort { steps: self.steps - last, ..self }, Effort { steps: last, ..self })
     }
 }
 
@@ -55,34 +64,48 @@ const MARGIN: (i32, i32, i32) = (2, 8, 12);
 /// The trees' codes are chosen with care every so many steps, and held in between.
 const HOLD: usize = 2_000;
 
+/// The temperature of `touch_up`, and how often its codes are chosen.
+const COOL: (f64, f64) = (0.5, 0.05);
+const HOLD_COOL: usize = 500;
+
 /// After every so many steps comes a trial: a change of the trees or block types and up to TRIAL
 /// steps to make up for it.
 const TRIALS: usize = 4_000;
 const TRIAL: usize = 2_000;
 
-/// What could be copied at each position.
-pub struct Matches {
-    /// (distance, longest length)
-    pub copies: Vec<Vec<(u32, u32)>>,
-    /// (page bytes, word)
-    pub words: Vec<Vec<(u32, Word)>>,
+/// What could be copied at each position, found when first asked for.
+pub struct Matches<'a> {
+    data: &'a [u8],
+    /// per position the one before it with the same two bytes, u32::MAX without one
+    before: Vec<u32>,
+    at: Vec<OnceLock<Offer>>,
 }
 
-impl Matches {
-    fn new(data: &[u8]) -> Matches {
-        let n = data.len();
-        let mut copies: Vec<Vec<(u32, u32)>> = vec![Vec::new(); n];
-        for d in 1..n {
-            let mut len = 0u32;
-            for p in (d..n).rev() {
-                len = if data[p] == data[p - d] { len + 1 } else { 0 };
-                if len >= 2 {
-                    copies[p].push((d as u32, len));
-                }
+/// What could be copied at a position: (distance, longest length), and (page bytes, word).
+#[derive(Default)]
+struct Offer {
+    copies: Vec<(u32, u32)>,
+    words: Vec<(u32, Word)>,
+}
+
+impl Matches<'_> {
+    fn new(data: &[u8]) -> Matches<'_> {
+        let mut last = vec![u32::MAX; 1 << 16];
+        let before = data.array_windows().enumerate().map(|(p, &w)| std::mem::replace(&mut last[u16::from_le_bytes(w) as usize], p as u32));
+        Matches { data, before: before.chain([u32::MAX]).collect(), at: data.iter().map(|_| OnceLock::new()).collect() }
+    }
+
+    fn offer(&self, p: usize) -> &Offer {
+        self.at[p].get_or_init(|| {
+            let mut offer = Offer::default();
+            let mut q = self.before[p];
+            while q != u32::MAX {
+                let d = p - q as usize;
+                offer.copies.push((d as u32, match_len(self.data, p, d) as u32));
+                q = self.before[q as usize];
             }
-        }
-        // the nearest few, and the longest
-        for m in &mut copies {
+            // the nearest few, and the longest
+            let m = &mut offer.copies;
             if m.len() > 32 {
                 let near: Vec<(u32, u32)> = m[..8].to_vec();
                 m.sort_by_key(|&(d, l)| (std::cmp::Reverse(l), d));
@@ -91,15 +114,19 @@ impl Matches {
             }
             m.sort_unstable();
             m.dedup();
-        }
-        let words = (0..n)
-            .map(|p| {
-                let mut w = Vec::new();
-                DICTIONARY.find(&data[p..], &mut w);
-                w
-            })
-            .collect();
-        Matches { copies, words }
+            DICTIONARY.find(&self.data[p..], &mut offer.words);
+            offer
+        })
+    }
+
+    /// (distance, longest length)
+    pub fn copies(&self, p: usize) -> &[(u32, u32)] {
+        &self.offer(p).copies
+    }
+
+    /// (page bytes, word)
+    pub fn words(&self, p: usize) -> &[(u32, Word)] {
+        &self.offer(p).words
     }
 }
 
@@ -147,7 +174,7 @@ fn few(rand: &mut Rng) -> u32 {
 
 struct Moves<'a> {
     page: &'a Page,
-    matches: &'a Matches,
+    matches: &'a Matches<'a>,
     rand: Rng,
     /// the copies of the codings the chains ended the round before with
     others: &'a [Vec<Copy>],
@@ -264,7 +291,7 @@ impl Moves<'_> {
             }
             // another distance
             3..=5 => {
-                let m = &self.matches.copies[x.at as usize];
+                let m = self.matches.copies(x.at as usize);
                 let d = if m.is_empty() || self.rand.below(2) == 0 { self.recent(copies, i) } else { m[self.rand.below(m.len())].0 };
                 let most = match_len(data, x.at as usize, d as usize) as u32;
                 if d == x.distance || most < 2 {
@@ -319,14 +346,14 @@ impl Moves<'_> {
             // a copy somewhere
             _ => {
                 let p = self.rand.below(data.len());
-                let words = &self.matches.words[p];
+                let words = self.matches.words(p);
                 if !words.is_empty() && self.rand.below(4) == 0 {
                     let (len, word) = words[self.rand.below(words.len())];
                     place(copies, Copy { at: p as u32, len, distance: 0, word, name: 0 }, None, e);
                     return true;
                 }
                 let k = copies.partition_point(|y| y.at < p as u32);
-                let m = &self.matches.copies[p];
+                let m = self.matches.copies(p);
                 let (d, most) = if m.is_empty() || self.rand.below(3) == 0 {
                     let d = self.recent(copies, k);
                     (d, match_len(data, p, d as usize) as u32)
@@ -564,6 +591,33 @@ pub fn another(page: &Page, from: &Coding, m: &mut Meter, limit: u32, wanted: im
     None
 }
 
+/// The codes chosen with care for a coding, for `touch_up` to start from.
+pub struct Known(Codes);
+
+impl Known {
+    pub fn of(page: &Page, c: &Coding) -> Known {
+        let mut w = Work::default();
+        let mut s = State::new(page, c.clone(), &mut w);
+        s.hold(Reach::One, &mut w);
+        Known(s.held().clone())
+    }
+}
+
+/// `improve` in a fraction of the time, for a coding made from one it improved: one cool annealing, the
+/// codes held from the start as those `known` of that one. The bits with codes chosen closely, and the coding.
+pub fn touch_up(page: &Page, from: &Coding, known: &Known, steps: usize, seed: u64) -> (u32, Coding) {
+    let matches = Matches::new(&page.data);
+    let mut walk = Walk::new(page, &matches, &[], Rng::new(0x70c4 + seed), from, known.0.clone());
+    walk.hold(Reach::None);
+    for s in 0..steps {
+        walk.step(COOL.0 * (COOL.1 / COOL.0).powf(s as f64 / steps as f64));
+        if (s + 1) % HOLD_COOL == 0 {
+            walk.hold(Reach::None);
+        }
+    }
+    (Meter::with(Care::Close).bits(page, &walk.best), walk.best)
+}
+
 /// One annealing of `improve`.
 struct Chain {
     round: usize,
@@ -589,15 +643,8 @@ struct Walk<'a> {
 
 /// The smallest coding one annealing meets, and its bits with codes chosen closely.
 fn anneal(page: &Page, matches: &Matches, others: &[Vec<Copy>], chain: &Chain, steps: usize) -> (u32, Coding) {
-    let mut w = Work::default();
-    let moves = Moves { page, matches, rand: Rng::new(0x5eed + (chain.round << 16 | chain.number) as u64), others };
-    let mut now = State::new(page, chain.from.clone(), &mut w);
-    now.know_entries(page);
-    let mut window = Window::default();
-    window.own = Some(Own::default());
-    let (best, next) = (now.c.clone(), now.c.clone());
-    let mut walk =
-        Walk { page, moves, now, best, least: u32::MAX, w, edit: Edit::default(), window, next, costs: Vec::new(), new: Vec::new() };
+    let rand = Rng::new(0x5eed + (chain.round << 16 | chain.number) as u64);
+    let mut walk = Walk::new(page, matches, others, rand, &chain.from, Codes::default());
     walk.hold(Reach::One);
     let hot = HEAT.0 * 0.5f64.powi(chain.round as i32);
     let (mut s, mut trials) = (0, 0);
@@ -616,7 +663,28 @@ fn anneal(page: &Page, matches: &Matches, others: &[Vec<Copy>], chain: &Chain, s
     (Meter::with(Care::Close).bits(page, &walk.best), walk.best)
 }
 
-impl Walk<'_> {
+impl<'a> Walk<'a> {
+    fn new(page: &'a Page, matches: &'a Matches<'a>, others: &'a [Vec<Copy>], rand: Rng, from: &Coding, held: Codes) -> Walk<'a> {
+        let mut w = Work::default();
+        let mut now = State::with(page, from.clone(), held, &mut w);
+        now.know_entries(page);
+        let mut window = Window::default();
+        window.own = Some(Own::default());
+        Walk {
+            page,
+            moves: Moves { page, matches, rand, others },
+            best: from.clone(),
+            least: u32::MAX,
+            next: from.clone(),
+            now,
+            w,
+            edit: Edit::default(),
+            window,
+            costs: Vec::new(),
+            new: Vec::new(),
+        }
+    }
+
     /// Codes chosen with care for the trees as they are.
     fn hold(&mut self, reach: Reach) {
         self.now.hold(reach, &mut self.w);
