@@ -241,6 +241,14 @@ impl Meter {
         bits
     }
 
+    /// The code lengths of `c`'s trees, by their numbers in `c`: literals, commands, distances.
+    pub fn lengths(&mut self, page: &Page, c: &Coding) -> [Vec<Vec<u8>>; 3] {
+        self.count(page, c);
+        let (n, tables, care) = (&self.counted, &mut self.tables, self.care);
+        [&n.literals, &n.commands, &n.distances]
+            .map(|trees| trees.iter().map(|h| tables.code(&h.counts, h.counts.len(), care).0.lengths).collect())
+    }
+
     /// The bits of the symbols of `c`'s stream.
     pub fn costs(&mut self, page: &Page, c: &Coding) -> Costs {
         self.count(page, c);

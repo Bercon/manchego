@@ -28,7 +28,12 @@ encoder, and quality 11 makes them one after another, each from an estimate of t
      2,000 steps to make up for it. Otherwise their number would stay what the encoder chose.
    After a search, three quarters of the steps come before the [last polish](INTERNALS.md#the-search-step-by-step) and
    the last quarter on the page as written.
-3. **Writes** the stream, each code's lengths and their description chosen together by a shortest path
+3. **Parses the whole page again** (`whole`) at the codes, block types and maps of the best coding, as long as that makes it
+   smaller. The last four distances have short symbols, so the best way on from a place depends on how it was
+   reached: up to 64 ways are kept to each place, with different last distances. The changes keep one, and so miss
+   copies that cost a bit more now and make a later distance short. Not for pages over 32 KB, nor
+   for searches under 5,000 steps.
+4. **Writes** the stream, each code's lengths and their description chosen together by a shortest path
    (`finest`), the context maps' free entries and code numbers for the smallest maps (`maps`), and decodes it to
    check that it is the page. Where the format has several ways to say the same thing, it takes the ones that
    leave the smallest codes:

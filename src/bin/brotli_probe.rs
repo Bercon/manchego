@@ -312,6 +312,9 @@ fn recode(args: &[String]) {
         let again = m.stream(&page, &coding);
         let t = std::time::Instant::now();
         let mut better = recode::improve(&page, std::slice::from_ref(&coding), effort);
+        if effort.steps > 0 {
+            recode::parse_whole(&page, &mut better);
+        }
         recode::settle(&page, &mut better, &mut m);
         let secs = t.elapsed().as_secs_f64();
         let last = m.stream(&page, &better);

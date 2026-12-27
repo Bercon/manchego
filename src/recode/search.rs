@@ -89,7 +89,7 @@ struct Offer {
 }
 
 impl Matches<'_> {
-    fn new(data: &[u8]) -> Matches<'_> {
+    pub fn new(data: &[u8]) -> Matches<'_> {
         let mut last = vec![u32::MAX; 1 << 16];
         let before = data.array_windows().enumerate().map(|(p, &w)| std::mem::replace(&mut last[u16::from_le_bytes(w) as usize], p as u32));
         Matches { data, before: before.chain([u32::MAX]).collect(), at: data.iter().map(|_| OnceLock::new()).collect() }

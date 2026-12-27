@@ -15,6 +15,7 @@
 //!   state       a `Coding` with its symbols counted: what a change of the parse costs
 //!   parse       the cheapest parse of a window of the page at given costs
 //!   search      the changes
+//!   whole       the page parsed again as a whole, at the end
 //!   ways        the ways a command may say its copy, chosen for the codes
 //!   follow      the coding of a page made into that of a page a little different
 //!
@@ -35,6 +36,7 @@ mod state;
 mod symbols;
 mod tally;
 mod ways;
+mod whole;
 
 pub use codes::Care;
 pub use follow::{Coded, Follower};
@@ -42,6 +44,7 @@ pub use meter::Meter;
 pub use read::read;
 pub use search::{Effort, Known, another, improve, touch_up};
 pub use ways::settle;
+pub use whole::parse_whole;
 
 use dictionary::word_bits;
 pub use dictionary::word_bytes;

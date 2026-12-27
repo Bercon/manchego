@@ -70,6 +70,10 @@ pub fn smallest_stream(data: &[u8]) -> Vec<u8> {
     streams.into_iter().min_by_key(|s| stream_bits(s)).unwrap()
 }
 
+/// The final stage's steps from which its coding is parsed again as a whole, those after a search of 5,000
+/// (`Effort::parts`): that takes a few seconds, too long for a build without a search.
+const PARSED_WHOLE: usize = 37_500;
+
 /// The written file's stream: the smallest the encoder makes, then made smaller by the search of
 /// its parse, block types, maps and codes (recode) for `effort`, which starts from `coding` if the
 /// size search ended with one. Only a stream that decodes to the page and is smaller replaces the
@@ -87,6 +91,9 @@ pub fn compress_page(html: &str, server: Option<Bootstrap>, coding: Option<&reco
     };
     let Some(coding) = coding.filter(|_| data.len() <= recode::LONGEST) else { return Ok(stream) };
     let mut coding = recode::improve(&page, &[coding], effort);
+    if effort.steps >= PARSED_WHOLE {
+        recode::parse_whole(&page, &mut coding);
+    }
     let mut meter = recode::Meter::best();
     recode::settle(&page, &mut coding, &mut meter);
     let better = meter.stream(&page, &coding);
