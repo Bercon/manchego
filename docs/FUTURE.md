@@ -31,10 +31,17 @@ What the last round of experiments left open, the most promising first. The gain
 
 | # | Step | Expected gain |
 |---:|---|---|
-| 1 | [A longer final stage, or a better one](#a-longer-final-stage-or-a-better-one) | up to 3 bytes a page |
-| 2 | [A guess that knows more](#a-guess-that-knows-more) | 0–3 bytes, or the same in less time |
-| 3 | [Walks that share what they found](#walks-that-share-what-they-found) | a few bytes a page at 100k steps |
-| 4 | [Between 1 KB and 4 KB](#between-1-kb-and-4-kb) | unknown |
+| 1 | [Shared script names where they pay](#shared-script-names-where-they-pay) | 4–6 bytes on two of nine pages |
+| 2 | [A longer final stage, or a better one](#a-longer-final-stage-or-a-better-one) | up to 3 bytes a page |
+| 3 | [A guess that knows more](#a-guess-that-knows-more) | 0–3 bytes, or the same in less time |
+| 4 | [Walks that share what they found](#walks-that-share-what-they-found) | a few bytes a page at 100k steps |
+| 5 | [Between 1 KB and 4 KB](#between-1-kb-and-4-kb) | unknown |
+
+### Shared script names where they pay
+
+Script variables that are never live together may share a name. That takes 20 bytes off core_critical, but newton_protocol and knits_n_sips end 4–6 bytes bigger with it than without. So a search with more choices ends worse there, and the
+walks that keep the names apart in all rounds but the last don't save it. Not tried: a few walks that never share and come to the end on their own, with the smaller page written; or a look at which shared
+names those two pages end with, and what parting them saves.
 
 ### A longer final stage, or a better one
 
@@ -59,7 +66,6 @@ chosen on the nine examples hold for others.
 
 ## Smaller or less certain
 
-- **Script locals that are never live together under one name,** as `reuse` does for the shaders: 2–3 bytes on five examples.
 - **The guess for PPMd,** and the new moves in the ZIP's walks. They share the freer names: in short searches 23 bytes a
   page smaller, but feenikslintu and incendium 10–32 bigger.
 - **Rare symbols removed in the final stage,** aimed at the costliest ones: perhaps half a byte.

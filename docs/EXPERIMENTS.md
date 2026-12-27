@@ -442,6 +442,7 @@ steps gave −3.65 ±0.85 for 1.42× the time, and nothing on the two 1 KB intro
 | Spare bytes compared with the page without them | −1.3 ±0.4 | 10 / 8 / 1 | 1.01× |
 | The markup written the way that makes the page smallest, on top of it | −1.0 ±0.5 | 6 / 12 / 1 | 1.05× |
 | The whole page parsed again after the final stage, on the code with all of the above | −1.7 ±0.2 | 41 / 13 / 0 | 1.02× |
+| Script variables that are never live together may share a name, on the code with all of the above | −3.9 ±1.3 | 31 / 10 / 13 | 1.02× |
 
 The first three took the 54 builds of six seeds from 160,328 to 160,068 bytes. The last three together, against the code with the first four on three fresh seeds: −5.7 ±0.8 at 1.18×, 26 of
 27 pages smaller; −2.5 ±1.0 on the 1 KB intros, −6.6 ±0.9 on the 4 KB ones.
@@ -465,6 +466,9 @@ The first three took the 54 builds of six seeds from 160,328 to 160,068 bytes. T
   it. Left out: styles a script assigns whole, a gain on one of 12 pages.
 - **The whole-page parse:** −2.1 ±0.2 on the 4 KB intros, 1 of 12 of the 1 KB ones a byte smaller; −1.7 ±0.2 also on the code before the last polish, so the two don't overlap. With the codes, block types and maps held, the parse of a finished 4 KB
   page was 17.8 bits from the best with 256 ways kept to each place; 64 ways are 0–6 bits behind that. Ten times the final stage's steps save 23 ±4 bits.
+- **Script variables that share a name:** the pages differ more than the seeds do. On six fresh seeds core_critical −20.0 ±3.7, virgo_1302 −8.8 ±3.6, feenikslintu −6.7 ±2.6, highway_4k −5.8 ±2.1, kornell_box −1.8 ±1.4, fluid_dynamics_101
+  −1.5 ±0.7, incendium has none to share, but knits_n_sips +3.8 ±1.6 and newton_protocol +6.2 ±4.3. On six other seeds before, those two were bigger too (+3.7 and +6.0) and the mean was −4.7 ±1.4. Why they lose isn't known: keeping the names apart
+  in the first polish and in half the walks helped the others more than them. The frames of the seven WebGL pages are the same to one level of 255, and feenikslintu makes the same WebGPU calls.
 
 **Lost:**
 
