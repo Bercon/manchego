@@ -239,7 +239,7 @@ CODE_WEBGL_ALIASES;
 with (gl) {
 
   // Float render targets
-  /*@WEBGL*/.getExtension(`EXT_color_buffer_float`);
+  /*@WEBGL_GET_EXTENSION EXT_color_buffer_float*/ // Variants of gl.getExtension(`EXT_color_buffer_float`)
   buffer = /*@WEBGL*/.createBuffer();
 
   // The shaders: common (the version line, precision and the uniforms) in front of each
@@ -286,8 +286,8 @@ with (gl) {
 
   // The triangle covering the screen; the only attribute gets location 0
   /*@WEBGL*/.bindBuffer(gl.ARRAY_BUFFER, buffer);
-  /*@WEBGL*/.bufferData(gl.ARRAY_BUFFER, new Float32Array([1, 1, 1, -3, -3, 1]), gl.STATIC_DRAW);
-  /*@WEBGL*/.vertexAttribPointer(0, 2, gl.FLOAT, 0, 0, 0);
+  /*@WEBGL_BUFFER_DATA*/ // Variants of gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([1, 1, 1, -3, -3, 1]), gl.STATIC_DRAW)
+  /*@WEBGL_VERTEX_ATTRIB_POINTER*/ // Variants of gl.vertexAttribPointer(0, 2, gl.FLOAT, 0, 0, 0)
   /*@WEBGL*/.enableVertexAttribArray(0);
 
   // One pass: a program drawn into a framebuffer (an index past the list: the canvas) with the

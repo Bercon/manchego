@@ -7,11 +7,13 @@ mod aliases;
 mod orders;
 mod strip;
 mod template;
+mod webgl_calls;
 
 pub use aliases::*;
 pub use orders::*;
 pub use strip::*;
 pub use template::PageTemplate;
+pub use webgl_calls::*;
 
 use crate::api::Api;
 use crate::glsl::parse::Result;
@@ -252,10 +254,16 @@ pub fn handler_names(html: &str) -> Vec<String> {
     out
 }
 
+/// The script, DEBUG and DROP blocks resolved and the calls of the WebGL annotations on the context.
+fn script_text(src: &PageSources, debug: bool) -> Result<String> {
+    let js = resolve_blocks(&src.js, debug, "the script")?;
+    place_webgl_calls(&js, if src.api == Api::WebGpu { "" } else { &src.context }, debug)
+}
+
 /// The script's variables and the undeclared globals it assigns, as written (js::script_variables):
 /// DEBUG and DROP blocks resolved.
 pub fn script_variables(src: &PageSources) -> Result<std::collections::HashSet<String>> {
-    let js = resolve_blocks(&src.js, false, "the script")?;
+    let js = script_text(src, false)?;
     let js = expand_alias_marker(&js, &src.context, &src.aliases.loop_var, false, false)?;
     let (marked, _) = crate::annotations::to_debugger(&js)?;
     crate::js::script_variables(&marked)
@@ -264,7 +272,7 @@ pub fn script_variables(src: &PageSources) -> Result<std::collections::HashSet<S
 /// The script's one-letter variable names as written (for keep_short_names): DEBUG and DROP blocks
 /// resolved, before it is minified.
 pub fn short_script_names(src: &PageSources) -> Result<Vec<String>> {
-    let js = resolve_blocks(&src.js, false, "the script")?;
+    let js = script_text(src, false)?;
     let js = expand_alias_marker(&js, &src.context, &src.aliases.loop_var, false, false)?;
     let js = crate::js::rename_variables(&js, &src.js_named, &src.context)?;
     let (marked, _) = crate::annotations::to_debugger(&js)?;
@@ -381,7 +389,7 @@ fn release_script_context(src: &PageSources, debug: bool, aliases: &Aliases) -> 
 /// release_script_context up to its sites: the barrier still in where the alias loop isn't, the
 /// methods not renamed yet.
 fn release_script_raw(src: &PageSources, debug: bool, aliases: &Aliases) -> Result<(String, String)> {
-    let mut js = resolve_blocks(&src.js, debug, "the script")?;
+    let mut js = script_text(src, debug)?;
     js = expand_alias_marker(&js, &src.context, &src.aliases.loop_var, !aliases.at.is_empty(), !src.site_opts.kinds.is_empty())?;
     code_script(src, js, true)
 }
@@ -415,7 +423,7 @@ fn code_script(src: &PageSources, mut js: String, mangle: bool) -> Result<(Strin
 /// loop and no renamed methods, minified (if it is) without renaming, tokens filled in, stripped,
 /// with the annotation groups as chosen. The shader markers stay.
 pub fn readable_script(src: &PageSources, choices: &[Vec<usize>]) -> Result<String> {
-    let mut js = resolve_blocks(&src.js, false, "the script")?;
+    let mut js = script_text(src, false)?;
     js = expand_alias_marker(&js, &src.context, &src.aliases.loop_var, false, false)?;
     js = code_script(src, js, false)?.0;
     js = crate::annotations::from_alt_calls(&js)?;

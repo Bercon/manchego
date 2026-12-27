@@ -204,6 +204,12 @@ pub fn block_annotations(text: &str, file: &str) -> Result<(String, Vec<Pin>)> {
                 return Err(format!("{here}: write /*@WEBGL*/.method, the context's method just after it"));
             }
             out.push_str(crate::page::WEBGL_WITH);
+        } else if let Some(call) = crate::page::webgl_call(word, arg) {
+            // a whole call whose arguments the search picks
+            out.push_str(&call.map_err(|e| format!("{here}: {e}"))?);
+            if !continues(&text[end..]) {
+                out.push(';');
+            }
         } else if word == "KEEP" || word == "NAME" {
             // the identifier just before
             let before = out.trim_end();
@@ -236,10 +242,12 @@ pub fn block_annotations(text: &str, file: &str) -> Result<(String, Vec<Pin>)> {
             pins.push(pin);
         } else if upper {
             return Err(format!(
-                "{here}: no such annotation (REORDER, AND, END_REORDER, ALTERNATIVE, OR, END_ALTERNATIVE, KEEP, NAME, WEBGL)"
+                "{here}: no such annotation (REORDER, AND, END_REORDER, ALTERNATIVE, OR, END_ALTERNATIVE, KEEP, NAME, WEBGL, WEBGL_BUFFER_DATA, \
+                 WEBGL_VERTEX_ATTRIB_POINTER, WEBGL_GET_EXTENSION)"
             ));
         } else if WRITTEN.iter().any(|w| w.0.eq_ignore_ascii_case(word))
             || ["keep", "name", "webgl"].iter().any(|w| w.eq_ignore_ascii_case(word))
+            || crate::page::webgl_call(&word.to_ascii_uppercase(), arg).is_some()
         {
             return Err(format!("{here}: annotations are upper case (/*@{}*/)", word.to_ascii_uppercase()));
         } else {
@@ -249,6 +257,20 @@ pub fn block_annotations(text: &str, file: &str) -> Result<(String, Vec<Pin>)> {
     }
     out.push_str(&text[pos..]);
     Ok((out, pins))
+}
+
+/// Whether the code after an annotation that stands for a call goes on with it, or ends the statement itself.
+fn continues(mut after: &str) -> bool {
+    loop {
+        after = after.trim_start();
+        after = if let Some(line) = after.strip_prefix("//") {
+            line.split_once('\n').map_or("", |l| l.1)
+        } else if after.starts_with("/*") && !after.starts_with("/*@") {
+            after.split_once("*/").map_or("", |c| c.1)
+        } else {
+            return after.starts_with([';', ',', ')', ']', '}', '.', '?', ':', '|', '&', '=']);
+        }
+    }
 }
 
 pub fn marker(g: usize, i: usize) -> String {
@@ -685,6 +707,22 @@ mod tests {
             &"<div style=\"top:0;\n// #reorder\ncolor:#fff; // #and\nfont-size:9vh; // #endreorder\nleft:0\">".replace("// #", LINE_FORM);
         let page = m.mark(html, false, "i.html").unwrap().replace('\n', "");
         assert_eq!(m.resolve(&page, &[vec![1, 0]]).unwrap(), "<div style=\"top:0;font-size:9vh;color:#fff;left:0\">");
+    }
+
+    /// `/*@WEBGL_BUFFER_DATA*/` and the like: a call, a statement of its own unless the code goes on.
+    #[test]
+    fn webgl_call_annotations() {
+        let of = |js: &str| block_annotations(js, "t").map(|r| r.0);
+        let call = of("/*@WEBGL_VERTEX_ATTRIB_POINTER*/").unwrap();
+        assert!(call.contains(".vertexAttribPointer(0,2,5126,0,0,0") && call.ends_with(");"), "{call}");
+        let call = call.trim_end_matches(';');
+        assert_eq!(of("/*@WEBGL_VERTEX_ATTRIB_POINTER*/ // g.x()\n[a]").unwrap(), format!("{call}; // g.x()\n[a]"));
+        assert_eq!(of("a,/*@WEBGL_VERTEX_ATTRIB_POINTER*/ /* b */ ,c").unwrap(), format!("a,{call} /* b */ ,c"));
+        assert!(of("/*@WEBGL_GET_EXTENSION OES_texture_float*/").unwrap().contains(".getExtension(`OES_texture_float`"));
+        assert!(of("/*@WEBGL_GET_EXTENSION*/").unwrap_err().contains("write /*@WEBGL_GET_EXTENSION"));
+        assert!(of("/*@WEBGL_BUFFER_DATA 1*/").unwrap_err().contains("takes nothing"));
+        assert!(of("/*@webgl_buffer_data*/").unwrap_err().contains("upper case"));
+        assert!(of("/*@WEBGL_BUFER_DATA*/").unwrap_err().contains("no such annotation"));
     }
 
     /// `/*@WEBGL*/.name`: a call on the WebGL context inside `with`, carried as WEBGL_WITH.name.

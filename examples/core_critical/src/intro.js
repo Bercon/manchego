@@ -161,7 +161,7 @@ CODE_WEBGL_ALIASES;
 // each call on gl, which the build writes as its alias or its full name.
 with (gl) {
 
-  /*@WEBGL*/.getExtension("OES_texture_float");
+  /*@WEBGL_GET_EXTENSION OES_texture_float*/ // Variants of gl.getExtension("OES_texture_float")
 
   // Four float buffers: the scene, the two one-dimensional blurs and their combination
   var buffers = [];
@@ -202,8 +202,8 @@ with (gl) {
 
   var outputBuffer = /*@WEBGL*/.createBuffer();
   /*@WEBGL*/.bindBuffer(gl.ARRAY_BUFFER, outputBuffer);
-  /*@WEBGL*/.bufferData(gl.ARRAY_BUFFER, new Float32Array([1, 1, 1, -3, -3, 1]), gl.STATIC_DRAW);
-  /*@WEBGL*/.vertexAttribPointer(0, 2, gl.FLOAT, 0, 0, 0);
+  /*@WEBGL_BUFFER_DATA*/ // Variants of gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([1, 1, 1, -3, -3, 1]), gl.STATIC_DRAW)
+  /*@WEBGL_VERTEX_ATTRIB_POINTER*/ // Variants of gl.vertexAttribPointer(0, 2, gl.FLOAT, 0, 0, 0)
   /*@WEBGL*/.enableVertexAttribArray(0);
 
   var renderFrame = () => {

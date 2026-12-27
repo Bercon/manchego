@@ -28,12 +28,12 @@
 //! - commas: `a(),b()` / `a();b()`, and as the body of a loop or of an `if` without `else`
 //!   `a(),b()` / `{a();b()}`.
 //! - choices: a number with an exponent written without one (`1e3` / `1000`, literal_spellings),
-//!   a string in the other quotes (`'a'` / `"a"` / `` `a` ``), an argument of a WebGL call that
-//!   may be another for the same result (webgl_arguments).
+//!   a string in the other quotes (`'a'` / `"a"` / `` `a` ``), the arguments of the
+//!   WebGL calls that annotations stand for, and a WebGL call's booleans (webgl_arguments).
 
 mod webgl_arguments;
 
-pub use webgl_arguments::corners_free;
+pub use webgl_arguments::covers;
 
 use crate::annotations::{AutoSite, Group, GroupKind, SiteKind, marker};
 use crate::glsl::parse::Result;
@@ -57,8 +57,8 @@ pub struct SiteOptions {
     pub pure_calls: Vec<String>,
     /// numbers with an exponent may print without one (literal_spellings)
     pub literal_spellings: bool,
-    /// the shaders look the same with any triangle that covers the screen (corners_free)
-    pub free_corners: bool,
+    /// the context is WebGL 2's, which has more usages of a buffer
+    pub webgl2: bool,
 }
 
 /// A site: its members' byte ranges in the script (in source order), separated there by what
@@ -134,7 +134,7 @@ pub fn find(js: &str, opts: &SiteOptions) -> Result<Vec<Site>> {
         reads_run: false,
         pure_calls: opts.pure_calls.iter().cloned().collect(),
     };
-    let context = webgl_arguments::context(&program, &cx).map(|c| c.0);
+    let context = webgl_arguments::context(&program, &cx);
     let mut caps =
         Captures { cx: &cx, context, found: HashSet::new(), window: Window::default(), lists_keys: false, reads_run: false, with: 0 };
     caps.visit_program(&program);
@@ -142,7 +142,7 @@ pub fn find(js: &str, opts: &SiteOptions) -> Result<Vec<Site>> {
     (cx.captured, cx.window, cx.reads_run) = (captured, window, reads_run);
     let mut f = Finder { cx: &cx, opts, sites: Vec::new(), keys: !lists_keys, taken: HashSet::new() };
     if f.on(SiteKind::Choices) {
-        for (span, alts) in webgl_arguments::find(&program, &cx, opts.free_corners) {
+        for (span, alts) in webgl_arguments::find(&program, &cx, opts.webgl2) {
             f.taken.insert(span);
             f.choice(span, alts);
         }
@@ -1254,7 +1254,7 @@ mod tests {
             kinds: vec![SiteKind::Statements, SiteKind::Decls, SiteKind::Operands, SiteKind::Commas, SiteKind::Choices, SiteKind::Keys],
             pure_calls: Vec::new(),
             literal_spellings: true,
-            free_corners: true,
+            webgl2: false,
         }
     }
 

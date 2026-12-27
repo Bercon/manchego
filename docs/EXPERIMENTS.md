@@ -458,7 +458,8 @@ core_critical −37.5, virgo_1302 −23.8, highway_4k −20.3, kornell_box −20
 
 - **Arguments:** the extension's name in another case gives as much as the triangle's corners (13–17 bits each on some pages); `bufferData`'s usage and
   `normalized` 1–6. By example: knits_n_sips −9.5, newton_protocol −9.0, virgo_1302 −6.5, core_critical −5.3, highway_4k and the 1 KB intros 0. Not
-  worth having: strips and fans for `drawArrays`, corners up to 9, names all in capitals.
+  worth having: strips and fans for `drawArrays`, corners up to 9, names all in capitals. First the build found the calls itself, where the script proved them safe; now the author
+  marks each with an annotation, since a change like the corners' should show in the source. The choices are the same.
 - **The coding said otherwise:** distances by any symbol that names them give nearly all of it (3–4 bits a page); block types by few symbols and a longer last block
   hardly occur. Only the written stream has them: in the walks they just change the course. As moves of the final stage −0.6 ±2.0 bits; other dictionary words
   0.9 bits at best; a context mode for each literal type +0.6 ±1.9 bits.

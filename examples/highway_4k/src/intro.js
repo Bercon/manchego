@@ -188,7 +188,7 @@ with (gl) {
 	/*@WEBGL*/.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 	/*@WEBGL*/.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
 	/*@WEBGL*/.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-	/*@WEBGL*/.getExtension("OES_texture_float");
+	/*@WEBGL_GET_EXTENSION OES_texture_float*/ // Variants of gl.getExtension("OES_texture_float")
 	/*@WEBGL*/.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1280, 720, 0, gl.RGBA, gl.FLOAT, null);
 	/*@WEBGL*/.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
 
@@ -219,9 +219,9 @@ with (gl) {
 	/*@WEBGL*/.linkProgram(postProgram);
 
 	/*@WEBGL*/.bindBuffer(gl.ARRAY_BUFFER, finalBuffer);
-	/*@WEBGL*/.bufferData(gl.ARRAY_BUFFER, new Float32Array([1,1,1,-3,-3,1]), gl.STATIC_DRAW);
+	/*@WEBGL_BUFFER_DATA*/ // Variants of gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([1,1,1,-3,-3,1]), gl.STATIC_DRAW)
 	/*@WEBGL*/.enableVertexAttribArray(0);
-	/*@WEBGL*/.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+	/*@WEBGL_VERTEX_ATTRIB_POINTER*/ // Variants of gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0)
 
 	// Browsers start audio only after a user gesture: the intro starts on the first click
 	onclick = () => audio.play();

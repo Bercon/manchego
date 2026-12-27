@@ -24,8 +24,8 @@ with (g) {
 
   // The triangle covering the screen; the only attribute gets location 0
   /*@WEBGL*/.bindBuffer(34962, /*@WEBGL*/.createBuffer()); // ARRAY_BUFFER
-  /*@WEBGL*/.bufferData(34962, new Float32Array([1, 1, 1, -3, -3, 1]), 35044); // STATIC_DRAW
-  /*@WEBGL*/.vertexAttribPointer(0, 2, 5126, 0, 0, 0); // FLOAT
+  /*@WEBGL_BUFFER_DATA*/ // Variants of g.bufferData(34962, new Float32Array([1, 1, 1, -3, -3, 1]), 35044) // STATIC_DRAW
+  /*@WEBGL_VERTEX_ATTRIB_POINTER*/ // Variants of g.vertexAttribPointer(0, 2, 5126, 0, 0, 0) // FLOAT
   /*@WEBGL*/.enableVertexAttribArray(0);
   /*@WEBGL*/.linkProgram(p);
   /*@WEBGL*/.useProgram(p);

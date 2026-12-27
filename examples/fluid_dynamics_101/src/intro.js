@@ -19,8 +19,8 @@ CODE_WEBGL_ALIASES;
 with (p) {
   // By default WebGL textures are 8 bit, but we want 32 bit floating point
   // textures to get accurate fluid simulation
-  /*@WEBGL*/.getExtension('OES_texture_float');
-  /*@WEBGL*/.getExtension('OES_texture_float_linear');
+  /*@WEBGL_GET_EXTENSION OES_texture_float*/ // Variants of p.getExtension('OES_texture_float')
+  /*@WEBGL_GET_EXTENSION OES_texture_float_linear*/ // Variants of p.getExtension('OES_texture_float_linear')
 
   // Here we compile the WebGL shaders which will perform the actual simulation
   // and create two textures. We need one texture to read the previous state of
@@ -62,8 +62,8 @@ with (p) {
   // Initializing the WebGL to render the shaders
   /*@WEBGL*/.linkProgram(f);
   /*@WEBGL*/.bindBuffer(34962, /*@WEBGL*/.createBuffer());
-  /*@WEBGL*/.bufferData(34962, new Float32Array([1, 1, 1, -3, -3, 1]), 35044);
-  /*@WEBGL*/.vertexAttribPointer(0, 2, 5126, 0, 0, 0);
+  /*@WEBGL_BUFFER_DATA*/ // Variants of p.bufferData(34962, new Float32Array([1, 1, 1, -3, -3, 1]), 35044)
+  /*@WEBGL_VERTEX_ATTRIB_POINTER*/ // Variants of p.vertexAttribPointer(0, 2, 5126, 0, 0, 0)
   /*@WEBGL*/.enableVertexAttribArray(i = 0);
 
   // Here we create function, assign it to variable g which can then be called

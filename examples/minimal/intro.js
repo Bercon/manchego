@@ -8,8 +8,8 @@ g = c.getContext(`webgl`);
 // the build writes the WebGL alias loop here (manchego.yaml webgl_aliases)
 CODE_WEBGL_ALIASES;
 g.bindBuffer(34962, g.createBuffer()); // ARRAY_BUFFER
-g.bufferData(34962, new Float32Array([-1, -1, 3, -1, -1, 3]), 35044); // STATIC_DRAW
-g.vertexAttribPointer(0, 2, 5126, 0, 0, 0);
+/*@WEBGL_BUFFER_DATA*/ // Variants of g.bufferData(34962, new Float32Array([1, 1, 1, -3, -3, 1]), 35044)
+/*@WEBGL_VERTEX_ATTRIB_POINTER*/ // Variants of g.vertexAttribPointer(0, 2, 5126, 0, 0, 0)
 g.enableVertexAttribArray(0);
 p = g.createProgram();
 for (d of [[35633, `attribute vec4 p;void main(){gl_Position=p;}`], [35632, `CODE_COMMON` + `CODE_SCENE`]]) {

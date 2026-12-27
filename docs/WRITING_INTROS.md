@@ -137,6 +137,18 @@ The name search still renames the script's variables inside `with (context)` and
 
 fluid_dynamics_101, kornell_box, knits_n_sips, highway_4k, newton_protocol and core_critical use it: 1 to 20 bytes smaller than the context's name in front of every call.
 
+#### Calls whose arguments may differ
+
+Three calls most intros make are written as an annotation, and the search picks their arguments: the `bufferData` of the triangle over the screen, its `vertexAttribPointer`, and `getExtension`. Written out they are an error. See [WebGL calls](ANNOTATIONS.md#webgl-calls).
+
+```js
+g.bindBuffer(34962, g.createBuffer());
+/*@WEBGL_BUFFER_DATA*/ // Variants of g.bufferData(34962, new Float32Array([1, 1, 1, -3, -3, 1]), 35044)
+/*@WEBGL_VERTEX_ATTRIB_POINTER*/ // Variants of g.vertexAttribPointer(0, 2, 5126, 0, 0, 0)
+```
+
+`WEBGL_BUFFER_DATA` moves the triangle's corners, and the build doesn't check that the page allows it. It does when the vertex shader only does `gl_Position = p` and nothing uses `CULL_FACE` or `gl_FrontFacing`: see [when it is safe](ANNOTATIONS.md#when-webgl_buffer_data-is-safe), and how to keep a triangle as it is.
+
 #### Browsers
 
 The loop gives each alias to the last property with it in the browser's for-in order, and browsers enumerate in different orders: with index 9, `bindBuffer`, `bindTexture` and `blendColor` all get `br`, and Chrome gives it to `bindTexture`, Firefox to `blendColor`. [`opt.webgl_aliases.mode`](SETTINGS.md#optwebgl_aliases) picks which methods may be renamed: those that get their alias in the orders of the browsers it names (by default Chrome and Firefox), or with `unique` only those whose alias no other WebGL property has. Fewer qualify for `unique`, which can cost all that the aliases save.

@@ -219,8 +219,8 @@ F.height = 1080;
 
 gl = F.getContext(`webgl2`);
 CODE_WEBGL_ALIASES;
-gl.getExtension(`EXT_color_buffer_float`);
-gl.getExtension(`OES_texture_float_linear`);
+/*@WEBGL_GET_EXTENSION EXT_color_buffer_float*/ // Variants of gl.getExtension(`EXT_color_buffer_float`)
+/*@WEBGL_GET_EXTENSION OES_texture_float_linear*/ // Variants of gl.getExtension(`OES_texture_float_linear`)
 
 // Four programs, each with a framebuffer of its own
 programs = [`CODE_SHADOWS`, `CODE_MERGE`, `CODE_RENDER`, `CODE_BLUR`];
@@ -262,8 +262,8 @@ for (j = 0; j < 7; j++) {
 
 // The triangle covering the screen; the only attribute gets location 0
 gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([1, 1, 1, -3, -3, 1]), gl.STATIC_DRAW);
-gl.vertexAttribPointer(0, 2, gl.FLOAT, 0, 0, 0);
+/*@WEBGL_BUFFER_DATA*/ // Variants of gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([1, 1, 1, -3, -3, 1]), gl.STATIC_DRAW)
+/*@WEBGL_VERTEX_ATTRIB_POINTER*/ // Variants of gl.vertexAttribPointer(0, 2, gl.FLOAT, 0, 0, 0)
 gl.enableVertexAttribArray(frame = 0);
 
 // One pass: program p drawn layers times, reading texture input on unit 0 (A, or B in the blur;

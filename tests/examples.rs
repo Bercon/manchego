@@ -391,7 +391,8 @@ fn webgl_with_calls() {
     let (l, rest) = page[lp..].split_once(" in ").unwrap();
     let x = &rest[..rest.find(')').unwrap()];
     assert!(page.contains(&format!("with({x})")) && !page.contains(&format!("{x}.d")), "{page}");
-    let keys = &rest[rest.find('[').unwrap() + 1..rest.find("]=").unwrap()];
+    // (the search may leave a spare space in it)
+    let keys = rest[rest.find('[').unwrap() + 1..rest.find("]=").unwrap()].replace(' ', "");
     let at: Vec<usize> = keys.split('+').map(|k| k.trim_start_matches(&format!("{l}[")).trim_end_matches(']').parse().unwrap()).collect();
     assert!(at.len() >= 2, "{page}");
     for m in ["drawArrays", "useProgram", "linkProgram", "createProgram"] {

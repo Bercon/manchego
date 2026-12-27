@@ -9,6 +9,9 @@ Annotations are comments of the form `/*@NAME*/` that tell Manchego something ab
 | [`/*@NAME x*/`](#name-and-keep) | script, shaders | The name just before it becomes `x`. |
 | [`/*@KEEP*/`](#name-and-keep) | script, shaders | The name just before it stays as written. |
 | [`/*@WEBGL*/`](#webgl) | script | A call on the WebGL context inside `with (context)`. |
+| [`/*@WEBGL_BUFFER_DATA*/`](#webgl-calls) | script | The `bufferData` of a triangle over the whole screen; the search picks its corners and usage. [Not safe for every page](#when-webgl_buffer_data-is-safe). |
+| [`/*@WEBGL_VERTEX_ATTRIB_POINTER*/`](#webgl-calls) | script | Its `vertexAttribPointer`; the search picks `normalized` and the stride. |
+| [`/*@WEBGL_GET_EXTENSION name*/`](#webgl-calls) | script | `getExtension`; the search picks the name's upper and lower case. |
 | [`/*@INCLUDE "file"*/`](#include) | script, shader files | The file's text in its place. |
 | [`/*@DEBUG*/` `/*@END_DEBUG*/`](#debug-and-drop) | script, shader files | Kept only in `data/debug.html`. |
 | [`/*@DROP*/` `/*@END_DROP*/`](#debug-and-drop) | script, shader files | Always dropped. |
@@ -19,7 +22,7 @@ Also covered below: the [alternative comment](#alternative-comments) `/*| ... */
 
 - **Upper case only.** `/*@` followed by another upper case word is an error, which catches typos (`/*@END_REODER*/`), and so is a known word in lower case (`/*@reorder*/`).
 - **Other `/*@...*/` comments stay**, so `/*@__PURE__*/` and the like reach the minifier untouched.
-- **Nothing is checked.** The author vouches that the members of a `REORDER` are independent and that the members of an `ALTERNATIVE` do the same thing. Test the page.
+- **Nothing is checked.** The author vouches that the members of a `REORDER` are independent and that the members of an `ALTERNATIVE` do the same thing, and that a triangle's corners may move ([`WEBGL_BUFFER_DATA`](#when-webgl_buffer_data-is-safe)). Test the page.
 
 ## REORDER
 
@@ -117,6 +120,46 @@ with (g) {
 ```
 
 The page has the call bare: `bf(34962,cB())`, or the full name where the method gets no alias. The method follows right after the annotation, starting with its `.`; the annotation takes nothing inside it. See the [WebGL aliases](WRITING_INTROS.md#webgl-aliases).
+
+## WebGL calls
+
+Some WebGL calls do the same with other arguments, and one of them may compress better. Each of these annotations stands for such a call, the whole of it, and the search picks the arguments. A comment beside it tells the reader what it becomes:
+
+```js
+/*@WEBGL_GET_EXTENSION OES_texture_float*/ // Variants of g.getExtension('OES_texture_float')
+/*@WEBGL_BUFFER_DATA*/ // Variants of g.bufferData(34962, new Float32Array([1, 1, 1, -3, -3, 1]), 35044)
+/*@WEBGL_VERTEX_ATTRIB_POINTER*/ // Variants of g.vertexAttribPointer(0, 2, 5126, 0, 0, 0)
+```
+
+| Annotation | The call as written without a search | What the search may change |
+|---|---|---|
+| `WEBGL_BUFFER_DATA` | `g.bufferData(34962,new Float32Array([1,1,1,-3,-3,1]),35044)` | The corners: any triangle that covers the screen, its numbers whole and at most 3 (`1,1,-3,1,1,-3`). The usage, a hint: 35040, 35044 or 35048, and WebGL 2's six more. |
+| `WEBGL_VERTEX_ATTRIB_POINTER` | `g.vertexAttribPointer(0,2,5126,0,0,0)` | `normalized`, which does nothing with floats: `0` to `5`, `!0`, `!1` or `5126`. The stride: `0` or `8`, the size of two packed floats. |
+| `WEBGL_GET_EXTENSION name` | ``g.getExtension(`name`)`` | The name's case, which WebGL ignores: as written, `oes_texture_float` or `Oes_texture_float`. |
+
+- **The context** is `source.webgl_context`; inside `with (g)` the call comes out bare, as with [`/*@WEBGL*/`](#webgl). The method gets its alias like any other.
+- **No `;` is needed** after it. It may also stand in an expression: `x = /*@WEBGL_GET_EXTENSION name*/`.
+- **Writing the call out is an error.** Where the script calls `bufferData` with such a triangle, `vertexAttribPointer` with these arguments or `getExtension` with a name in quotes, plainly or with `/*@WEBGL*/`, the build stops and names the annotation. Calls with other data, other attributes or a name in a variable are written as usual and stay as they are, and so do calls in a `DEBUG` block. To keep a triangle as it is, see [below](#when-webgl_buffer_data-is-safe).
+
+In every other call only a boolean's spelling may change (`depthMask(0)` or `depthMask(!1)`), as in the rest of the script.
+
+### When WEBGL_BUFFER_DATA is safe
+
+The search moves the triangle's corners and changes their order, so the picture may depend only on the area it covers, the whole screen. **Manchego doesn't check this; by writing the annotation you vouch for it:**
+
+- **Vertex shader:** its only input is the corner, a `vec4`, and all it does is pass it on: `attribute vec4 p;void main(){gl_Position=p;}`. No varyings, no scaling, no `gl_VertexID`.
+- **Winding:** no `gl.enable(gl.CULL_FACE)`, and no `gl_FrontFacing` in the fragment shaders. The corners may run either way round.
+- **Drawing:** only whole triangles of all three corners, `gl.drawArrays(gl.TRIANGLES, 0, 3)`. No lines or points.
+- **The buffer:** nothing else reads it or writes to it (`bufferSubData`, a second attribute, transform feedback).
+
+`gl_FragCoord` is fine: it doesn't depend on the corners. The other two annotations are safe wherever the call they stand for is the one you want.
+
+If any of these doesn't hold, write the call yourself, with the numbers in a variable. The build then leaves it as it is:
+
+```js
+corners = [1, 1, 1, -3, -3, 1];
+g.bufferData(34962, new Float32Array(corners), 35044);
+```
 
 ## INCLUDE
 

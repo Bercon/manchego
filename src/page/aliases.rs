@@ -3,7 +3,8 @@
 //! browsers' orders (orders.rs) are renamed to it.
 
 use super::strip::is_word;
-use super::{JsNames, PageSources, build_page, has_with_context, resolve_blocks};
+use super::webgl_calls::WEBGL_ANNOTATED;
+use super::{JsNames, PageSources, build_page, has_with_context, script_text};
 use crate::api::Api;
 use crate::glsl::parse::Result;
 
@@ -20,9 +21,10 @@ pub const WEBGL_WITH: &str = "WEBGL_WITH_CONTEXT";
 /// have one.
 pub const RESERVED_ALIASES: &[&str] = &["do", "if", "in", "for", "let", "new", "try", "var"];
 
-/// The script with the `/*@WEBGL*/` calls bare.
+/// The script with the `/*@WEBGL*/` calls bare, and the marks of the annotated ones gone.
 pub fn drop_webgl_with(js: &str) -> String {
-    js.replace(&format!("{WEBGL_WITH}."), "")
+    let js = js.replace(&format!("{WEBGL_WITH}."), "");
+    [",", ", "].iter().fold(js, |js, comma| js.replace(&format!("{comma}{WEBGL_ANNOTATED}"), ""))
 }
 
 /// Every key the alias loop with the letters at `at` gives: one per context property (methods
@@ -302,7 +304,7 @@ pub fn alias_candidates(src: &PageSources, code: &[String], uniforms: &[(String,
         return Ok(vec![Aliases::default()]);
     }
     // the calls as the page has them: DEBUG and DROP blocks resolved, minified if asked
-    let mut js = resolve_blocks(&src.js, false, "the script")?;
+    let mut js = script_text(src, false)?;
     js = expand_alias_marker(&js, &src.context, &cfg.loop_var, false, false)?;
     js = crate::annotations::to_alt_calls(&js)?;
     js = crate::js::rename_variables(&js, &src.js_named, &src.context)?;

@@ -347,7 +347,7 @@ pub fn prepare(project: &Project, o: &Options) -> Result<Prepared> {
             kinds: script_site_kinds(&project.search_off)?,
             pure_calls: project.js_pure_calls.clone(),
             literal_spellings: project.literal_spellings,
-            free_corners: crate::js_sites::corners_free(sources.iter().map(|s| s.1.as_str())),
+            webgl2: project.api == Api::WebGl2,
         };
         src.find_script_sites(opts)?;
     }

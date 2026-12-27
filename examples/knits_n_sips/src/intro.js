@@ -12,12 +12,12 @@ CODE_WEBGL_ALIASES;
 // call on gl, which the build writes as its alias or full name. The gl.CONSTANT names become
 // numbers (js_minify).
 with (gl) {
-  /*@WEBGL*/.getExtension(`OES_texture_float`);
+  /*@WEBGL_GET_EXTENSION OES_texture_float*/ // Variants of gl.getExtension(`OES_texture_float`)
 
   // The triangle covering the screen; the only attribute gets location 0
   /*@WEBGL*/.bindBuffer(gl.ARRAY_BUFFER, /*@WEBGL*/.createBuffer());
-  /*@WEBGL*/.bufferData(gl.ARRAY_BUFFER, new Float32Array([1, 1, 1, -3, -3, 1]), gl.STATIC_DRAW);
-  /*@WEBGL*/.vertexAttribPointer(0, 2, gl.FLOAT, 0, 0, 0);
+  /*@WEBGL_BUFFER_DATA*/ // Variants of gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([1, 1, 1, -3, -3, 1]), gl.STATIC_DRAW)
+  /*@WEBGL_VERTEX_ATTRIB_POINTER*/ // Variants of gl.vertexAttribPointer(0, 2, gl.FLOAT, 0, 0, 0)
   /*@WEBGL*/.enableVertexAttribArray(0);
 
   // Per shader: a program, and a float texture with its framebuffer. The scene renders into one
