@@ -438,8 +438,12 @@ steps gave −3.65 ±0.85 for 1.42× the time, and nothing on the two 1 KB intro
 | The same coding said in fewer bits | −0.33 ±0.09 | 9 / 18 / 0 | 1.003× |
 | Eight starts for pages up to 2 KB, the two 1 KB intros | −5.4 ±1.1 | 15 / 1 / 0 | 1.08× |
 | The argument choices also for calls with a bare call among them (`with`), the two 1 KB intros, on the merged code | −1.4 ±0.7 | 7 / 3 / 2 | 1.00× |
+| A last polish by the written size | −4.7 ±0.8 | 24 / 0 / 3 | 1.14× |
+| Spare bytes compared with the page without them | −1.3 ±0.4 | 10 / 8 / 1 | 1.01× |
+| The markup written the way that makes the page smallest, on top of it | −1.0 ±0.5 | 6 / 12 / 1 | 1.05× |
 
-The first three took the 54 builds of six seeds from 160,328 to 160,068 bytes.
+The first three took the 54 builds of six seeds from 160,328 to 160,068 bytes. The last three together, against the code with the first four on three fresh seeds: −5.7 ±0.8 at 1.18×, 26 of
+27 pages smaller; −2.5 ±1.0 on the 1 KB intros, −6.6 ±0.9 on the 4 KB ones.
 
 - **Arguments:** the extension's name in another case gives as much as the triangle's corners (13–17 bits each on some pages); `bufferData`'s usage and
   `normalized` 1–6. By example: knits_n_sips −9.5, newton_protocol −9.0, virgo_1302 −6.5, core_critical −5.3, highway_4k and the 1 KB intros 0. Not
@@ -450,6 +454,14 @@ The first three took the 54 builds of six seeds from 160,328 to 160,068 bytes.
 - **Starts:** kornell_box −8.9 ±1.0 and fluid_dynamics_101 −1.9 ±0.6, at 100k steps −7.9 ±1.7 together. The walks don't get from one set of swizzle letters to another, and three starts that
   differ by it alone give kornell_box all of its gain. 32 starts, polished ones and starts kept apart for longer are no better. The `minimal`
   template gets +1.4 ±0.3. **4 KB pages lose:** +2.8 ±1.1 with three starts, +4.6 ±2.1 with eight at 100k. Nothing was measured between 0.9 and 3.3 KB.
+
+- **The last polish** against as much time in steps (24k), six fresh seeds: −2.1 ±0.6, on the 4 KB intros −2.8 ±0.8, on the 1 KB ones level (+0.4 ±0.4). At 100k steps −3.7 ±1.1 for 1.04×, there level with
+  130k steps. The changes that help aren't those the quick coding likes best: 64 of 107 lay past the first 32, so 128 are tried a round. The short final stage has to be cool, 0.5 bits at the start, and it ends only after two
+  rounds that find nothing. 256 a round gave no more for the time.
+- **Spare bytes** had come to gain nothing: put in by the coding carried over, they were never compared with the page without. Over all 73 pairs −1.3 ±0.3. A page may still end 2 bytes bigger, as the final stage
+  comes after.
+- **The markup:** kornell_box −3.0 ±0.6 and incendium −2.0 ±0.7, the others hardly change; over all 73 pairs −0.8 ±0.2. In headless Chrome all 32 pages it changed have the same elements, computed styles and boxes as without
+  it. Left out: styles a script assigns whole, a gain on one of 12 pages.
 
 **Lost:**
 
