@@ -456,6 +456,8 @@ The first three took the 54 builds of six seeds from 160,328 to 160,068 bytes.
 - **Orders and comma forms inside `with`:** −1.3 ±1.9, then +1.9 ±1.7 on the three 4 KB intros that get new places. WebGL calls write the heap, so the runs stay short.
 - **Shader locals joined and parted between the rounds** (`reuse` as a choice): −0.5 ±0.7 over six seeds at 1.03×, no more than the same time in steps.
 - **A letter emptied in one move:** +0.4 ±1.0 as 3% of the moves, +1.0 ±0.9 as 10%. No letter can be emptied wholly: on every page looked at some of its names have no other.
+- **Two near copies made one in one move:** +0.7 ±1.1 as 1% of the candidates, +0.8 ±0.9 as 4%. The 1 KB pages have no pair to make alike, and no finished 4 KB page got smaller by one.
+  In mid-walk they beat today's clusters 94 bits to 15 per 1,000 candidates when the guess picks the best of 16, but clusters picked so do as well, and whole builds gained nothing.
 
 **Bugs found on the way:**
 
