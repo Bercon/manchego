@@ -9,6 +9,7 @@
 //! the last.
 
 use crate::compress;
+use crate::js::ScriptNames;
 use crate::recode::{self, Coded, Coding, Effort, Follower};
 use crate::rng::Rng;
 use crate::search::last::last_polish;
@@ -162,7 +163,15 @@ pub fn search(start: SearchState, page: Arc<PageCost>, o: &Options, polish_only:
     // (from here on any valid names: given.rs)
     state.give_names();
     let first = cost.cost(&mut state);
+    // the greedy polish without the names that script variables may share as they are never live together
+    // (js_live), and the walks with and without: a name shared too early stands in the way of better ones
+    let sharing = state.script.clone();
+    let strict = sharing.as_ref().filter(|s| s.apart.iter().any(|a| !a.is_empty())).map(|s| Arc::new(s.strict()));
+    if strict.is_some() {
+        state.script.clone_from(&strict);
+    }
     let mut best = polish(&mut state, cost.as_ref(), o.threads, true);
+    state.script.clone_from(&sharing);
     crate::note!("Coded search: {} bits at its first coding, {} polished", first, best);
     let mut found = Run {
         best: state.clone(),
@@ -208,6 +217,10 @@ pub fn search(start: SearchState, page: Arc<PageCost>, o: &Options, polish_only:
             let odds = Odds::of(&starts, cost.as_ref(), o.threads);
             starts.iter_mut().zip(odds).for_each(|(s, odds)| s.odds = Some(odds));
         }
+        // (all of them share in the last round)
+        if strict.is_some() && (endless || round + 1 < ROUNDS) {
+            starts = starts.iter().flat_map(|s| [s.clone(), with_script(s, &strict)]).collect();
+        }
         let pool_of = |threads: usize| Pool::new(threads, cost.clone(), so.remutate);
         let (runs, winner) = run_walks(&starts, &so, &pool_of);
         let at = began.elapsed().as_secs_f64() - runs[winner].seconds;
@@ -228,7 +241,7 @@ pub fn search(start: SearchState, page: Arc<PageCost>, o: &Options, polish_only:
         // (an endless search has 0 steps; one stopped goes straight to the end)
         let recoded = !zip && o.steps >= RECODED_FROM && !stopped();
         order.truncate(if recoded { RECODED } else { KEPT });
-        starts = order.iter().map(|&i| runs[i].best.clone()).collect();
+        starts = order.iter().map(|&i| with_script(&runs[i].best, &sharing)).collect();
         if recoded {
             starts = recode_ends(&starts, if round + 1 == ROUNDS { RECODE_LAST } else { RECODE_BETWEEN }, o.threads);
         }
@@ -265,6 +278,13 @@ pub fn search(start: SearchState, page: Arc<PageCost>, o: &Options, polish_only:
     (found.best, found.best_cost) = (state, best);
     let coding = found.best.coded.as_ref().map(|c| c.coding.clone());
     (found, coding)
+}
+
+/// The state with its script's variables under these conflicts.
+fn with_script(state: &SearchState, script: &Option<Arc<ScriptNames>>) -> SearchState {
+    let mut s = state.clone();
+    s.script.clone_from(script);
+    s
 }
 
 /// Starts unlike the consistent one, `start` (SearchState::start_over), each made consistent and given a

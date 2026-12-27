@@ -184,7 +184,12 @@ impl PageSources {
     /// js: the release script; context: the WebGL context's variable in it (the minifier may
     /// have renamed it)
     fn names_of(&self, js: &str, context: &str) -> Result<std::sync::Arc<crate::js::ScriptNames>> {
-        crate::js::script_names(js, self.minify, &self.script_keep(), &self.js_short, self.rename_globals, context)
+        let groups = &self.annotations.groups;
+        let trades = |&g: &usize| groups[g].kind == crate::annotations::GroupKind::Reorder;
+        let found = self.auto_base.min(groups.len())..groups.len();
+        let theirs = (0..found.start).filter(trades).collect();
+        let sites = crate::js::Sites { reorder: found.clone().filter(trades).collect(), theirs, found };
+        crate::js::script_names(js, self.minify, &self.script_keep(), &self.js_short, self.rename_globals, context, &sites)
     }
 
     /// The names the minifier's mangler leaves alone: the kept ones and the short ones.

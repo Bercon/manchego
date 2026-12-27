@@ -12,6 +12,8 @@
 //! together with the shader's: each variable's uses become a hole (`$MJ<k>$`) in the page.
 
 use crate::glsl::parse::Result;
+pub use crate::js_live::Sites;
+use crate::js_live::{self, Script};
 use crate::webgl_constants::webgl_constant;
 use oxc::allocator::Allocator;
 use oxc::ast::ast::{
@@ -260,8 +262,12 @@ pub struct ScriptNames {
     pub template: String,
     /// each variable's name in the script
     pub names: Vec<String>,
-    /// per variable: the variables that must not share its name (their scopes nest)
+    /// per variable: the variables that must not share its name (their scopes nest, and they may be live
+    /// together)
     pub conflicts: Vec<Vec<usize>>,
+    /// per variable: the variables whose scopes meet its own and that may share its name all the same, as the two
+    /// are never live together (js_live)
+    pub apart: Vec<Vec<usize>>,
     /// names no variable may take: globals the script uses, keywords, variables kept as they are
     pub reserved: HashSet<String>,
     /// per variable: one letter as written, with keep_short_names: the search leaves its name
@@ -418,14 +424,15 @@ pub fn script_names(
     short: &[String],
     globals: bool,
     context: &str,
+    sites: &Sites,
 ) -> Result<Arc<ScriptNames>> {
-    type Key = (String, bool, Vec<String>, Vec<String>, bool, String);
+    type Key = (String, bool, Vec<String>, Vec<String>, bool, String, Sites);
     static CACHE: OnceLock<Mutex<HashMap<Key, Arc<ScriptNames>>>> = OnceLock::new();
-    let key = (js.to_string(), top_level, keep.to_vec(), short.to_vec(), globals, context.to_string());
+    let key = (js.to_string(), top_level, keep.to_vec(), short.to_vec(), globals, context.to_string(), sites.clone());
     if let Some(hit) = CACHE.get_or_init(Default::default).lock().unwrap().get(&key) {
         return Ok(hit.clone());
     }
-    let out = Arc::new(script_names_uncached(js, top_level, keep, short, globals, context)?);
+    let out = Arc::new(script_names_uncached(js, top_level, keep, short, globals, context, sites)?);
     CACHE.get().unwrap().lock().unwrap().insert(key, out.clone());
     Ok(out)
 }
@@ -437,6 +444,7 @@ fn script_names_uncached(
     short: &[String],
     rename_globals: bool,
     context: &str,
+    sites: &Sites,
 ) -> Result<ScriptNames> {
     if js.contains("$MJ") {
         return Err("the script contains $MJ, which the name search uses itself".into());
@@ -516,6 +524,15 @@ fn script_names_uncached(
             names.push(g.clone());
         }
     }
+    // two that are never live together may have one name though their scopes meet
+    let live =
+        Script { js, program: &program, scoping, symbols: &index, globals: &global_index, count: names.len(), page_names: keep, sites };
+    let mut apart = vec![Vec::new(); names.len()];
+    if let Some(may) = js_live::apart(&live) {
+        for (k, c) in conflicts.iter_mut().enumerate() {
+            (apart[k], *c) = c.iter().partition(|&&o| may[k][o]);
+        }
+    }
     let mut holes: Vec<(u32, u32, usize)> = v.uses.iter().filter_map(|&(a, b, s)| index.get(&s).map(|&k| (a, b, k))).collect();
     holes.extend(v.global_uses.iter().filter_map(|(a, b, g, _)| global_index.get(g).map(|&k| (*a, *b, k))));
     holes.sort_by_key(|h| std::cmp::Reverse(h.0));
@@ -524,25 +541,52 @@ fn script_names_uncached(
         template.replace_range(start as usize..end as usize, &name_hole(k));
     }
     let fixed = names.iter().map(|n| short.contains(n)).collect();
-    Ok(ScriptNames { template, names, conflicts, reserved, fixed })
+    Ok(ScriptNames { template, names, conflicts, apart, reserved, fixed })
 }
 
 /// Whether the script with the names `got` in its holes has its variables where they were: a script
-/// with the same holes.
+/// with the same holes. Variables that share a name as they are never live together are looked at one by one,
+/// the others of them under names of their own.
 #[cfg(test)]
 pub fn check_names(script: &ScriptNames, got: &[usize]) -> Result<()> {
-    let filled = script.fill(&ScriptNames::names_of(got));
+    let shares = |v: usize, o: usize| got[v] == got[o] && script.apart[v].contains(&o);
+    let all: Vec<usize> = (0..got.len()).collect();
+    check_named(script, &ScriptNames::names_of(got), !all.iter().any(|&v| all.iter().any(|&o| shares(v, o))))?;
+    for &v in all.iter().filter(|&&v| all.iter().any(|&o| shares(v, o))) {
+        let mut kept = vec![v];
+        for &o in all.iter().filter(|&&o| o != v) {
+            if !kept.iter().any(|&k| shares(k, o)) {
+                kept.push(o);
+            }
+        }
+        let names: Vec<String> = ScriptNames::names_of(got)
+            .into_iter()
+            .enumerate()
+            .map(|(k, name)| if kept.contains(&k) { name } else { format!("own{k}") })
+            .collect();
+        check_named(script, &names, true)?;
+    }
+    Ok(())
+}
+
+/// check_names for these names; `meaning` false: only whether it is a script.
+#[cfg(test)]
+fn check_named(script: &ScriptNames, names: &[String], meaning: bool) -> Result<()> {
+    let filled = script.fill(names);
     let allocator = Allocator::default();
     let program = parse(&allocator, &filled, "the renamed script")?;
     let built = SemanticBuilder::new().with_check_syntax_error(true).build(&program);
     if built.diagnostics.has_errors() {
         return Err(parse_error("the renamed script", &built.diagnostics, &filled));
     }
+    if !meaning {
+        return Ok(());
+    }
     // the WebGL context is what the script says `with` of, whatever its name is now
     let read = |js: &str| {
         let after = js.split("with").skip(1).filter_map(|s| s.trim_start().strip_prefix('(')).last().unwrap_or("");
         let context: String = after.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
-        script_names_uncached(js, true, &[], &[], true, &context)
+        script_names_uncached(js, true, &[], &[], true, &context, &Sites::default())
     };
     let again = read(&filled)?;
     // each hole as the number of the first one with its variable
@@ -562,7 +606,7 @@ pub fn check_names(script: &ScriptNames, got: &[usize]) -> Result<()> {
         out + rest
     };
     // (a variable this one keeps is a hole there)
-    let first = read(&script.fill(&ScriptNames::names_of(&script.initial())))?;
+    let first = read(&script.fill(&ScriptNames::names_of(&script.strict().initial())))?;
     if shape(&again.template) != shape(&first.template) {
         return Err(format!(
             "a name of the script means another variable:\n{}\n--- as written\n{}",
@@ -585,6 +629,15 @@ impl ScriptNames {
             }
         }
         got
+    }
+
+    /// The same variables, none of whose scopes meet sharing a name.
+    pub fn strict(&self) -> ScriptNames {
+        let mut out = self.clone();
+        for (c, a) in out.conflicts.iter_mut().zip(&mut out.apart) {
+            c.append(a);
+        }
+        out
     }
 
     /// Whether variable s may take short name n, the others named `got`.
@@ -730,7 +783,7 @@ const WINDOW_PROPERTIES: &[&str] = &[
 ];
 
 /// Whether a global is the browser's own property of window (WINDOW_PROPERTIES, `on...`).
-fn window_property(name: &str) -> bool {
+pub(crate) fn window_property(name: &str) -> bool {
     WINDOW_PROPERTIES.contains(&name) || (name.len() > 2 && name.starts_with("on") && name[2..].bytes().all(|b| b.is_ascii_lowercase()))
 }
 
@@ -936,7 +989,7 @@ pub fn fold_webgpu_constants(js: &str) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::minify;
+    use super::{Sites, minify};
 
     #[test]
     fn keeps_templates_and_folds_constants() {
@@ -953,7 +1006,7 @@ mod tests {
     #[test]
     fn script_names_keep_meaning() {
         let js = "var a=1,b=2;function c(d){var e=d+a;return e*b}(()=>{var f=3;onclick=c(f)})();x={a};";
-        let n = super::script_names(js, true, &[], &[], false, "").unwrap();
+        let n = super::script_names(js, true, &[], &[], false, "", &Sites::default()).unwrap();
         // a is kept (shorthand property), onclick and x are globals
         assert!(n.reserved.contains("a") && n.reserved.contains("onclick") && n.reserved.contains("x"));
         assert!(!n.names.contains(&"a".to_string()));
@@ -968,20 +1021,20 @@ mod tests {
         let names = super::ScriptNames::names_of(&got);
         let out = n.fill(&names);
         assert!(!names.iter().any(|x| x == "a" || x == "x"), "{names:?}");
-        // d and e live in c, f in the arrow function: they may share names, b and c may not
+        // d and e live in c, f in the arrow function: they may share names, b and c may not; d is used up when e is set
         let k = |s: &str| n.names.iter().position(|x| x == s).unwrap();
-        assert!(n.conflicts[k("d")].contains(&k("e")) && !n.conflicts[k("d")].contains(&k("f")));
+        assert!(n.apart[k("d")].contains(&k("e")) && !n.conflicts[k("d")].contains(&k("f")));
         assert!(n.conflicts[k("b")].contains(&k("c")) && n.conflicts[k("e")].contains(&k("b")));
         assert!(minify(&out, "zz", &[], 0).is_ok(), "{out}");
         // without top level, a, b and c keep their names
-        let inner = super::script_names(js, false, &[], &[], false, "").unwrap();
+        let inner = super::script_names(js, false, &[], &[], false, "", &Sites::default()).unwrap();
         assert!(inner.reserved.contains("b") && inner.reserved.contains("c") && !inner.names.contains(&"b".to_string()));
         // with `with`, nothing is renamed
-        assert!(super::script_names("var q=1;with(Math)q=PI", true, &[], &[], false, "").unwrap().names.is_empty());
+        assert!(super::script_names("var q=1;with(Math)q=PI", true, &[], &[], false, "", &Sites::default()).unwrap().names.is_empty());
         // `with` on the WebGL context: its names are known, so the variables still get names
-        let n = super::script_names("var q=1;with(gl)q=dr(4,0,3)", true, &[], &[], false, "gl").unwrap();
+        let n = super::script_names("var q=1;with(gl)q=dr(4,0,3)", true, &[], &[], false, "gl", &Sites::default()).unwrap();
         assert_eq!(n.names, ["q"]);
-        assert!(super::script_names("var q=1;with(Math)q=PI", true, &[], &[], false, "gl").unwrap().names.is_empty());
+        assert!(super::script_names("var q=1;with(Math)q=PI", true, &[], &[], false, "gl", &Sites::default()).unwrap().names.is_empty());
     }
 
     #[test]
@@ -1000,7 +1053,7 @@ mod tests {
     #[test]
     fn script_names_keep_and_fix() {
         let js = "function f(a,longer,device){return a+longer+device}f(1,2,3)";
-        let n = super::script_names(js, true, &["device".to_string()], &["a".to_string()], false, "").unwrap();
+        let n = super::script_names(js, true, &["device".to_string()], &["a".to_string()], false, "", &Sites::default()).unwrap();
         assert!(!n.names.contains(&"device".to_string()), "{:?}", n.names);
         assert!(n.reserved.contains("device"));
         let a = n.names.iter().position(|x| x == "a").unwrap();
@@ -1047,7 +1100,7 @@ mod tests {
         assert!(!out.contains("TEST"), "{out}");
         let (out, _) = minify("TEST=1;console.log(TEST,TEST)", "gl", &[], 0).unwrap();
         assert!(out.contains("TEST"), "{out}");
-        let n = super::script_names("TEST=1;console.log(TEST)", true, &[], &[], false, "").unwrap();
+        let n = super::script_names("TEST=1;console.log(TEST)", true, &[], &[], false, "", &Sites::default()).unwrap();
         assert!(n.names.is_empty() && n.reserved.contains("TEST"));
         let v = super::script_variables("TEST=1;var k;console.log(TEST,Math.PI)").unwrap();
         assert!(v.contains("TEST") && v.contains("k") && !v.contains("Math") && !v.contains("console"));
@@ -1116,7 +1169,7 @@ e=4;"
     #[test]
     fn assigned_globals_are_searched() {
         let js = "a=1;b=performance.now();function f(x){return a+x}f(b);c={a};onclick=f;onresize=()=>f(1);name=2";
-        let n = super::script_names(js, true, &[], &[], true, "").unwrap();
+        let n = super::script_names(js, true, &[], &[], true, "", &Sites::default()).unwrap();
         // a is in a shorthand property: kept; b is searched; performance is the browser's
         assert!(n.names.contains(&"b".to_string()) && !n.names.contains(&"a".to_string()), "{:?}", n.names);
         assert!(!n.names.contains(&"performance".to_string()) && n.reserved.contains("performance"));
@@ -1131,7 +1184,7 @@ e=4;"
         let named: Vec<String> = n.names.iter().map(|s| if s == "b" { "Q".to_string() } else { s.clone() }).collect();
         assert_eq!(n.fill(&named), "a=1;Q=performance.now();function f(x){return a+x}f(Q);c={a};onclick=f;onresize=()=>f(1);name=2");
         // off: globals stay
-        assert!(!super::script_names(js, true, &[], &[], false, "").unwrap().names.contains(&"b".to_string()));
+        assert!(!super::script_names(js, true, &[], &[], false, "", &Sites::default()).unwrap().names.contains(&"b".to_string()));
     }
 
     #[test]

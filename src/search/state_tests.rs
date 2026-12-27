@@ -11,7 +11,7 @@ fn fixed_script_names_stay_until_released() {
     let m = parse_program(&[("common", ""), ("scene", "precision highp float;void main(){gl_FragColor=vec4(1);}")]).unwrap();
     let mut s = SearchState::new(m, true, false).unwrap();
     let js = "function f(a,b,longer,other){return a+b+longer+other}f(1,2,3,4)";
-    let script = crate::js::script_names(js, true, &[], &["a".to_string(), "b".to_string()], false, "").unwrap();
+    let script = crate::js::script_names(js, true, &[], &["a".to_string(), "b".to_string()], false, "", &Default::default()).unwrap();
     let fixed: Vec<usize> = (0..script.names.len()).filter(|&v| script.fixed[v]).collect();
     s = s.with_script(Some(script), 1);
     s.keep_short = true;
@@ -54,7 +54,7 @@ fn script_local_name_moves_group_and_stay_legal() {
     let mut s = SearchState::new(m, true, false).unwrap();
     // f's and g's parameters print alike: clone partners
     let js = "function f(x,y){return x*y+x}function g(p,q){return p*q+p}let keep=f(1,2)+g(3,4);function h(a){let b=a*2;return b}h(keep)";
-    let script = crate::js::script_names(js, true, &[], &[], false, "").unwrap();
+    let script = crate::js::script_names(js, true, &[], &[], false, "", &Default::default()).unwrap();
     let var = |n: &str| script.names.iter().position(|x| x == n).unwrap();
     let partners = crate::search::clones::js_partners(&script.template, script.names.len());
     assert!(partners[var("x")].contains(&var("p")) && partners[var("y")].contains(&var("q")), "{partners:?}");

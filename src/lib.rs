@@ -16,6 +16,7 @@
 //!   rng               the search's random numbers
 //!   compress          Brotli and the self-extracting .cmd bootstrap
 //!   recode            a Brotli stream coded anew: smaller than the encoder makes it
+//!   js_live           script variables never live together, which may share a name
 //!   spare             bytes put in where they make the stream smaller
 //!   ending            the page's end as a word of Brotli's dictionary
 //!   markup            tags, attributes and styles written the way that makes the stream smallest
@@ -45,6 +46,7 @@ pub mod glsl;
 pub mod heat;
 pub mod js;
 pub mod js_assigned;
+mod js_live;
 pub mod js_sites;
 pub mod log;
 mod markup;
