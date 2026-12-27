@@ -35,17 +35,22 @@ const CORNER_WORDS: [&str; 19] = [
     "vertexattribi", "divisor", "provoking", "polygon", "clip_", "gl_frontfacing", "gl_vertexid", "#define", "eval",
 ];
 
-/// The places in the script (what stands there first) and what each may be written as.
-pub(super) fn find(program: &Program, cx: &Cx, corners: bool) -> Vec<(Span, Vec<String>)> {
+/// The WebGL context and its version, where the script shows that a variable is that and nothing
+/// else: set once, and used for nothing but its members and `with`.
+pub(super) fn context(program: &Program, cx: &Cx) -> Option<(Key, u8)> {
     let mut c = Context { cx, key: None, version: 0, writes: Vec::new(), made: 0 };
     c.visit_program(program);
-    let Some(key) = c.key.clone() else { return Vec::new() };
+    let key = c.key.clone()?;
     let mut uses = Uses { cx, key: &key, escapes: c.made != 1 };
     uses.visit_program(program);
-    if uses.escapes || c.writes.iter().filter(|w| **w == key).count() != 1 {
-        return Vec::new();
-    }
-    let mut calls = Calls { cx, key, webgl2: c.version == 2, found: Vec::new(), triangle: Triangle::default() };
+    let proven = !uses.escapes && c.writes.iter().filter(|w| **w == key).count() == 1;
+    proven.then_some((key, c.version))
+}
+
+/// The places in the script (what stands there first) and what each may be written as.
+pub(super) fn find(program: &Program, cx: &Cx, corners: bool) -> Vec<(Span, Vec<String>)> {
+    let Some((key, version)) = context(program, cx) else { return Vec::new() };
+    let mut calls = Calls { cx, key, webgl2: version == 2, found: Vec::new(), triangle: Triangle::default() };
     calls.visit_program(program);
     let mut found = calls.found;
     if corners && let Some(site) = calls.triangle.site(cx) {

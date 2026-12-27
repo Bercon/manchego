@@ -17,7 +17,9 @@
 //!   variable, plus one location for everything else (the heap: properties, and the variables a
 //!   function captures). A call writes the heap, except Math's and the calls that only create or
 //!   look up (`create*`, `getUniformLocation`, ..., `js_pure_calls`), which read it; `await`,
-//!   `yield`, control flow, function declarations and classes end a run.
+//!   `yield`, control flow, function declarations and classes end a run. A variable that something
+//!   else than its name may reach is on the heap too: a property of an object of a `with`, of
+//!   `window` or of `arguments`, a global the page has and the script never sets (`Captures`).
 //! - decls: runs of function declarations (hoisted: any order).
 //! - keys: an object literal's properties, when their values are independent and the script
 //!   never lists an object's keys (`Object`, `JSON`, `Reflect`, `for in`).
@@ -124,13 +126,20 @@ pub fn find(js: &str, opts: &SiteOptions) -> Result<Vec<Site>> {
     let program = parsed.program;
     let semantic = SemanticBuilder::new().build(&program).semantic;
     let scoping = semantic.scoping();
-    let mut cx = Cx { scoping, js, captured: HashSet::new(), globals_heap: false, pure_calls: opts.pure_calls.iter().cloned().collect() };
-    let mut caps = Captures { cx: &cx, found: HashSet::new(), lists_keys: false, with: false };
+    let mut cx = Cx {
+        scoping,
+        js,
+        captured: HashSet::new(),
+        window: Window::default(),
+        reads_run: false,
+        pure_calls: opts.pure_calls.iter().cloned().collect(),
+    };
+    let context = webgl_arguments::context(&program, &cx).map(|c| c.0);
+    let mut caps =
+        Captures { cx: &cx, context, found: HashSet::new(), window: Window::default(), lists_keys: false, reads_run: false, with: 0 };
     caps.visit_program(&program);
-    let (captured, lists_keys, with) = (caps.found, caps.lists_keys, caps.with);
-    cx.captured = captured;
-    // inside `with` a global may be the object's property
-    cx.globals_heap = with;
+    let (captured, window, lists_keys, reads_run) = (caps.found, caps.window, caps.lists_keys, caps.reads_run);
+    (cx.captured, cx.window, cx.reads_run) = (captured, window, reads_run);
     let mut f = Finder { cx: &cx, opts, sites: Vec::new(), keys: !lists_keys, taken: HashSet::new() };
     if f.on(SiteKind::Choices) {
         for (span, alts) in webgl_arguments::find(&program, &cx, opts.free_corners) {
@@ -182,13 +191,40 @@ impl Fx {
     }
 }
 
+/// What the script does with the page's globals.
+#[derive(Default)]
+struct Window {
+    /// every global is on the heap: the script has a `with` (inside one a global may be the object's
+    /// property)
+    globals: bool,
+    /// and every variable declared with `var` outside functions: any may be reached as a property of `window`
+    vars: bool,
+    /// the names reached as `window.name`
+    names: HashSet<String>,
+    /// the globals the script sets
+    set: HashSet<String>,
+    /// everything is on the heap (`eval`)
+    all: bool,
+}
+
+/// The names of the global object.
+const WINDOWS: [&str; 6] = ["window", "self", "globalThis", "top", "parent", "frames"];
+
+/// The page's own globals that no call changes (besides those with a capital: classes, `Math`).
+const FIXED_GLOBALS: [&str; 24] = [
+    "document", "window", "self", "globalThis", "navigator", "performance", "screen", "crypto", "undefined", "arguments", "innerWidth",
+    "innerHeight", "devicePixelRatio", "isNaN", "isFinite", "parseInt", "parseFloat", "requestAnimationFrame", "setTimeout", "setInterval",
+    "fetch", "atob", "btoa", "alert",
+];
+
 struct Cx<'s> {
     scoping: &'s Scoping,
     js: &'s str,
-    /// variables some function other than their own reads or writes
+    /// variables some function other than their own reads or writes, or an object has as a property
     captured: HashSet<Key>,
-    /// every global is on the heap (the script has a `with`)
-    globals_heap: bool,
+    window: Window,
+    /// reading a property may run the script's code (a getter, an iterator, a `toString`)
+    reads_run: bool,
     pure_calls: HashSet<String>,
 }
 
@@ -215,6 +251,25 @@ impl Cx<'_> {
         Some((key, r.scope_id()))
     }
 
+    /// Whether a variable is on the heap: a call, or an object it is a property of, may reach it.
+    fn on_heap(&self, key: &Key) -> bool {
+        let w = &self.window;
+        if w.all || self.captured.contains(key) {
+            return true;
+        }
+        let (name, global) = match key {
+            Key::Global(n) => (n.as_str(), true),
+            // a `var` outside functions is a property of `window`; `let` and `const` aren't
+            Key::Sym(s) if self.scoping.symbol_scope_id(*s) != self.scoping.root_scope_id() => return false,
+            Key::Sym(s) if self.scoping.symbol_flags(*s).is_block_scoped() => return false,
+            Key::Sym(s) => (self.scoping.symbol_name(*s), false),
+        };
+        // (an event's handler is called by the call that sends the event)
+        let page = name.starts_with("on") || name == "location";
+        let unset = global && !w.set.contains(name) && !name.starts_with(char::is_uppercase) && !FIXED_GLOBALS.contains(&name);
+        w.vars || (global && w.globals) || page || unset || w.names.contains(name)
+    }
+
     fn text(&self, span: Span) -> &str {
         &self.js[span.start as usize..span.end as usize]
     }
@@ -233,7 +288,9 @@ impl Cx<'_> {
                     && self.is_global(o)
                     && (o.name == "Math" || (o.name == "String" && prop == "fromCharCode"))
                 {
-                    return (false, false);
+                    // (the script's own `Math.random` may count its calls)
+                    let own = prop == "random" && self.js.contains("Math.random=");
+                    return (own, own);
                 }
                 let reads = prop.starts_with("create")
                     || matches!(
@@ -272,6 +329,7 @@ impl Cx<'_> {
         if self.marked(span) {
             v.fx.barrier = true;
         }
+        v.fx.heap_w |= self.reads_run && v.fx.heap_r;
         v.fx
     }
 
@@ -293,7 +351,7 @@ struct FxVisitor<'c, 's> {
 
 impl FxVisitor<'_, '_> {
     fn access(&mut self, key: Key, read: bool, write: bool) {
-        let heap = self.cx.captured.contains(&key) || (self.cx.globals_heap && matches!(key, Key::Global(_)));
+        let heap = self.cx.on_heap(&key);
         if read {
             self.fx.heap_r |= heap;
             self.fx.reads.insert(key.clone());
@@ -302,6 +360,35 @@ impl FxVisitor<'_, '_> {
             self.fx.heap_w |= heap;
             self.fx.writes.insert(key);
         }
+    }
+}
+
+/// An expression whose value is no object, or an array written here of such: nothing the heap has is
+/// read to convert it or to go through it.
+fn plain(e: &Expression) -> bool {
+    match e.without_parentheses() {
+        Expression::StringLiteral(_) | Expression::BooleanLiteral(_) | Expression::NullLiteral(_) => true,
+        Expression::TemplateLiteral(t) => t.expressions.iter().all(plain),
+        Expression::ArrayExpression(a) => {
+            a.elements.iter().all(|x| matches!(x, ArrayExpressionElement::Elision(_)) || x.as_expression().is_some_and(plain))
+        }
+        e => numeric(e),
+    }
+}
+
+/// An expression that is always a string.
+fn string(e: &Expression) -> bool {
+    match e.without_parentheses() {
+        Expression::StringLiteral(_) | Expression::TemplateLiteral(_) => true,
+        Expression::BinaryExpression(b) => b.operator == BinaryOperator::Addition && (string(&b.left) || string(&b.right)),
+        _ => false,
+    }
+}
+
+impl FxVisitor<'_, '_> {
+    /// Arguments a built-in function converts or goes through: it reads what an object among them has.
+    fn converted(&mut self, args: &[Argument]) {
+        self.fx.heap_r |= !args.iter().all(|a| a.as_expression().is_some_and(plain));
     }
 }
 
@@ -341,10 +428,39 @@ impl<'a> Visit<'a> for FxVisitor<'_, '_> {
         walk::walk_private_field_expression(self, it);
     }
 
+    // going through an object reads it, and may move an iterator on
+    fn visit_spread_element(&mut self, it: &SpreadElement<'a>) {
+        self.fx.heap_r = true;
+        self.fx.heap_w |= !plain(&it.argument);
+        walk::walk_spread_element(self, it);
+    }
+    fn visit_array_pattern(&mut self, it: &ArrayPattern<'a>) {
+        self.fx.heap_r = true;
+        self.fx.heap_w = true;
+        walk::walk_array_pattern(self, it);
+    }
+    fn visit_object_pattern(&mut self, it: &ObjectPattern<'a>) {
+        self.fx.heap_r = true;
+        walk::walk_object_pattern(self, it);
+    }
+
+    // a string made of an array has its elements
+    fn visit_template_literal(&mut self, it: &TemplateLiteral<'a>) {
+        self.fx.heap_r |= !it.expressions.iter().all(plain);
+        walk::walk_template_literal(self, it);
+    }
+    fn visit_binary_expression(&mut self, it: &BinaryExpression<'a>) {
+        let joins = it.operator == BinaryOperator::Addition && (string(&it.left) || string(&it.right));
+        self.fx.heap_r |= joins && !(plain(&it.left) && plain(&it.right));
+        self.fx.heap_r |= matches!(it.operator, BinaryOperator::In | BinaryOperator::Instanceof);
+        walk::walk_binary_expression(self, it);
+    }
+
     fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
         if !matches!(it.left, AssignmentTarget::AssignmentTargetIdentifier(_)) {
             self.fx.heap_w = true;
         }
+        self.fx.heap_r |= it.operator == AssignmentOperator::Addition && string(&it.right);
         walk::walk_assignment_expression(self, it);
     }
 
@@ -366,6 +482,9 @@ impl<'a> Visit<'a> for FxVisitor<'_, '_> {
         let (r, w) = self.cx.call(&it.callee);
         self.fx.heap_r |= r;
         self.fx.heap_w |= w;
+        if !r && matches!(it.callee.without_parentheses(), Expression::Identifier(_)) {
+            self.converted(&it.arguments);
+        }
         walk::walk_call_expression(self, it);
     }
 
@@ -373,6 +492,7 @@ impl<'a> Visit<'a> for FxVisitor<'_, '_> {
         let (r, w) = self.cx.new_call(&it.callee);
         self.fx.heap_r |= r;
         self.fx.heap_w |= w;
+        self.converted(&it.arguments);
         walk::walk_new_expression(self, it);
     }
 
@@ -393,13 +513,40 @@ impl<'a> Visit<'a> for FxVisitor<'_, '_> {
     }
 }
 
-/// The variables some function other than their own reads or writes; whether the script lists
-/// an object's keys anywhere, or has a `with`.
+/// The variables that something else than their own function's code may reach, and what else the
+/// script does that its statements' order may matter to: whether it lists an object's keys anywhere.
 struct Captures<'c, 's> {
     cx: &'c Cx<'s>,
+    /// the WebGL context (webgl_arguments::context), which has no property with a declared variable's
+    /// name (page::reserve_loop_keys)
+    context: Option<Key>,
     found: HashSet<Key>,
+    window: Window,
     lists_keys: bool,
-    with: bool,
+    reads_run: bool,
+    /// how many `with`s on other objects this is in
+    with: usize,
+}
+
+impl Captures<'_, '_> {
+    fn is_window(&self, e: &Expression) -> bool {
+        match e.without_parentheses() {
+            Expression::ThisExpression(_) => true,
+            Expression::Identifier(id) => WINDOWS.contains(&id.name.as_str()) && self.cx.is_global(id),
+            _ => false,
+        }
+    }
+
+    /// A property that is set or made: one that runs when an object is read or converted.
+    fn made(&mut self, name: &str) {
+        self.reads_run |= matches!(name, "toString" | "valueOf");
+    }
+
+    fn key_made(&mut self, key: &PropertyKey) {
+        if let Some(name) = key.static_name().and_then(|n| n.as_js_str().as_str().map(str::to_string)) {
+            self.made(&name);
+        }
+    }
 }
 
 impl<'a> Visit<'a> for Captures<'_, '_> {
@@ -411,12 +558,79 @@ impl<'a> Visit<'a> for Captures<'_, '_> {
             // a global some function names
             Key::Global(_) => self.cx.scoping.scope_parent_id(here).is_some(),
         };
-        if matches!(&key, Key::Global(n) if matches!(n.as_str(), "Object" | "JSON" | "Reflect")) {
-            self.lists_keys = true;
+        if let Key::Global(n) = &key {
+            match n.as_str() {
+                "Object" | "JSON" | "Reflect" => self.lists_keys = true,
+                "eval" => self.window.all = true,
+                "Proxy" => self.reads_run = true,
+                // its elements are the parameters
+                "arguments" => {
+                    let mut scope = Some(here);
+                    while let Some(s) = scope {
+                        self.found.extend(self.cx.scoping.iter_bindings_in(s).map(Key::Sym));
+                        scope = self.cx.scoping.scope_parent_id(s);
+                    }
+                }
+                n if WINDOWS.contains(&n) => self.any_global(),
+                _ => {}
+            }
+            if it.reference_id.get().is_some_and(|r| self.cx.scoping.get_reference(r).is_write()) {
+                self.window.set.insert(n.clone());
+            }
         }
-        if captured {
+        // inside `with` it may be the object's property
+        if captured || self.with > 0 {
             self.found.insert(key);
         }
+    }
+
+    fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
+        // (`with(o)var a=1` sets o.a)
+        if self.with > 0 {
+            self.found.extend(it.symbol_id.get().map(Key::Sym));
+        }
+    }
+
+    fn visit_this_expression(&mut self, _: &ThisExpression) {
+        self.any_global();
+    }
+
+    fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
+        let name = it.property.name.as_str();
+        self.reads_run |= matches!(name, "defineProperty" | "defineProperties" | "__defineGetter__" | "iterator" | "toPrimitive");
+        if self.is_window(&it.object) {
+            self.window.names.insert(name.to_string());
+            if WINDOWS.contains(&name) {
+                self.any_global();
+            }
+        } else {
+            walk::walk_static_member_expression(self, it);
+        }
+    }
+
+    fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
+        if let AssignmentTarget::StaticMemberExpression(m) = &it.left {
+            self.made(m.property.name.as_str());
+        }
+        walk::walk_assignment_expression(self, it);
+    }
+    fn visit_object_property(&mut self, it: &ObjectProperty<'a>) {
+        self.key_made(&it.key);
+        walk::walk_object_property(self, it);
+    }
+    fn visit_object_method_property(&mut self, it: &ObjectMethodProperty<'a>) {
+        self.reads_run |= it.kind != ObjectMethodKind::Method;
+        self.key_made(&it.key);
+        walk::walk_object_method_property(self, it);
+    }
+    fn visit_method_definition(&mut self, it: &MethodDefinition<'a>) {
+        self.reads_run |= it.kind.is_accessor();
+        self.key_made(&it.key);
+        walk::walk_method_definition(self, it);
+    }
+    fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
+        self.reads_run |= it.generator;
+        walk::walk_function(self, it, flags);
     }
 
     fn visit_for_in_statement(&mut self, it: &ForInStatement<'a>) {
@@ -428,8 +642,21 @@ impl<'a> Visit<'a> for Captures<'_, '_> {
     }
 
     fn visit_with_statement(&mut self, it: &WithStatement<'a>) {
-        self.with = true;
-        walk::walk_with_statement(self, it);
+        self.window.globals = true;
+        let context = matches!(it.object.without_parentheses(), Expression::Identifier(id)
+            if self.context.is_some() && self.cx.key(id).map(|k| k.0) == self.context);
+        self.visit_expression(&it.object);
+        self.with += usize::from(!context);
+        self.visit_statement(&it.body);
+        self.with -= usize::from(!context);
+    }
+}
+
+impl Captures<'_, '_> {
+    /// The global object goes somewhere: any of its properties may be meant.
+    fn any_global(&mut self) {
+        self.window.globals = true;
+        self.window.vars = true;
     }
 }
 
@@ -1125,5 +1352,47 @@ mod tests {
         let js = "let a=1,b=2;function f(){}function g(){}c.x=a*b,d({p:1,q:'s'});for(;;)e(),h();y=1e3";
         let (found, _) = variants(js, &all());
         assert!(found.groups.len() >= 6, "{:?}", kinds(&found));
+    }
+
+    /// The runs of statements that may trade places in a script, as their members' texts.
+    fn runs_of(js: &str) -> Vec<Vec<String>> {
+        let sites = find(js, &SiteOptions { kinds: vec![SiteKind::Statements], ..all() }).unwrap();
+        sites.iter().map(|s| s.members.iter().map(|&(a, b)| js[a..b].to_string()).collect()).collect()
+    }
+
+    #[test]
+    fn what_another_statement_reaches_keeps_its_place() {
+        for js in [
+            // an object's property inside its `with`
+            "var a;with(o){a=1;b=o.a}", "function f(o,a){with(o){a=1;x.y=o.a}}", "with(o){var a=1;b=o.a}",
+            // a property of the global object
+            "var a;a=1;b=window.a", "a=1;b=self[`a`]", "a=1;b=this.a", "w=window;a=1;b=w.a", "window.a=1;b=a",
+            // a parameter through `arguments`
+            "function f(a){a=1;x=arguments[0]}",
+            // what a call reads by `eval`, or by an event's handler
+            "function f(){let a;a=1;b=eval(`a`)}", "onresize=f;dispatchEvent(e)",
+            // an array's elements
+            "a[0]=1;b=new Float32Array(a)", "a.push(1);b=[...a]", "a[0]=1;b=Math.max(...a)", "a[0]=1;let[x,y]=a", "a.x=1;let{x}=a",
+            "a[0]=1;b=String(a)", "a[0]=1;b=a+``", "a[0]=1;b=`${a}`", "a[0]=1;b=0 in a",
+            // elements and sizes of the page
+            "document.write(`<canvas id=c>`);a=c", "scrollTo(0,9);a=scrollY",
+            // code run by a read
+            "let o={get x(){return n++}};a=o.x;b=o.x", "function*f(){}i=1;let[x]=g;let[y]=g",
+            "Math.random=f;a=Math.random();b=Math.random()",
+        ] {
+            let runs = runs_of(js);
+            let last_two = |r: &Vec<String>| r.len() >= 2 && js.trim_end_matches('}').ends_with(r.last().unwrap().trim_end_matches('}'));
+            assert!(!runs.iter().any(last_two), "{js}: {runs:?}");
+        }
+    }
+
+    #[test]
+    fn what_no_statement_reaches_moves() {
+        for js in [
+            "var a,b;with(o){let c=1,d=2}", "let g=c.getContext(`webgl`),a,b;with(g){a=1;b=2}", "var a,b;x=window.c;a=1;b=2",
+            "let a=1,b=window.a", "a=new Float32Array([1,2]);b=new Uint8Array(4)", "a=1;b=innerWidth",
+        ] {
+            assert!(!runs_of(js).is_empty(), "{js}");
+        }
     }
 }
