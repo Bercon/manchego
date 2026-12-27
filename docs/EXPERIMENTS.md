@@ -447,6 +447,15 @@ steps gave −3.65 ±0.85 for 1.42× the time, and nothing on the two 1 KB intro
 The first three took the 54 builds of six seeds from 160,328 to 160,068 bytes. The last three together, against the code with the first four on three fresh seeds: −5.7 ±0.8 at 1.18×, 26 of
 27 pages smaller; −2.5 ±1.0 on the 1 KB intros, −6.6 ±0.9 on the 4 KB ones.
 
+All of it together against the code before, six fresh seeds, one build at a time:
+
+| Build | All | 1 KB | 4 KB | Smaller / same / bigger | Processor time |
+|---|---:|---:|---:|---|---:|
+| **The merged code, 20k steps** | **−17.1 ±1.4** | −13.1 ±2.3 | −18.2 ±1.7 | 52 / 1 / 1 | 1.26× |
+| The code before, 30k steps | −4.5 ±0.8 | −0.5 ±0.7 | −5.7 ±0.9 | 36 / 6 / 12 | 1.41× |
+
+core_critical −37.5, virgo_1302 −23.8, highway_4k −20.3, kornell_box −20.2, knits_n_sips −17.5, incendium −11.8, feenikslintu −11.5, fluid_dynamics_101 −6.0, newton_protocol −5.0.
+
 - **Arguments:** the extension's name in another case gives as much as the triangle's corners (13–17 bits each on some pages); `bufferData`'s usage and
   `normalized` 1–6. By example: knits_n_sips −9.5, newton_protocol −9.0, virgo_1302 −6.5, core_critical −5.3, highway_4k and the 1 KB intros 0. Not
   worth having: strips and fans for `drawArrays`, corners up to 9, names all in capitals.
