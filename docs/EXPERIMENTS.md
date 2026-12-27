@@ -424,6 +424,46 @@ At 2M one page (core_critical, −16) gives half of the gain; the other six are 
 
 **What steps give:** the seven 4K intros were 3,573 bytes on average at 20k, 3,549 at 200k, 3,545 at 400k and 3,537 at 2M (one seed; 3,533 with this).
 
+### The steps from the ideas list (26–27 December 2026)
+
+Fresh builds of the nine examples at 20k steps, paired by seed; a gain is the mean a page with its standard error. Chosen on seeds 0, 100 and 200,
+"confirmed" on seeds nothing was chosen on. The bar is a gain of twice its error that also beats the same time in steps: on the code before, 30k
+steps gave −3.65 ±0.85 for 1.42× the time, and nothing on the two 1 KB intros.
+
+**Kept:**
+
+| Change | Bytes a page, confirmed | Smaller / same / bigger | Processor time |
+|---|---:|---|---:|
+| WebGL arguments that may be others for the same result, as choices | −2.5 ±1.0 | 13 / 9 / 5 | 0.995× |
+| The same coding said in fewer bits | −0.33 ±0.09 | 9 / 18 / 0 | 1.003× |
+| Eight starts for pages up to 2 KB, the two 1 KB intros | −5.4 ±1.1 | 15 / 1 / 0 | 1.08× |
+| The argument choices also for calls with a bare call among them (`with`), the two 1 KB intros, on the merged code | −1.4 ±0.7 | 7 / 3 / 2 | 1.00× |
+
+The first three took the 54 builds of six seeds from 160,328 to 160,068 bytes.
+
+- **Arguments:** the extension's name in another case gives as much as the triangle's corners (13–17 bits each on some pages); `bufferData`'s usage and
+  `normalized` 1–6. By example: knits_n_sips −9.5, newton_protocol −9.0, virgo_1302 −6.5, core_critical −5.3, highway_4k and the 1 KB intros 0. Not
+  worth having: strips and fans for `drawArrays`, corners up to 9, names all in capitals.
+- **The coding said otherwise:** distances by any symbol that names them give nearly all of it (3–4 bits a page); block types by few symbols and a longer last block
+  hardly occur. Only the written stream has them: in the walks they just change the course. As moves of the final stage −0.6 ±2.0 bits; other dictionary words
+  0.9 bits at best; a context mode for each literal type +0.6 ±1.9 bits.
+- **Starts:** kornell_box −8.9 ±1.0 and fluid_dynamics_101 −1.9 ±0.6, at 100k steps −7.9 ±1.7 together. The walks don't get from one set of swizzle letters to another, and three starts that
+  differ by it alone give kornell_box all of its gain. 32 starts, polished ones and starts kept apart for longer are no better. The `minimal`
+  template gets +1.4 ±0.3. **4 KB pages lose:** +2.8 ±1.1 with three starts, +4.6 ±2.1 with eight at 100k. Nothing was measured between 0.9 and 3.3 KB.
+
+**Lost:**
+
+- **Orders and comma forms inside `with`:** −1.3 ±1.9, then +1.9 ±1.7 on the three 4 KB intros that get new places. WebGL calls write the heap, so the runs stay short.
+- **Shader locals joined and parted between the rounds** (`reuse` as a choice): −0.5 ±0.7 over six seeds at 1.03×, no more than the same time in steps.
+- **A letter emptied in one move:** +0.4 ±1.0 as 3% of the moves, +1.0 ±0.9 as 10%. No letter can be emptied wholly: on every page looked at some of its names have no other.
+
+**Bugs found on the way:**
+
+- **Statements could trade places though one read what the other wrote,** where the script reached a variable by something else than its name: `with(o){a=1;b=o.a}`,
+  `a=1;b=window.a`, `arguments[0]`, `eval`; an array's elements in `new Float32Array(a)`, `[...a]`, `String(a)` or a template; an element's id after `document.write`. No example was affected:
+  their pages are byte for byte the same.
+- **WGSL:** `reuse` could give a local's place to another while a pointer still read it. No example was affected.
+
 ## Search algorithms
 
 Measured on the search at Brotli's cost (`search.cost: brotli`).
