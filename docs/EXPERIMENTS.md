@@ -441,6 +441,7 @@ steps gave −3.65 ±0.85 for 1.42× the time, and nothing on the two 1 KB intro
 | A last polish by the written size | −4.7 ±0.8 | 24 / 0 / 3 | 1.14× |
 | Spare bytes compared with the page without them | −1.3 ±0.4 | 10 / 8 / 1 | 1.01× |
 | The markup written the way that makes the page smallest, on top of it | −1.0 ±0.5 | 6 / 12 / 1 | 1.05× |
+| The whole page parsed again after the final stage, on the code with all of the above | −1.7 ±0.2 | 41 / 13 / 0 | 1.02× |
 
 The first three took the 54 builds of six seeds from 160,328 to 160,068 bytes. The last three together, against the code with the first four on three fresh seeds: −5.7 ±0.8 at 1.18×, 26 of
 27 pages smaller; −2.5 ±1.0 on the 1 KB intros, −6.6 ±0.9 on the 4 KB ones.
@@ -462,6 +463,8 @@ The first three took the 54 builds of six seeds from 160,328 to 160,068 bytes. T
   comes after.
 - **The markup:** kornell_box −3.0 ±0.6 and incendium −2.0 ±0.7, the others hardly change; over all 73 pairs −0.8 ±0.2. In headless Chrome all 32 pages it changed have the same elements, computed styles and boxes as without
   it. Left out: styles a script assigns whole, a gain on one of 12 pages.
+- **The whole-page parse:** −2.1 ±0.2 on the 4 KB intros, 1 of 12 of the 1 KB ones a byte smaller; −1.7 ±0.2 also on the code before the last polish, so the two don't overlap. With the codes, block types and maps held, the parse of a finished 4 KB
+  page was 17.8 bits from the best with 256 ways kept to each place; 64 ways are 0–6 bits behind that. Ten times the final stage's steps save 23 ±4 bits.
 
 **Lost:**
 
@@ -500,7 +503,7 @@ The first three took the 54 builds of six seeds from 160,328 to 160,068 bytes. T
   their pages are byte for byte the same.
 - **WGSL:** `reuse` could give a local's place to another while a pointer still read it. No example was affected.
 - **The coding's bits counted along a walk could be too few:** a context map wasn't measured again when one change brought an entry into use by several symbols at once. The written file was right, but
-  a walk could keep a change for bits it didn't save.
+  a walk could keep a change for bits it didn't save. All 54 pages of six seeds are the same with it put right.
 
 ## Search algorithms
 
