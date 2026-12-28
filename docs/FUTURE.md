@@ -56,8 +56,8 @@ the fixed ones, so a fit needs renames costed for it alone, about an eighth more
 
 ### Walks that share what they found
 
-All walks of a round start from the best ends of the one before, whole. Not tried: names and declarations of one end put into another (crossover), for builds of 100k steps and more. Merging walks part by
-part lost on the older search, where the children started 17–40 bytes behind. Turns of the final stage and cool walks lost too, so steps are what it has to beat.
+All walks of a round start from the best ends of the one before, whole. Names and declarations of one end put into another (crossover) are unresolved at the default 20k steps: 3.4 ±1.7 bytes smaller on some seeds, 1.0 ±2.0
+on another. Not tried: more seeds, and builds of 100k steps and more. Merging walks part by part lost on the older search, where the children started 17–40 bytes behind. Turns of the final stage and cool walks lost too, so steps are what it has to beat.
 
 ### Between 1 KB and 4 KB
 

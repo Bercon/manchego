@@ -498,7 +498,7 @@ core_critical −37.5, virgo_1302 −23.8, highway_4k −20.3, kornell_box −20
   seeds, three of which chose it. Not measured: two passes skipped, one close call decided otherwise, long builds.
 - **Turns in builds of 100k steps** (three times the final stage on the best 8 ends, then a cool round of 12.5k steps): +3.6 ±2.3 against 130k steps on three 4 KB intros and three seeds, though
   they take 1.15× its time. Steps still pay there: 130k gave −9.7 ±2.3 against 100k on seed 0. The short final stages between the rounds, which builds have from 200k steps, are level with 130k steps
-  (0.0 ±1.7) for 1.20× the time, so their limit stays. Crossover wasn't tried.
+  (0.0 ±1.7) for 1.20× the time, so their limit stays. Crossover wasn't tried at this length.
 - **Walks from codings of other shapes** (eight, with half to twice the literal trees or one to three command types): −2.1 ±1.6 on four 4 KB intros at about 1.11×, no more than steps give for the time. Of the
   best 96 ends of the first round 69 have the page's own number of trees, 25 fewer, 2 more, and none more command types.
 - **Short final stages between the rounds of a 1 KB page from 100k steps on,** as builds have from 200k: −0.9 ±0.5 on twelve fresh seeds against 199k steps, which take as much time. It looked like −1.6 ±0.7 before the
