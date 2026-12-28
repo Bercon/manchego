@@ -20,6 +20,8 @@
 //!   `yield`, control flow, function declarations and classes end a run. A variable that something
 //!   else than its name may reach is on the heap too: a property of an object of a `with`, of
 //!   `window` or of `arguments`, a global the page has and the script never sets (`Captures`).
+//!   Making a number or a string of an object (`a*2`, `a+b`, `a<b`) reads the heap, as an array's has
+//!   its elements; not of a variable that no write gives an object (`Objects`).
 //! - decls: runs of function declarations (hoisted: any order).
 //! - keys: an object literal's properties, when their values are independent and the script
 //!   never lists an object's keys (`Object`, `JSON`, `Reflect`, `for in`).
@@ -132,14 +134,37 @@ pub fn find(js: &str, opts: &SiteOptions) -> Result<Vec<Site>> {
         captured: HashSet::new(),
         window: Window::default(),
         reads_run: false,
+        hidden: HashSet::new(),
+        objects: HashSet::new(),
+        object_calls: HashSet::new(),
         pure_calls: opts.pure_calls.iter().cloned().collect(),
     };
     let context = webgl_arguments::context(&program, &cx);
-    let mut caps =
-        Captures { cx: &cx, context, found: HashSet::new(), window: Window::default(), lists_keys: false, reads_run: false, with: 0 };
+    let mut caps = Captures {
+        cx: &cx,
+        context,
+        found: HashSet::new(),
+        hidden: HashSet::new(),
+        window: Window::default(),
+        lists_keys: false,
+        reads_run: false,
+        with: 0,
+        any_with: 0,
+    };
     caps.visit_program(&program);
-    let (captured, window, lists_keys, reads_run) = (caps.found, caps.window, caps.lists_keys, caps.reads_run);
-    (cx.captured, cx.window, cx.reads_run) = (captured, window, reads_run);
+    let (captured, hidden, window, lists_keys, reads_run) = (caps.found, caps.hidden, caps.window, caps.lists_keys, caps.reads_run);
+    (cx.captured, cx.hidden, cx.window, cx.reads_run) = (captured, hidden, window, reads_run);
+    // what is set to one of these may be one itself: until no more are
+    loop {
+        let mut o = Objects { cx: &cx, objects: cx.objects.clone(), object_calls: cx.object_calls.clone() };
+        o.visit_program(&program);
+        let (objects, object_calls) = (o.objects, o.object_calls);
+        let done = objects.len() + object_calls.len() == cx.objects.len() + cx.object_calls.len();
+        (cx.objects, cx.object_calls) = (objects, object_calls);
+        if done {
+            break;
+        }
+    }
     let mut f = Finder { cx: &cx, opts, sites: Vec::new(), keys: !lists_keys, taken: HashSet::new() };
     if f.on(SiteKind::Choices) {
         for (span, alts) in webgl_arguments::find(&program, &cx, opts.webgl2) {
@@ -203,7 +228,7 @@ struct Window {
     names: HashSet<String>,
     /// the globals the script sets
     set: HashSet<String>,
-    /// everything is on the heap (`eval`)
+    /// everything is on the heap (`eval`, `Function`)
     all: bool,
 }
 
@@ -217,14 +242,25 @@ const FIXED_GLOBALS: [&str; 24] = [
     "fetch", "atob", "btoa", "alert",
 ];
 
+/// The page's globals that are no objects.
+const PRIMITIVE_GLOBALS: [&str; 6] = ["undefined", "NaN", "Infinity", "innerWidth", "innerHeight", "devicePixelRatio"];
+
 struct Cx<'s> {
     scoping: &'s Scoping,
     js: &'s str,
     /// variables some function other than their own reads or writes, or an object has as a property
     captured: HashSet<Key>,
     window: Window,
-    /// reading a property may run the script's code (a getter, an iterator, a `toString`)
+    /// reading a property or converting an object may run the script's code (a getter, an iterator, a
+    /// `toString`)
     reads_run: bool,
+    /// variables that an object may have as a property (by `with` or `arguments`): their name may mean the
+    /// property, or the property's writes them
+    hidden: HashSet<Key>,
+    /// variables that some write may give an object (`Objects`)
+    objects: HashSet<Key>,
+    /// variables that a call may get an object from: not only the script's functions that return none
+    object_calls: HashSet<Key>,
     pure_calls: HashSet<String>,
 }
 
@@ -253,21 +289,24 @@ impl Cx<'_> {
 
     /// Whether a variable is on the heap: a call, or an object it is a property of, may reach it.
     fn on_heap(&self, key: &Key) -> bool {
+        let global = matches!(key, Key::Global(n) if self.window.globals
+            || (!self.window.set.contains(n) && !n.starts_with(char::is_uppercase) && !FIXED_GLOBALS.contains(&n.as_str())));
+        global || self.captured.contains(key) || self.window_has(key)
+    }
+
+    /// Whether a variable may be reached as a property of `window`, or by any name (`eval`).
+    fn window_has(&self, key: &Key) -> bool {
         let w = &self.window;
-        if w.all || self.captured.contains(key) {
-            return true;
-        }
-        let (name, global) = match key {
-            Key::Global(n) => (n.as_str(), true),
+        let name = match key {
+            _ if w.all => return true,
+            Key::Global(n) => n.as_str(),
             // a `var` outside functions is a property of `window`; `let` and `const` aren't
             Key::Sym(s) if self.scoping.symbol_scope_id(*s) != self.scoping.root_scope_id() => return false,
             Key::Sym(s) if self.scoping.symbol_flags(*s).is_block_scoped() => return false,
-            Key::Sym(s) => (self.scoping.symbol_name(*s), false),
+            Key::Sym(s) => self.scoping.symbol_name(*s),
         };
         // (an event's handler is called by the call that sends the event)
-        let page = name.starts_with("on") || name == "location";
-        let unset = global && !w.set.contains(name) && !name.starts_with(char::is_uppercase) && !FIXED_GLOBALS.contains(&name);
-        w.vars || (global && w.globals) || page || unset || w.names.contains(name)
+        w.vars || name.starts_with("on") || name == "location" || w.names.contains(name)
     }
 
     fn text(&self, span: Span) -> &str {
@@ -289,7 +328,7 @@ impl Cx<'_> {
                     && (o.name == "Math" || (o.name == "String" && prop == "fromCharCode"))
                 {
                     // (the script's own `Math.random` may count its calls)
-                    let own = prop == "random" && self.js.contains("Math.random=");
+                    let own = self.js.contains(&format!("{}.{prop}=", o.name));
                     return (own, own);
                 }
                 let reads = prop.starts_with("create")
@@ -337,6 +376,84 @@ impl Cx<'_> {
         self.fx_of(e.span(), |v| v.visit_expression(e))
     }
 
+    /// An expression whose value is no object: a number, a string, a boolean, null or undefined.
+    fn primitive(&self, e: &Expression) -> bool {
+        match e.without_parentheses() {
+            Expression::NumericLiteral(_)
+            | Expression::StringLiteral(_)
+            | Expression::BooleanLiteral(_)
+            | Expression::NullLiteral(_)
+            | Expression::TemplateLiteral(_)
+            | Expression::BinaryExpression(_)
+            | Expression::UnaryExpression(_)
+            | Expression::UpdateExpression(_) => true,
+            Expression::Identifier(id) => self.primitive_variable(id),
+            Expression::AssignmentExpression(a) => arithmetic(a) || (a.operator.is_assign() && self.primitive(&a.right)),
+            Expression::ConditionalExpression(c) => self.primitive(&c.consequent) && self.primitive(&c.alternate),
+            // (`a&&b` is `a` only where that is 0, an empty string, null, ...)
+            Expression::LogicalExpression(l) => self.primitive(&l.right) && (l.operator == LogicalOperator::And || self.primitive(&l.left)),
+            Expression::SequenceExpression(s) => s.expressions.last().is_some_and(|x| self.primitive(x)),
+            // `Math.PI`
+            Expression::StaticMemberExpression(m) => {
+                matches!(&m.object, Expression::Identifier(o) if o.name == "Math" && self.is_global(o))
+                    && m.property.name.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+            }
+            // those that read nothing (Math's, `parseInt`, ...), and the script's own functions
+            Expression::CallExpression(c) => {
+                self.call(&c.callee) == (false, false)
+                    || matches!(&c.callee, Expression::Identifier(id)
+                        if self.only_written(id).is_some_and(|k| self.script_sets(&k) && !self.object_calls.contains(&k)))
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether a variable never holds an object: no write gives it one.
+    fn primitive_variable(&self, id: &IdentifierReference) -> bool {
+        let page = matches!(self.key(id), Some((Key::Global(n), _)) if PRIMITIVE_GLOBALS.contains(&n.as_str()));
+        self.only_written(id).is_some_and(|k| (page || self.script_sets(&k)) && !self.objects.contains(&k))
+    }
+
+    /// (A global the script never sets is an element or anything else of the page's.)
+    fn script_sets(&self, key: &Key) -> bool {
+        matches!(key, Key::Sym(_)) || matches!(key, Key::Global(n) if self.window.set.contains(n))
+    }
+
+    /// The variable, if nothing but the writes of its name gives it a value.
+    fn only_written(&self, id: &IdentifierReference) -> Option<Key> {
+        let (key, _) = self.key(id)?;
+        (!self.hidden.contains(&key) && !self.window_has(&key)).then_some(key)
+    }
+
+    /// Whether every return of a function gives a primitive.
+    fn returns_primitive(&self, e: &Expression) -> bool {
+        match e.without_parentheses() {
+            Expression::FunctionExpression(f) => self.function_returns_primitive(f),
+            Expression::ArrowFunctionExpression(f) if f.r#async => false,
+            Expression::ArrowFunctionExpression(f) => match f.get_function_body() {
+                Some(body) => Returns::primitive(self, body),
+                None => f.get_expression().is_some_and(|value| self.primitive(value)),
+            },
+            _ => false,
+        }
+    }
+
+    fn function_returns_primitive(&self, f: &Function) -> bool {
+        !f.r#async && !f.generator && f.body.as_ref().is_some_and(|b| Returns::primitive(self, b))
+    }
+
+    /// A primitive, or an array written here of such: nothing the heap has is read to convert it or to go
+    /// through it.
+    fn plain(&self, e: &Expression) -> bool {
+        match e.without_parentheses() {
+            Expression::ArrayExpression(a) => a
+                .elements
+                .iter()
+                .all(|x| matches!(x, ArrayExpressionElement::Elision(_)) || x.as_expression().is_some_and(|x| self.plain(x))),
+            e => self.primitive(e),
+        }
+    }
+
     /// Text that stays where it is: a marker, the alias loop, the context's `with`.
     fn marked(&self, span: Span) -> bool {
         let t = self.text(span);
@@ -363,32 +480,35 @@ impl FxVisitor<'_, '_> {
     }
 }
 
-/// An expression whose value is no object, or an array written here of such: nothing the heap has is
-/// read to convert it or to go through it.
-fn plain(e: &Expression) -> bool {
-    match e.without_parentheses() {
-        Expression::StringLiteral(_) | Expression::BooleanLiteral(_) | Expression::NullLiteral(_) => true,
-        Expression::TemplateLiteral(t) => t.expressions.iter().all(plain),
-        Expression::ArrayExpression(a) => {
-            a.elements.iter().all(|x| matches!(x, ArrayExpressionElement::Elision(_)) || x.as_expression().is_some_and(plain))
-        }
-        e => numeric(e),
+/// Whether an operator makes numbers or strings of its operands. (`==` compares an object with null as it is.)
+fn converts(it: &BinaryExpression) -> bool {
+    use BinaryOperator as B;
+    match it.operator {
+        B::StrictEquality | B::StrictInequality | B::In | B::Instanceof => false,
+        B::Equality | B::Inequality => ![&it.left, &it.right].iter().any(|e| matches!(e, Expression::NullLiteral(_))),
+        _ => true,
     }
 }
 
-/// An expression that is always a string.
-fn string(e: &Expression) -> bool {
-    match e.without_parentheses() {
-        Expression::StringLiteral(_) | Expression::TemplateLiteral(_) => true,
-        Expression::BinaryExpression(b) => b.operator == BinaryOperator::Addition && (string(&b.left) || string(&b.right)),
-        _ => false,
-    }
+/// Whether an assignment computes with what the variable had (`+=`): it gives a number or a string.
+fn arithmetic(it: &AssignmentExpression) -> bool {
+    !it.operator.is_assign() && !it.operator.is_logical()
 }
 
 impl FxVisitor<'_, '_> {
-    /// Arguments a built-in function converts or goes through: it reads what an object among them has.
+    /// A value made a number, a string or a property's name: of an object that reads what it has (the
+    /// number or the text of an array is its elements').
+    fn convert(&mut self, e: &Expression) {
+        self.fx.heap_r |= !self.cx.plain(e);
+    }
+
+    /// Arguments a built-in function converts or goes through.
     fn converted(&mut self, args: &[Argument]) {
-        self.fx.heap_r |= !args.iter().all(|a| a.as_expression().is_some_and(plain));
+        args.iter().filter_map(|a| a.as_expression()).for_each(|e| self.convert(e));
+    }
+
+    fn convert_variable(&mut self, id: &IdentifierReference) {
+        self.fx.heap_r |= !self.cx.primitive_variable(id);
     }
 }
 
@@ -431,7 +551,7 @@ impl<'a> Visit<'a> for FxVisitor<'_, '_> {
     // going through an object reads it, and may move an iterator on
     fn visit_spread_element(&mut self, it: &SpreadElement<'a>) {
         self.fx.heap_r = true;
-        self.fx.heap_w |= !plain(&it.argument);
+        self.fx.heap_w |= !self.cx.plain(&it.argument);
         walk::walk_spread_element(self, it);
     }
     fn visit_array_pattern(&mut self, it: &ArrayPattern<'a>) {
@@ -444,36 +564,51 @@ impl<'a> Visit<'a> for FxVisitor<'_, '_> {
         walk::walk_object_pattern(self, it);
     }
 
-    // a string made of an array has its elements
     fn visit_template_literal(&mut self, it: &TemplateLiteral<'a>) {
-        self.fx.heap_r |= !it.expressions.iter().all(plain);
+        it.expressions.iter().for_each(|e| self.convert(e));
         walk::walk_template_literal(self, it);
     }
     fn visit_binary_expression(&mut self, it: &BinaryExpression<'a>) {
-        let joins = it.operator == BinaryOperator::Addition && (string(&it.left) || string(&it.right));
-        self.fx.heap_r |= joins && !(plain(&it.left) && plain(&it.right));
+        if converts(it) {
+            self.convert(&it.left);
+            self.convert(&it.right);
+        }
         self.fx.heap_r |= matches!(it.operator, BinaryOperator::In | BinaryOperator::Instanceof);
         walk::walk_binary_expression(self, it);
     }
+    fn visit_property_key(&mut self, it: &PropertyKey<'a>) {
+        if let Some(computed) = it.as_expression() {
+            self.convert(computed);
+        }
+        walk::walk_property_key(self, it);
+    }
 
     fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
-        if !matches!(it.left, AssignmentTarget::AssignmentTargetIdentifier(_)) {
+        if let AssignmentTarget::AssignmentTargetIdentifier(id) = &it.left {
+            if arithmetic(it) {
+                self.convert_variable(id);
+                self.convert(&it.right);
+            }
+        } else {
             self.fx.heap_w = true;
         }
-        self.fx.heap_r |= it.operator == AssignmentOperator::Addition && string(&it.right);
         walk::walk_assignment_expression(self, it);
     }
 
     fn visit_update_expression(&mut self, it: &UpdateExpression<'a>) {
-        if !matches!(it.argument, SimpleAssignmentTarget::AssignmentTargetIdentifier(_)) {
+        if let SimpleAssignmentTarget::AssignmentTargetIdentifier(id) = &it.argument {
+            self.convert_variable(id);
+        } else {
             self.fx.heap_w = true;
         }
         walk::walk_update_expression(self, it);
     }
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
-        if it.operator == UnaryOperator::Delete {
-            self.fx.heap_w = true;
+        match it.operator {
+            UnaryOperator::Delete => self.fx.heap_w = true,
+            UnaryOperator::UnaryNegation | UnaryOperator::UnaryPlus | UnaryOperator::BitwiseNot => self.convert(&it.argument),
+            _ => {}
         }
         walk::walk_unary_expression(self, it);
     }
@@ -482,7 +617,7 @@ impl<'a> Visit<'a> for FxVisitor<'_, '_> {
         let (r, w) = self.cx.call(&it.callee);
         self.fx.heap_r |= r;
         self.fx.heap_w |= w;
-        if !r && matches!(it.callee.without_parentheses(), Expression::Identifier(_)) {
+        if !r {
             self.converted(&it.arguments);
         }
         walk::walk_call_expression(self, it);
@@ -513,6 +648,109 @@ impl<'a> Visit<'a> for FxVisitor<'_, '_> {
     }
 }
 
+/// Whether all of a function's own returns give a primitive.
+struct Returns<'c, 's> {
+    cx: &'c Cx<'s>,
+    primitive: bool,
+}
+
+impl Returns<'_, '_> {
+    fn primitive(cx: &Cx, body: &FunctionBody) -> bool {
+        let mut r = Returns { cx, primitive: true };
+        r.visit_function_body(body);
+        r.primitive
+    }
+}
+
+impl<'a> Visit<'a> for Returns<'_, '_> {
+    fn visit_function(&mut self, _: &Function<'a>, _: ScopeFlags) {}
+    fn visit_arrow_function_expression(&mut self, _: &ArrowFunctionExpression<'a>) {}
+    fn visit_return_statement(&mut self, it: &ReturnStatement<'a>) {
+        self.primitive &= it.argument.as_ref().is_none_or(|e| self.cx.primitive(e));
+    }
+}
+
+/// `Cx::objects` and `Cx::object_calls`, as far as is known yet: parameters, what a pattern or a loop sets,
+/// and what is set to what may be one.
+struct Objects<'c, 's> {
+    cx: &'c Cx<'s>,
+    objects: HashSet<Key>,
+    object_calls: HashSet<Key>,
+}
+
+impl Objects<'_, '_> {
+    /// A variable set to a value, or to something unknown.
+    fn set(&mut self, key: Option<Key>, value: Option<&Expression>) {
+        if !value.is_some_and(|e| self.cx.primitive(e)) {
+            self.objects.extend(key.clone());
+        }
+        if !value.is_some_and(|e| self.cx.returns_primitive(e)) {
+            self.object_calls.extend(key);
+        }
+    }
+}
+
+impl<'a> Visit<'a> for Objects<'_, '_> {
+    fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
+        self.set(it.symbol_id.get().map(Key::Sym), None);
+    }
+    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+        if it.reference_id.get().is_some_and(|r| self.cx.scoping.get_reference(r).is_write()) {
+            self.set(self.cx.key(it).map(|k| k.0), None);
+        }
+    }
+    fn visit_for_statement_left(&mut self, it: &ForStatementLeft<'a>) {
+        if let ForStatementLeft::VariableDeclaration(d) = it {
+            d.declarations.iter().for_each(|d| self.visit_binding_pattern(&d.id));
+        }
+        walk::walk_for_statement_left(self, it);
+    }
+    fn visit_function(&mut self, it: &Function<'a>, _: ScopeFlags) {
+        let key = it.id.as_ref().and_then(|id| id.symbol_id.get()).map(Key::Sym);
+        self.objects.extend(key.clone());
+        if !self.cx.function_returns_primitive(it) {
+            self.object_calls.extend(key);
+        }
+        // (one declared in a block also sets the variable of its name outside)
+        if let Some(id) = it.id.as_ref().filter(|_| it.is_declaration()) {
+            let scoping = self.cx.scoping;
+            let block = id.symbol_id.get().map(|s| scoping.symbol_scope_id(s)).filter(|&s| scoping.scope_flags(s).is_block());
+            for scope in block.into_iter().flat_map(|s| scoping.scope_ancestors(s).skip(1)) {
+                self.set(scoping.get_binding(scope, id.name).map(Key::Sym), None);
+            }
+            if block.is_some() {
+                self.set(Some(Key::Global(id.name.to_string())), None);
+            }
+        }
+        self.visit_formal_parameters(&it.params);
+        it.body.iter().for_each(|b| self.visit_function_body(b));
+    }
+
+    fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
+        match (&it.id, &it.init) {
+            (BindingPattern::BindingIdentifier(id), Some(value)) => self.set(id.symbol_id.get().map(Key::Sym), Some(value)),
+            // (`var a;` sets nothing)
+            (BindingPattern::BindingIdentifier(_), None) => {}
+            (pattern, _) => self.visit_binding_pattern(pattern),
+        }
+        it.init.iter().for_each(|e| self.visit_expression(e));
+    }
+    fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
+        match &it.left {
+            AssignmentTarget::AssignmentTargetIdentifier(_) if arithmetic(it) => {}
+            AssignmentTarget::AssignmentTargetIdentifier(id) => self.set(self.cx.key(id).map(|k| k.0), Some(&it.right)),
+            target => self.visit_assignment_target(target),
+        }
+        self.visit_expression(&it.right);
+    }
+    fn visit_update_expression(&mut self, it: &UpdateExpression<'a>) {
+        // (`a++` gives a number)
+        if !matches!(it.argument, SimpleAssignmentTarget::AssignmentTargetIdentifier(_)) {
+            walk::walk_update_expression(self, it);
+        }
+    }
+}
+
 /// The variables that something else than their own function's code may reach, and what else the
 /// script does that its statements' order may matter to: whether it lists an object's keys anywhere.
 struct Captures<'c, 's> {
@@ -521,11 +759,14 @@ struct Captures<'c, 's> {
     /// name (page::reserve_loop_keys)
     context: Option<Key>,
     found: HashSet<Key>,
+    /// `Cx::hidden`
+    hidden: HashSet<Key>,
     window: Window,
     lists_keys: bool,
     reads_run: bool,
-    /// how many `with`s on other objects this is in
+    /// how many `with`s on other objects this is in, and on any
     with: usize,
+    any_with: usize,
 }
 
 impl Captures<'_, '_> {
@@ -539,7 +780,7 @@ impl Captures<'_, '_> {
 
     /// A property that is set or made: one that runs when an object is read or converted.
     fn made(&mut self, name: &str) {
-        self.reads_run |= matches!(name, "toString" | "valueOf");
+        self.reads_run |= matches!(name, "toString" | "valueOf" | "join");
     }
 
     fn key_made(&mut self, key: &PropertyKey) {
@@ -561,13 +802,15 @@ impl<'a> Visit<'a> for Captures<'_, '_> {
         if let Key::Global(n) = &key {
             match n.as_str() {
                 "Object" | "JSON" | "Reflect" => self.lists_keys = true,
-                "eval" => self.window.all = true,
+                "eval" | "Function" => self.window.all = true,
                 "Proxy" => self.reads_run = true,
                 // its elements are the parameters
                 "arguments" => {
                     let mut scope = Some(here);
                     while let Some(s) = scope {
-                        self.found.extend(self.cx.scoping.iter_bindings_in(s).map(Key::Sym));
+                        let names: Vec<Key> = self.cx.scoping.iter_bindings_in(s).map(Key::Sym).collect();
+                        self.found.extend(names.iter().cloned());
+                        self.hidden.extend(names);
                         scope = self.cx.scoping.scope_parent_id(s);
                     }
                 }
@@ -579,6 +822,9 @@ impl<'a> Visit<'a> for Captures<'_, '_> {
             }
         }
         // inside `with` it may be the object's property
+        if self.with > 0 || (self.any_with > 0 && matches!(key, Key::Global(_))) {
+            self.hidden.insert(key.clone());
+        }
         if captured || self.with > 0 {
             self.found.insert(key);
         }
@@ -587,7 +833,9 @@ impl<'a> Visit<'a> for Captures<'_, '_> {
     fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
         // (`with(o)var a=1` sets o.a)
         if self.with > 0 {
-            self.found.extend(it.symbol_id.get().map(Key::Sym));
+            let key = it.symbol_id.get().map(Key::Sym);
+            self.found.extend(key.clone());
+            self.hidden.extend(key);
         }
     }
 
@@ -647,7 +895,9 @@ impl<'a> Visit<'a> for Captures<'_, '_> {
             if self.context.is_some() && self.cx.key(id).map(|k| k.0) == self.context);
         self.visit_expression(&it.object);
         self.with += usize::from(!context);
+        self.any_with += 1;
         self.visit_statement(&it.body);
+        self.any_with -= 1;
         self.with -= usize::from(!context);
     }
 }
@@ -855,6 +1105,10 @@ impl Finder<'_, '_, '_> {
             return;
         }
         if !self.cx.fx_expr(&it.left).pure() || !self.cx.fx_expr(&it.right).pure() {
+            return;
+        }
+        // (the left operand is converted first)
+        if self.cx.reads_run && converts(it) && !self.cx.plain(&it.left) && !self.cx.plain(&it.right) {
             return;
         }
         let site = AutoSite { flipped: flipped.map(str::to_string), ..AutoSite::new(SiteKind::Operands, sep) };
@@ -1370,7 +1624,7 @@ mod tests {
             // a parameter through `arguments`
             "function f(a){a=1;x=arguments[0]}",
             // what a call reads by `eval`, or by an event's handler
-            "function f(){let a;a=1;b=eval(`a`)}", "onresize=f;dispatchEvent(e)",
+            "function f(){let a;a=1;b=eval(`a`)}", "a=1;b=Function(`return a`)()", "onresize=f;dispatchEvent(e)",
             // an array's elements
             "a[0]=1;b=new Float32Array(a)", "a.push(1);b=[...a]", "a[0]=1;b=Math.max(...a)", "a[0]=1;let[x,y]=a", "a.x=1;let{x}=a",
             "a[0]=1;b=String(a)", "a[0]=1;b=a+``", "a[0]=1;b=`${a}`", "a[0]=1;b=0 in a",
@@ -1384,6 +1638,156 @@ mod tests {
             let last_two = |r: &Vec<String>| r.len() >= 2 && js.trim_end_matches('}').ends_with(r.last().unwrap().trim_end_matches('}'));
             assert!(!runs.iter().any(last_two), "{js}: {runs:?}");
         }
+    }
+
+    #[test]
+    fn what_a_statement_converts_keeps_its_place() {
+        let moved: Vec<&str> = [
+            // an array among the operands: the text or the number has its elements
+            "a=[];c=1;a[0]=1;b=a+c",
+            "a=[];c=1;a.push(1);b=c+a",
+            "a=[];a[0]=5;b=a*2",
+            "a=[];a[0]=5;b=a-1",
+            "a=[];a[0]=5;b=2**a",
+            "a=[];a[0]=5;b=a|0",
+            "a=[];a[0]=5;b=-a",
+            "a=[];a[0]=5;b=+a",
+            "a=[];a[0]=5;b=~a",
+            "a=[];a[0]=5;b=a<3",
+            "a=[];a[0]=5;b=3>=a",
+            "a=[];a[0]=5;b=a==5",
+            "a=[];a[0]=5;b=5!=a",
+            "a=[];b=1;a[0]=5;b+=a",
+            "a=[];b=1;a[0]=5;b*=a",
+            "c=a=[];c[0]=5;a+=1",
+            "c=a=[];c[0]=5;a*=2",
+            "c=a=[];c[0]=5;a++",
+            "c=a=[];c[0]=5;--a",
+            "a=[];a[0]=5;b=!-a",
+            "a=[];a[0]=5;b=[a*2]",
+            // among a built-in's arguments, or as a name
+            "a=[];a[0]=5;b=Math.max(a)",
+            "a=[];a[0]=5;b=Math.abs(a)",
+            "a=[];a[0]=5;b=String.fromCharCode(a)",
+            "a=[];o={};a[0]=5;b=o[a]",
+            "a=[];a[0]=5;b={[a]:1}",
+            // which variables may hold one: a parameter, one of a pattern or a loop, a caught one, a global the
+            // script never sets, what a call or a property gives, another such variable
+            "function f(a,b){a[0]=1;b=a*2}",
+            "function f(b,a=1){o[0]=1;b=a*2}",
+            "function f(b,...a){a[0]=1;b=a*2}",
+            "let[a]=o;o[0][0]=1;b=a*2",
+            "let{a}=o;o.a[0]=1;b=a*2",
+            "let a=1;[a]=o;o[0][0]=1;b=a*2",
+            "for(let a of o){o[0][0]=1;b=a*2}",
+            "let a;for(a of o);o[0][0]=1;b=a*2",
+            "try{}catch(a){a[0]=1;b=a*2}",
+            "o[0]=1;b=a*2",
+            "o[0]=1;b=C*2",
+            "a=f();o[0]=1;b=a*2",
+            "a=o.x;a[0]=1;b=a*2",
+            "a=1;c=[];a=c;c[0]=1;b=a*2",
+            "a=1;c=a;d=c;b=d*2;a=[];a[0]=1;b=d*2",
+            "a=0;a||=[];a[0]=1;b=a*2",
+            "a=c||[];a[0]=1;b=a*2",
+            "a=c&&[];a[0]=1;b=a*2",
+            "a=c?1:[];a[0]=1;b=a*2",
+            "a=(1,[]);a[0]=1;b=a*2",
+            "a=1;c=(a=[]);c[0]=1;b=a*2",
+            // one set by another way than its name
+            "var a=1;window.a=[];o[0]=1;b=a*2",
+            "var a=1;f(window);o[0]=1;b=a*2",
+            "function f(b){let a=1;eval(`a=[]`);o[0]=1;b=a*2}",
+            "let a=1;with(o)a=[];o[0]=1;b=a*2",
+            "function f(a,b,c){arguments[0]=[];c=a;c[0]=1;b=c*2}",
+            "let g=c.getContext(`webgl`);with(g){a=1;c=a}o[0]=1;b=c*2",
+            // the script's functions, by what they return
+            "f=()=>o;a=f();o[0]=1;b=a*2",
+            "function f(){if(q)return o;return 1}a=f();o[0]=1;b=a*2",
+            "f=function(x){return x};a=f(o);o[0]=1;b=a*2",
+            "f=()=>1;f=()=>o;a=f();o[0]=1;b=a*2",
+            "function f(){return a}a=1;a=f();a=o;c=f();o[0]=1;b=c*2",
+            "async function f(){}a=f();a.x=1;b=a*2",
+            "var f=()=>1;{function f(){return o}}a=f();o[0]=1;b=a*2",
+            "var f=1;{function f(){}}f.x=1;b=f*2",
+            "f=()=>1;window.f=x;a=f();o[0]=1;b=a*2",
+            "f=()=>1;a=new f;a.x=1;b=a*2",
+            "f=g=()=>1;[g]=o;a=g();o[0]=1;b=a*2",
+            "f=()=>1;a=f;a.x=1;b=a*2",
+            // the script's own functions among Math's
+            "Math.f=x=>n++;a=Math.f();b=Math.f()",
+            "Math.f=x=>c;a=Math.f();c[0]=1;b=a*2",
+        ]
+        .into_iter()
+        .filter(|js| {
+            let last = js.trim_end_matches('}').rsplit(';').next().unwrap();
+            runs_of(js).iter().any(|r| r.last().unwrap().trim_end_matches('}') == last)
+        })
+        .collect();
+        assert!(moved.is_empty(), "{moved:#?}");
+    }
+
+    #[test]
+    fn what_a_conversion_runs_keeps_its_order() {
+        let sites = |k: SiteKind, js: &str| find(js, &SiteOptions { kinds: vec![k], ..all() }).unwrap().len();
+        // which operand's code is first
+        assert_eq!(sites(SiteKind::Operands, "c=a={valueOf(){return n++}};b=a*c"), 0);
+        assert_eq!(sites(SiteKind::Operands, "c=a={valueOf(){return n++}};b=a<c"), 0);
+        assert_eq!(sites(SiteKind::Operands, "a={valueOf(){return n++}};b=a*2"), 1);
+        assert_eq!(sites(SiteKind::Operands, "c=a={valueOf(){return n++}};b=a===c"), 1);
+        assert_eq!(sites(SiteKind::Operands, "c=a=[];b=a*c"), 1);
+        assert_eq!(sites(SiteKind::Statements, "a={};a.join=x=>n++;if(q);b=a*2;c=a*3"), 0);
+        // the values of an object's properties
+        assert_eq!(sites(SiteKind::Keys, "a=[];b={x:a.push(1),y:a*2}"), 0);
+        assert_eq!(sites(SiteKind::Keys, "a=1;b={x:c.push(1),y:a*2}"), 1);
+    }
+
+    #[test]
+    fn arithmetic_on_primitives_moves() {
+        for (before, value) in [
+            // numbers and strings, by what every write of the variable gives
+            ("let a=1", "a*2"),
+            ("let a=1,c=a/2", "a+c"),
+            ("let a;a=c.x*2", "-a"),
+            ("let a=0;a++;a+=o;a*=o", "a<3"),
+            ("let a=`x`;a+=o", "a+1"),
+            ("let a=c<d", "a+1"),
+            ("let a=c?1:2", "a|0"),
+            ("let a=Math.max(c,d)||4", "a+1"),
+            ("let a=c&&2", "a+1"),
+            ("let a=parseInt(c)", "a==1"),
+            ("let a=Math.PI*2,c;c=a", "c-1"),
+            ("let a,c;a=c=1", "a+c"),
+            ("a=1;c=a;a=c", "a+c"),
+            ("a=typeof c", "a+1"),
+            ("let a=(c,1)", "a+1"),
+            ("let a=1;a||=2", "a+1"),
+            ("", "innerWidth/2"),
+            // one another function reads, one a function gives
+            ("let a=1,c=()=>a,d;d=a", "d*2"),
+            ("f=function(x){let r=0;r+=x;return r};let a=f(o)", "a*2"),
+            ("f=x=>x*2;let a=f(o)", "a*2"),
+            ("function f(x){if(x)return 1;return f(x-1)}let a=f(o)", "a*2"),
+            ("f=()=>{};let a=f(o)", "a*2"),
+            ("function f(x){let g=()=>o;return 1}let a=f(o)", "a*2"),
+            ("a=[1]", "c=>a*2"),
+            // what converts nothing
+            ("a=c=[]", "a===c"),
+            ("a=c=[]", "a!==c"),
+            ("a=[]", "!a"),
+            ("a=c=[]", "a&&c"),
+            ("a=c=[]", "a||c"),
+            ("a=[]", "a?1:2"),
+            ("a=[]", "typeof a"),
+            ("a=[]", "a==null"),
+            ("a=[]", "[a]"),
+            ("a=[]", "a"),
+        ] {
+            let js = format!("{before};if(q);o.x=1;b={value}");
+            assert!(runs_of(&js).contains(&vec!["o.x=1".to_string(), format!("b={value}")]), "{js}: {:?}", runs_of(&js));
+        }
+        // two that only read
+        assert_eq!(runs_of("a=c*d;b=c+d").len(), 1);
     }
 
     #[test]

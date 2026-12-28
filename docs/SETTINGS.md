@@ -226,7 +226,7 @@ Default `g`. The script's variable holding the WebGL context. Its method calls a
 
 Default: none. Functions and methods that only read, by name: `js_pure_calls: [mix, getMappedRange]`.
 
-The search reorders the script's independent statements (the `statements` move), and a call normally stops that. A call may write any property or captured variable, so nothing that reads or writes one moves past it. The same goes for a variable that an object may have as a property (inside `with`, unless it is the WebGL context's; through `window`, `this` or `arguments`), for one `eval` may name, for an array's elements where a built-in or a spread reads them, and for a global the script never sets, such as an element's id. A call named here only reads, as the built-in ones do:
+The search reorders the script's independent statements (the `statements` move), and a call normally stops that. A call may write any property or captured variable, so nothing that reads or writes one moves past it. The same goes for a variable that an object may have as a property (inside `with`, unless it is the WebGL context's; through `window`, `this` or `arguments`), for one `eval` may name, for an array's elements where a built-in, a spread or a conversion reads them (`a*2` or `a+b`, unless every value the script gives the variable is a number, a string or another primitive), and for a global the script never sets, such as an element's id. A call named here only reads, as the built-in ones do:
 - `Math.*`, `String.fromCharCode`, `parseInt` and the like read nothing;
 - methods named `create...`, `getUniformLocation`, `getAttribLocation`, `getBindGroupLayout`, `getPreferredCanvasFormat`, `getContext` and `now` only read.
 
