@@ -348,6 +348,7 @@ pub fn prepare(project: &Project, o: &Options) -> Result<Prepared> {
             pure_calls: project.js_pure_calls.clone(),
             literal_spellings: project.literal_spellings,
             webgl2: project.api == Api::WebGl2,
+            html_names: src.html_names.clone(),
         };
         src.find_script_sites(opts)?;
     }

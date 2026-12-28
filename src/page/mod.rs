@@ -237,14 +237,16 @@ pub fn handler_names(html: &str) -> Vec<String> {
         };
         let value = &html[start..end];
         let mut word = String::new();
+        let mut property = false;
         for c in value.chars().chain(std::iter::once(' ')) {
             if c.is_ascii_alphanumeric() || c == '_' || c == '$' {
                 word.push(c);
             } else {
-                if word.chars().next().is_some_and(|c| !c.is_ascii_digit()) && !value[..].contains(&format!(".{word}")) {
+                if word.chars().next().is_some_and(|c| !c.is_ascii_digit()) && !property {
                     out.push(word.clone());
                 }
                 word.clear();
+                property = c == '.';
             }
         }
         i = end;
@@ -618,6 +620,12 @@ mod tests {
     use super::{resolve_blocks, shader_define, sniffs_as_html};
 
     /// A uniform's new name may be another one's old name: each is renamed once.
+    #[test]
+    fn handlers_name_variables() {
+        assert_eq!(super::handler_names("<a onclick=\"c.a=a;go(b.d)\">"), ["a", "b", "c", "go"]);
+        assert_eq!(super::handler_names("<a onclick=c.a=1><b title='onclick'>"), ["c"]);
+    }
+
     #[test]
     fn uniforms_are_renamed_at_once() {
         let to = |names: &[(&str, &str)]| names.iter().map(|&(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();

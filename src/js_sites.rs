@@ -61,6 +61,8 @@ pub struct SiteOptions {
     pub literal_spellings: bool,
     /// the context is WebGL 2's, which has more usages of a buffer
     pub webgl2: bool,
+    /// the variables that the markup's event handlers name
+    pub html_names: Vec<String>,
 }
 
 /// A site: its members' byte ranges in the script (in source order), separated there by what
@@ -145,7 +147,7 @@ pub fn find(js: &str, opts: &SiteOptions) -> Result<Vec<Site>> {
         context,
         found: HashSet::new(),
         hidden: HashSet::new(),
-        window: Window::default(),
+        window: Window { handlers: opts.html_names.iter().cloned().collect(), ..Window::default() },
         lists_keys: false,
         reads_run: false,
         with: 0,
@@ -228,8 +230,14 @@ struct Window {
     names: HashSet<String>,
     /// the globals the script sets
     set: HashSet<String>,
-    /// everything is on the heap (`eval`, `Function`)
+    /// the names that event handlers written as markup have, which `let` and `const` don't hide
+    handlers: HashSet<String>,
+    /// everything is on the heap (`eval`, `Function`, other code in a string)
     all: bool,
+    /// the properties the script sets of any object, which may be `Math`, and whether it gives `Math`
+    /// others that aren't known
+    properties: HashSet<String>,
+    any_property: bool,
 }
 
 /// The names of the global object.
@@ -302,11 +310,11 @@ impl Cx<'_> {
             Key::Global(n) => n.as_str(),
             // a `var` outside functions is a property of `window`; `let` and `const` aren't
             Key::Sym(s) if self.scoping.symbol_scope_id(*s) != self.scoping.root_scope_id() => return false,
-            Key::Sym(s) if self.scoping.symbol_flags(*s).is_block_scoped() => return false,
+            Key::Sym(s) if self.scoping.symbol_flags(*s).is_block_scoped() => return w.handlers.contains(self.scoping.symbol_name(*s)),
             Key::Sym(s) => self.scoping.symbol_name(*s),
         };
         // (an event's handler is called by the call that sends the event)
-        w.vars || name.starts_with("on") || name == "location" || w.names.contains(name)
+        w.vars || name.starts_with("on") || name == "location" || w.names.contains(name) || w.handlers.contains(name)
     }
 
     fn text(&self, span: Span) -> &str {
@@ -328,7 +336,7 @@ impl Cx<'_> {
                     && (o.name == "Math" || (o.name == "String" && prop == "fromCharCode"))
                 {
                     // (the script's own `Math.random` may count its calls)
-                    let own = self.js.contains(&format!("{}.{prop}=", o.name));
+                    let own = self.window.any_property || self.window.properties.contains(prop);
                     return (own, own);
                 }
                 let reads = prop.starts_with("create")
@@ -778,6 +786,18 @@ impl Captures<'_, '_> {
         }
     }
 
+    /// `Math`, or `String`, whose functions `Cx::call` knows.
+    fn is_built_in(&self, e: &Expression) -> bool {
+        matches!(e.without_parentheses(), Expression::Identifier(id) if matches!(id.name.as_str(), "Math" | "String") && self.cx.is_global(id))
+    }
+
+    /// The names in the event handlers of markup the script writes.
+    fn markup(&mut self, text: &str) {
+        if text.contains('<') {
+            self.window.handlers.extend(crate::page::handler_names(text));
+        }
+    }
+
     /// A property that is set or made: one that runs when an object is read or converted.
     fn made(&mut self, name: &str) {
         self.reads_run |= matches!(name, "toString" | "valueOf" | "join");
@@ -857,10 +877,41 @@ impl<'a> Visit<'a> for Captures<'_, '_> {
     }
 
     fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
-        if let AssignmentTarget::StaticMemberExpression(m) = &it.left {
-            self.made(m.property.name.as_str());
+        match &it.left {
+            AssignmentTarget::StaticMemberExpression(m) => {
+                self.made(m.property.name.as_str());
+                self.window.properties.insert(m.property.name.to_string());
+            }
+            AssignmentTarget::ComputedMemberExpression(m) => self.window.any_property |= self.is_built_in(&m.object),
+            _ => {}
         }
         walk::walk_assignment_expression(self, it);
+    }
+    fn visit_string_literal(&mut self, it: &StringLiteral<'a>) {
+        self.markup(it.value.as_str().unwrap_or(self.cx.text(it.span)));
+    }
+    fn visit_template_literal(&mut self, it: &TemplateLiteral<'a>) {
+        self.markup(self.cx.text(it.span));
+        walk::walk_template_literal(self, it);
+    }
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        let name = match it.callee.without_parentheses() {
+            Expression::Identifier(id) => id.name.as_str(),
+            Expression::StaticMemberExpression(m) => m.property.name.as_str(),
+            _ => "",
+        };
+        let first = it.arguments.first().and_then(|a| a.as_expression()).map(|e| e.without_parentheses());
+        // code in a string
+        self.window.all |= match first {
+            Some(Expression::StringLiteral(s)) if name == "setAttribute" => self.cx.text(s.span)[1..].starts_with("on"),
+            Some(Expression::StringLiteral(_) | Expression::TemplateLiteral(_) | Expression::BinaryExpression(_)) => {
+                matches!(name, "setTimeout" | "setInterval")
+            }
+            _ => false,
+        };
+        // (`Object.assign(Math,..)`)
+        self.window.any_property |= it.arguments.iter().filter_map(|a| a.as_expression()).any(|e| self.is_built_in(e));
+        walk::walk_call_expression(self, it);
     }
     fn visit_object_property(&mut self, it: &ObjectProperty<'a>) {
         self.key_made(&it.key);
@@ -1509,6 +1560,7 @@ mod tests {
             pure_calls: Vec::new(),
             literal_spellings: true,
             webgl2: false,
+            html_names: Vec::new(),
         }
     }
 
@@ -1725,6 +1777,45 @@ mod tests {
         })
         .collect();
         assert!(moved.is_empty(), "{moved:#?}");
+    }
+
+    #[test]
+    fn what_code_in_strings_and_markup_reaches_keeps_its_place() {
+        let runs = |js: &str, name: &str| {
+            let opts = SiteOptions { kinds: vec![SiteKind::Statements], html_names: vec![name.to_string()], ..all() };
+            find(js, &opts).unwrap().len()
+        };
+        let moved: Vec<(&str, &str)> = [
+            // the markup's handler, which `click` runs, reads or sets the variable
+            ("a=1;c.click()", "a"),
+            ("var a=1;c.click()", "a"),
+            ("let a=1;if(q);a=2;c.click()", "a"),
+            // or gives it an array
+            ("a=1;if(q);o[0]=1;b=a*2", "a"),
+            ("let a=1;if(q);o[0]=1;b=a*2", "a"),
+            ("f=()=>1;a=f();if(q);o[0]=1;b=a*2", "f"),
+            // a handler the script writes, and other code in a string
+            ("d.innerHTML=`<a id=c onclick='b=a'>`;if(q);a=1;c.click()", ""),
+            ("d.innerHTML='<a id=c onclick=a=[]>';a=1;if(q);o[0]=1;b=a*2", ""),
+            ("setTimeout(`a=[]`);a=1;if(q);o[0]=1;b=a*2", ""),
+            ("setInterval('a='+x,9);a=1;if(q);o[0]=1;b=a*2", ""),
+            ("c.setAttribute('onclick','b=a');if(q);a=1;c.click()", ""),
+            ("window.setTimeout('a=[]');a=1;if(q);o[0]=1;b=a*2", ""),
+            // the script's own functions among Math's, set by other ways than `Math.f=`
+            ("M=Math;M.f=x=>n++;if(q);a=Math.f();b=Math.f()", ""),
+            ("Math['f']=x=>n++;if(q);a=Math.f();b=Math.f()", ""),
+            ("Math.f = x=>n++;if(q);a=Math.f();b=Math.f()", ""),
+            ("Object.assign(Math,{f(){return n++}});if(q);a=Math.f();b=Math.f()", ""),
+        ]
+        .into_iter()
+        .filter(|(js, name)| runs(js, name) > 0)
+        .collect();
+        assert!(moved.is_empty(), "{moved:#?}");
+        // nothing else than those names stays
+        for js in ["a=1;b=2", "setTimeout(f,9);if(q);a=1;if(q);o[0]=1;b=a*2", "M=Math;a=M.sin(1);if(q);a=Math.sin(c);b=Math.cos(c)"] {
+            assert_eq!(runs(js, "z"), 1, "{js}");
+        }
+        assert_eq!(runs("function f(){let a=1,b=2}", "a"), 1);
     }
 
     #[test]
