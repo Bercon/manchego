@@ -3,6 +3,8 @@
 //! command line (main.rs) writes them.
 
 mod output;
+#[cfg(test)]
+mod parts_tests;
 mod search;
 
 use output::finish_build;

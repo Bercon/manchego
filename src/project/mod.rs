@@ -51,9 +51,9 @@ pub struct Part {
 pub struct Project {
     pub api: Api,
     pub html: PathBuf,
-    /// the script part: its name (`CODE_<NAME>` in the page marks where it goes) and file
-    pub js_part: String,
-    pub js: PathBuf,
+    /// the script parts, in the page's order: each one's name (`CODE_<NAME>` in the page marks where it goes)
+    /// and file
+    pub js: Vec<(String, PathBuf)>,
     /// manchego.yaml itself (None: made from a Config in memory)
     pub config: Option<PathBuf>,
     /// parameters.yaml
@@ -170,11 +170,16 @@ impl Project {
         let Values { constants, constant_files, shader_tokens, js_tokens } = Values::load(parameters.as_deref(), root, api)?;
         let parts = shader_parts(&cfg.shaders, root)?;
         let (src, opt) = (&cfg.source, &cfg.opt);
-        let [(js_part, js_file)] = &cfg.js.0[..] else {
-            return Err("js: one script part (part name: its file); its file takes others with /*@INCLUDE \"file\"*/".into());
-        };
-        if !part_name(js_part) {
-            return Err(format!("js.{js_part}: part names are lowercase letters, digits and _"));
+        if cfg.js.0.is_empty() {
+            return Err("js: no script part (part name: its file)".into());
+        }
+        for (name, file) in &cfg.js.0 {
+            if !part_name(name) {
+                return Err(format!("js.{name}: part names are lowercase letters, digits and _"));
+            }
+            if file.is_empty() {
+                return Err(format!("js.{name}: no file"));
+            }
         }
         if !src.substituted_letters.chars().all(|c| c.is_ascii_alphabetic()) {
             return Err(format!("source.substituted_letters '{}': letters", src.substituted_letters));
@@ -227,12 +232,11 @@ impl Project {
         }
         cfg.export.check()?;
         cfg.brotli.check()?;
-        let (js_part, js) = (js_part.clone(), root.join(js_file));
+        let js = cfg.js.0.iter().map(|(name, file)| (name.clone(), root.join(file))).collect();
         let (src, opt) = (cfg.source, cfg.opt);
         Ok(Project {
             api,
             html: root.join(&cfg.html),
-            js_part,
             js,
             config: None,
             parameters,

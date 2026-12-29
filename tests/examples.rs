@@ -283,7 +283,7 @@ fn minimal_annotated_search() {
         path
     };
     let mut project = Project::load(&ex.join("manchego.yaml")).unwrap();
-    project.js = edit(
+    project.js[0].1 = edit(
         "intro.js",
         &[
             ("c.width = P_W;\nc.height = P_H;", "/*@REORDER*/c.width = P_W; /*@AND*/c.height = P_H; /*@END_REORDER*/"),

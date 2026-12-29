@@ -6,7 +6,7 @@ use super::layers::{heat_layers, trace_layers};
 use super::links::{parameter_links, region_links};
 use super::{Lang, Layer, LayerData, Link, NameSpan, Report};
 use crate::glsl::parse::Result;
-use crate::page::{PageSources, readable_script};
+use crate::page::{PageSources, readable_scripts};
 
 /// What the build knows about the page it made.
 pub struct Intro<'a> {
@@ -83,6 +83,13 @@ pub fn shader_spans(page: &str, code: &[String], make: impl Fn(&[String]) -> Res
     Ok(Some(spans))
 }
 
+/// Per script element of the page, the script part it holds (the first for one that holds none).
+fn script_parts(src: &PageSources) -> Vec<usize> {
+    let regions = super::lex::lex_page(&src.html, &[]).1;
+    let part = |code: &str| src.js_markers.iter().position(|m| code.trim() == m).unwrap_or(0);
+    regions.iter().filter(|r| r.lang == Lang::Js).map(|r| part(&src.html[r.start..r.end])).collect()
+}
+
 /// The names of region `r`'s tokens that `readable` (in `lang`) writes otherwise.
 fn region_names(report: &Report, r: usize, readable: &str, lang: Lang) -> Option<Vec<NameSpan>> {
     let (mine, page) = region_tokens(report, r);
@@ -124,11 +131,22 @@ pub fn intro_report(i: &Intro) -> Result<Report> {
         }
     }
     let scripts: Vec<usize> = (0..report.regions.len()).filter(|&r| report.regions[r].lang == Lang::Js).collect();
-    let script = readable_script(i.src, i.choices);
-    match &script {
-        Ok(js) => {
+    let readable_js = readable_scripts(i.src, i.choices);
+    // the script part in each script element
+    let parts = script_parts(i.src);
+    if i.src.js_markers.len() > 1 {
+        for (&r, &part) in scripts.iter().zip(&parts) {
+            report.regions[r].label = format!("{} script", i.src.js_markers[part].trim_start_matches("CODE_").to_lowercase());
+        }
+    }
+    let script = |r: usize| {
+        let part = scripts.iter().position(|&s| s == r).and_then(|n| parts.get(n)).map_or(0, |&p| p);
+        readable_js.as_ref().ok().and_then(|js| js.get(part)).map(String::as_str)
+    };
+    match &readable_js {
+        Ok(_) => {
             for &r in &scripts {
-                match region_names(&report, r, js, Lang::Js) {
+                match script(r).and_then(|js| region_names(&report, r, js, Lang::Js)) {
                     Some(v) => names.extend(v),
                     None => report.notes.push("The script's names couldn't be paired with its source's.".into()),
                 }
@@ -173,7 +191,7 @@ pub fn intro_report(i: &Intro) -> Result<Report> {
             .map(|n| spans.as_ref().unwrap()[n].2);
         let readable = match (region.lang, part) {
             (Lang::Glsl | Lang::Wgsl, Some(k)) => Some((i.readable.map_or(i.code[k].as_str(), |rd| rd[k].as_str()), i.shader_lang)),
-            (Lang::Js, _) => script.as_deref().ok().map(|s| (s, Lang::Js)),
+            (Lang::Js, _) => script(r).map(|s| (s, Lang::Js)),
             _ => None,
         };
         if region.lang == Lang::Js && readable.is_none() {

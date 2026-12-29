@@ -13,14 +13,14 @@ budget: 4096
 # report.html links a value in the page to its entry there.
 #parameters: "src/parameters.yaml"
 
-# Required. The page: the intro's entry point. CODE_<PART> marks where the script part goes
+# Required. The page: the intro's entry point. CODE_<PART> marks where a script part goes
 # (<script>CODE_MAIN</script>).
 html: "src/intro.html"
 
-# Required. The script, as part name: its file (one part for now). CODE_<PART> (CODE_SCENE) in
-# the script marks where each shader part goes, inside a template literal. A $name inside a
-# template literal names a shader declaration and is renamed with it. /*@INCLUDE "file"*/ is
-# replaced with that file's text, as in a shader.
+# Required. The script, as part name: its file; several only for several <script> elements, in the
+# page's order. CODE_<PART> (CODE_SCENE) in the script marks where each shader part goes, inside a
+# template literal. A $name inside a template literal names a shader declaration and is renamed with
+# it. /*@INCLUDE "file"*/ is replaced with that file's text, as in a shader.
 js:
     main: "src/intro.js"
 

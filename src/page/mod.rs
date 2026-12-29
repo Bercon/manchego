@@ -121,6 +121,87 @@ pub fn js_number(x: f64) -> String {
     text.strip_prefix("0.").map_or(text.clone(), |t| format!(".{t}"))
 }
 
+/// Between two script parts: they go through the minifier and the searches as one script, with a marker
+/// there that nothing moves or joins across (annotations::to_debugger, js_sites, js_live).
+pub const PART: &str = "/*@P@*/";
+
+/// The script parts' texts as one script.
+pub fn join_parts(parts: &[String]) -> String {
+    // (a part may end without a semicolon)
+    parts.join(&format!("\n;{PART}\n"))
+}
+
+/// The script's parts, each without the empty statements around the marker.
+fn split_parts(js: &str) -> Vec<String> {
+    let parts: Vec<&str> = js.split(PART).collect();
+    let last = parts.len() - 1;
+    let trimmed = parts.iter().enumerate().map(|(k, part)| {
+        let mut text = *part;
+        if k > 0 {
+            text = text.trim_start();
+            text = text.strip_prefix(';').unwrap_or(text);
+        }
+        // the `;` before the marker, unless it is a loop's empty body
+        match text.trim_end().strip_suffix(';') {
+            Some(short) if k < last && crate::js::check_parses(short).is_ok() => short,
+            _ => text,
+        }
+    });
+    trimmed.map(str::to_string).collect()
+}
+
+/// Where the page takes each of several script parts: `<script>CODE_<PART></script>`, in the parts' order.
+fn part_places(html: &str, markers: &[String]) -> Result<Vec<std::ops::Range<usize>>> {
+    let mut places: Vec<std::ops::Range<usize>> = Vec::new();
+    for marker in markers {
+        let mut found = html.match_indices("<script>").filter_map(|(at, tag)| {
+            let start = at + tag.len();
+            let end = html[start..].find("</script>").map_or(html.len(), |n| start + n);
+            (html[start..end].trim() == marker).then_some(start..end)
+        });
+        let place = match (found.next(), found.next()) {
+            (Some(place), None) => place,
+            (None, _) => {
+                return Err(format!(
+                    "js: no <script>{marker}</script> in the page (each of several script parts has an element of its own)"
+                ));
+            }
+            _ => return Err(format!("js: <script>{marker}</script> twice in the page")),
+        };
+        if places.last().is_some_and(|before| before.start > place.start) {
+            return Err(format!("js: {marker} comes earlier in the page than the part before it: list the parts in the page's order"));
+        }
+        places.push(place);
+    }
+    Ok(places)
+}
+
+/// What several script parts need to be one script to the minifier and the searches, and elements of their own
+/// in the page.
+pub fn check_parts(src: &PageSources) -> Result<()> {
+    if src.js_markers.len() < 2 {
+        return Ok(());
+    }
+    part_places(&src.html, &src.js_markers)?;
+    let js = expand_alias_marker(&script_text(src, false)?, &src.context, &src.aliases.loop_var, false, false)?;
+    let js = crate::annotations::to_alt_calls(&js)?;
+    let parts: Vec<&str> = js.split(PART).collect();
+    if parts.len() != src.js_markers.len() {
+        return Err("js: a /*@DEBUG*/ or /*@DROP*/ block goes from one script part into another".into());
+    }
+    let mut names: Vec<(String, &String)> = Vec::new();
+    for (part, marker) in parts.iter().zip(&src.js_markers) {
+        for name in crate::js::declared_functions(part).map_err(|e| format!("{marker}: {e}"))? {
+            // (in one script the last one would be there from the start)
+            if let Some((_, other)) = names.iter().find(|(n, m)| *n == name && *m != marker) {
+                return Err(format!("js: function {name} is declared in {other} and in {marker}: give one of them another name"));
+            }
+            names.push((name, marker));
+        }
+    }
+    Ok(())
+}
+
 /// The text with its one `token` replaced.
 fn replace_token(text: &str, token: &str, value: &str) -> Result<String> {
     let n = text.matches(token).count();
@@ -140,8 +221,8 @@ pub struct PageSources {
     pub tokens: Vec<(String, String)>,
     pub context: String,
     pub markers: Vec<String>,
-    /// `CODE_<NAME>` of the script part: where the page takes the script
-    pub js_marker: String,
+    /// `CODE_<NAME>` of each script part: where the page takes it. js has the parts joined (join_parts)
+    pub js_markers: Vec<String>,
     /// minify the script with Oxc (js.rs) after its DEBUG and DROP blocks are resolved
     pub minify: bool,
     /// which WebGL methods get aliases, and how (the script's CODE_WEBGL_ALIASES)
@@ -425,8 +506,8 @@ fn code_script(src: &PageSources, mut js: String, mangle: bool) -> Result<(Strin
 
 /// The release script as the report reads it, for pairing its names with the page's: no alias
 /// loop and no renamed methods, minified (if it is) without renaming, tokens filled in, stripped,
-/// with the annotation groups as chosen. The shader markers stay.
-pub fn readable_script(src: &PageSources, choices: &[Vec<usize>]) -> Result<String> {
+/// with the annotation groups as chosen. The shader markers stay. One text per script part.
+pub fn readable_scripts(src: &PageSources, choices: &[Vec<usize>]) -> Result<Vec<String>> {
     let mut js = script_text(src, false)?;
     js = expand_alias_marker(&js, &src.context, &src.aliases.loop_var, false, false)?;
     js = code_script(src, js, false)?.0;
@@ -435,8 +516,11 @@ pub fn readable_script(src: &PageSources, choices: &[Vec<usize>]) -> Result<Stri
     for (key, value) in &src.tokens {
         js = js.replace(key.as_str(), value);
     }
-    let js = strip(&js)?;
-    src.annotations.resolve(&js, choices).or_else(|_| src.annotations.resolve(&js, &src.annotations.identity()))
+    let resolved = |js: &String| {
+        let js = strip(js)?;
+        src.annotations.resolve(&js, choices).or_else(|_| src.annotations.resolve(&js, &src.annotations.identity()))
+    };
+    split_parts(&js).iter().map(resolved).collect()
 }
 
 /// The release script's variables with these aliases (the name search's).
@@ -472,7 +556,7 @@ pub fn reserve_loop_keys(
     std::sync::Arc::new(n)
 }
 
-/// build_page: (the script before stripping, the finished one-line page). code: the shader code
+/// build_page: (the script parts before stripping, the finished one-line page). code: the shader code
 /// per part (common, then the programs); uniforms: (original, new) names.
 pub fn build_page(
     src: &PageSources,
@@ -481,7 +565,7 @@ pub fn build_page(
     aliases: &Aliases,
     names: JsNames,
     uniforms: &[(String, String)],
-) -> Result<(String, String)> {
+) -> Result<(Vec<String>, String)> {
     build_page_with(src, code, debug, aliases, names, uniforms, Some(&src.annotations.identity()))
 }
 
@@ -495,42 +579,62 @@ pub fn build_page_with(
     names: JsNames,
     uniforms: &[(String, String)],
     choices: Option<&[Vec<usize>]>,
-) -> Result<(String, String)> {
+) -> Result<(Vec<String>, String)> {
     let (mut js, context) = release_script_context(src, debug, aliases)?;
     match names {
         JsNames::AsWritten => {}
         JsNames::Holes => js = src.names_of(&js, &context)?.template.clone(),
         JsNames::Given(n) => js = src.names_of(&js, &context)?.fill(n),
     }
-    js = crate::annotations::from_alt_calls(&js)?;
-    // A uniform the script never names (a sampler left on texture unit 0) can't depend on its
-    // name, so it is renamed like any other
-    js = rename_uniforms(&js, uniforms);
-    for (key, value) in &src.tokens {
-        js = js.replace(key.as_str(), value);
-    }
-    if let Some(t) = find_word_token(&js) {
-        return Err(format!("Unreplaced tokens in the script: {t}"));
+    let mut scripts = split_parts(&js);
+    for js in &mut scripts {
+        *js = crate::annotations::from_alt_calls(js)?;
+        // A uniform the script never names (a sampler left on texture unit 0) can't depend on its
+        // name, so it is renamed like any other
+        *js = rename_uniforms(js, uniforms);
+        for (key, value) in &src.tokens {
+            *js = js.replace(key.as_str(), value);
+        }
+        if let Some(t) = find_word_token(js) {
+            return Err(format!("Unreplaced tokens in the script: {t}"));
+        }
     }
     // GLSL ES 3.00 wants `#version 300 es` first: in front of common when the script has it
     // (it goes in front of every shader), else in front of each shader
     let version = src.api.version_line();
-    let common_marker = src.markers.first().filter(|m| js.contains(m.as_str()));
+    let holds = |scripts: &[String], marker: &str| scripts.iter().position(|js| js.contains(marker));
+    let common = src.markers.first().is_some_and(|m| holds(&scripts, m).is_some());
     for (k, (marker, part)) in src.markers.iter().zip(code).enumerate() {
         // a part may be left out of the script when it is empty (no music shader)
-        if js.contains(marker) || !part.is_empty() {
-            let first = !version.is_empty() && js.contains(marker) && (k == 0 || common_marker.is_none());
+        let at = holds(&scripts, marker);
+        if at.is_some() || !part.is_empty() {
+            let first = !version.is_empty() && at.is_some() && (k == 0 || !common);
             let text = if first { format!("{version}{part}") } else { part.clone() };
-            js = replace_token(&js, marker, &text)?;
+            let at = at.unwrap_or(0);
+            if holds(&scripts[at + 1..], marker).is_some() {
+                return Err(format!("'{marker}' is in two script parts"));
+            }
+            scripts[at] = replace_token(&scripts[at], marker, &text)?;
         }
     }
-    let page = replace_token(&src.html, &src.js_marker, &js)?;
+    let page = match &src.js_markers[..] {
+        [marker] => replace_token(&src.html, marker, &scripts[0])?,
+        markers => {
+            let mut page = src.html.clone();
+            for (place, js) in part_places(&src.html, markers)?.into_iter().zip(&scripts).rev() {
+                page.replace_range(place, js);
+            }
+            page
+        }
+    };
     let mut page = strip_page(page.trim(), src.html_minify)?;
     if let Some(c) = choices {
         page = src.annotations.resolve(&page, c)?;
-        js = src.annotations.resolve(&js, c)?;
+        for js in &mut scripts {
+            *js = src.annotations.resolve(js, c)?;
+        }
     }
-    Ok((js, page))
+    Ok((scripts, page))
 }
 
 /// A template literal's text that names a uniform or a uniform block, with the new names: `u`, or the
@@ -681,6 +785,30 @@ mod tests {
         );
         assert_eq!(super::rename_uniforms("`B.pos`", &to(&[("B", "B"), (".pos", ".pos")])), "`B.pos`");
         assert_eq!(super::rename_uniforms("`r``e``$e$r`[i]", &to(&[("e", "r"), ("r", "e"), ("$e", "r"), ("$r", "e")])), "`e``r``re`[i]");
+    }
+
+    /// The minifier keeps the parts apart with every option set, and gives a variable one name in all of them.
+    #[test]
+    fn parts_through_the_minifier() {
+        let parts = [
+            "var count = f(); const N = 2; let next = f(count)",
+            "for (;next--;);",
+            "g(next, N); let last = 1, other = f()",
+            "h(last, other); function t() { return count }; x.y = t",
+        ];
+        let js = super::join_parts(&parts.map(String::from));
+        for variant in 0..crate::js::VARIANTS.len() {
+            let (marked, ids) = crate::annotations::to_debugger(&js).unwrap();
+            let min = crate::js::minify(&marked, "", &[], variant).unwrap().0;
+            let min = super::split_parts(&crate::annotations::from_debugger(&min, &ids).unwrap());
+            assert_eq!(min.len(), 4, "{min:?}");
+            min.iter().for_each(|p| crate::js::check_parses(p).unwrap());
+            // the loop's empty body stays
+            assert!(min[1].starts_with("for(;") && min[1].ends_with(");"), "{min:?}");
+            let next = min[1].trim_start_matches("for(;").trim_end_matches("--;);");
+            assert!(min[2].contains(&format!("({next},2)")) && min[0].contains(&format!("{next}=f(")), "{min:?}");
+            assert!(!min[0].ends_with(';') && !min[2].ends_with(';'), "{min:?}");
+        }
     }
 
     #[test]

@@ -73,26 +73,30 @@ impl Project {
         };
         let html = annotations.mark(&block(&self.html, false)?.0, false, &self.html.display().to_string())?;
         let html_names = crate::page::handler_names(&html);
-        let (js, pins) = block(&self.js, true)?;
         let mut js_kept: Vec<String> = Vec::new();
         let mut js_named: Vec<(String, String)> = Vec::new();
-        for p in pins {
-            match p.to {
-                None => js_kept.push(p.name),
-                Some(to) => {
-                    if let Some((_, other)) = js_named.iter().find(|(f, t)| *f == p.name && *t != to) {
-                        return Err(format!("{}: '{}' is named both '{other}' and '{to}'", self.js.display(), p.name));
+        let mut scripts = Vec::new();
+        for (_, file) in &self.js {
+            let (js, pins) = block(file, true)?;
+            for p in pins {
+                match p.to {
+                    None => js_kept.push(p.name),
+                    Some(to) => {
+                        if let Some((_, other)) = js_named.iter().find(|(f, t)| *f == p.name && *t != to) {
+                            return Err(format!("{}: '{}' is named both '{other}' and '{to}'", file.display(), p.name));
+                        }
+                        js_kept.push(to.clone());
+                        js_named.push((p.name, to));
                     }
-                    js_kept.push(to.clone());
-                    js_named.push((p.name, to));
                 }
             }
+            scripts.push(annotations.mark(&js, true, &file.display().to_string())?);
         }
         js_kept.sort();
         js_kept.dedup();
         js_named.sort();
         js_named.dedup();
-        let js = annotations.mark(&js, true, &self.js.display().to_string())?;
+        let js = crate::page::join_parts(&scripts);
         // every token must be somewhere: in the script or a shader part (the markup gets none)
         let mut texts = vec![js.clone()];
         texts.extend(self.shader_texts()?);
@@ -105,7 +109,7 @@ impl Project {
             tokens: self.js_tokens.clone(),
             context: self.webgl_context.clone(),
             markers: self.parts.iter().map(|p| format!("CODE_{}", p.name.to_uppercase())).collect(),
-            js_marker: format!("CODE_{}", self.js_part.to_uppercase()),
+            js_markers: self.js.iter().map(|(name, _)| format!("CODE_{}", name.to_uppercase())).collect(),
             minify: self.js_minify,
             aliases: self.aliases.clone(),
             api: self.api,
@@ -119,6 +123,7 @@ impl Project {
             js_variant: 0,
             auto_base: 0,
         };
+        crate::page::check_parts(&src)?;
         // names: entries the script has a variable for name it too
         if !self.names.is_empty() {
             let vars = crate::page::script_variables(&src)?;
@@ -146,11 +151,12 @@ impl Project {
 
     /// The shader names the script refers to as `$name` inside its template literals.
     pub fn script_names(&self) -> Result<Vec<String>> {
-        Ok(dollar_names(&include_file(&self.js, false, &mut Vec::new(), &mut Vec::new())?))
+        let read = |(_, file): &(String, PathBuf)| include_file(file, false, &mut Vec::new(), &mut Vec::new());
+        Ok(dollar_names(&self.js.iter().map(read).collect::<Result<Vec<String>>>()?.join("\n")))
     }
 
     /// Every file the build reads, each once, with what it is to the build: manchego.yaml,
-    /// parameters.yaml, the markup, the script, the shader parts' files and the files they
+    /// parameters.yaml, the markup, the script parts, the shader parts' files and the files they
     /// include, the files constants read. What a rebuild needs besides the packer.
     pub fn files(&self) -> Result<Vec<(PathBuf, String)>> {
         let mut list: Vec<(PathBuf, String)> = Vec::new();
@@ -158,7 +164,9 @@ impl Project {
         list.extend(self.parameters.iter().map(|p| (p.clone(), "parameters".to_string())));
         list.push((self.html.clone(), "page markup".into()));
         let mut read = Vec::new();
-        include_file(&self.js, false, &mut read, &mut Vec::new())?;
+        for (_, file) in &self.js {
+            include_file(file, false, &mut read, &mut Vec::new())?;
+        }
         list.extend(read.into_iter().map(|f| (f, "script".to_string())));
         for part in &self.parts {
             let mut read = Vec::new();

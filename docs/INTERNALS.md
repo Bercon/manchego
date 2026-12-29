@@ -12,7 +12,7 @@ The build step by step, what it writes, the report, the code and the tests.
 
 ### 1. Sources
 
-The project file (`manchego.yaml`, [SETTINGS.md](SETTINGS.md)) names the page, the script and the shader parts. Each shader part is assembled from its files: `/*@DEBUG*/` and `/*@DROP*/` blocks are dropped and the tokens of `parameters.yaml` are filled in.
+The project file (`manchego.yaml`, [SETTINGS.md](SETTINGS.md)) names the page, the script (one part, or several) and the shader parts. Each shader part is assembled from its files: `/*@DEBUG*/` and `/*@DROP*/` blocks are dropped and the tokens of `parameters.yaml` are filled in.
 
 ### 2. One program
 
@@ -116,6 +116,7 @@ With `search.cost: brotli` each candidate is compressed with Brotli quality 11, 
 `src/page/` and `src/js.rs`:
 
 - **The script.** Its `DEBUG` and `DROP` blocks are resolved. With `opt.js.minify: true` Oxc then compresses it and renames its variables, top level included, and `gl.CONSTANT` (WebGPU: `GPUBufferUsage.STORAGE` and the other flag constants) becomes its number. Without it the script is kept as written, except that a WebGPU script's flag constants still become numbers. Either way the top-level `var`, `let` and `const` then lose their keyword (`opt.js.drop_top_level_vars`, a function's locals keep theirs).
+- **Several script parts** ([SETTINGS.md](SETTINGS.md#several-script-parts)) are joined with a marker between them (`page::PART`), a `debugger` statement while Oxc has the script. Oxc doesn't join or move statements across it, no run of statements or declarations goes over it, and for the liveness of variables it is a place where any waiting callback may run. Once the names are given, the script is cut there and each part goes in its element.
 - **The shaders.** The minified ones go in place of their markers, and comments and whitespace are stripped (a token-level stripper that leaves template literals alone).
 - **WebGL aliases.** The context's methods get short aliases (not for WebGPU) with TeapotTracer's trick, `for(j in g)g[j[A]+j[B]]=g[j]`, written where the script has `CODE_WEBGL_ALIASES` ([how the letters are chosen](WRITING_INTROS.md#webgl-aliases)).
 
@@ -143,7 +144,7 @@ In the project's `output.dir` (`--clean` empties it first, and refuses when it h
 | `data/heat.md`, `lines.tsv`, `names.tsv` | the report's heat map and source map as text, for grep or for an AI asked what takes the space: `heat.md` has the totals, the packed bytes per region and per source file (with what comes from no source line and the stream's own headers and codes, so they add up to the packed page), and the 50 costliest source lines and names; `lines.tsv` every source line with its bytes (file, line, bytes, its two parts: in literals and copied, or with PPMd missed and guessed; the page bytes, the text); `names.tsv` the page's tokens grouped by text and original name, costliest first (uses, stream bytes, bits per use, the share Brotli codes as literals, the file:lines they come from) |
 | `data/debug.html` | the page with the script's `/*@DEBUG*/` blocks kept |
 | `data/ref_debug.html` | the debug page with the shaders only parsed and printed (no passes): a reference for checking that the passes keep every pixel |
-| `data/<part>.glsl` … | per shader part the assembled source (`<part>.glsl`), the final code readable with original names in comments (`<part>.pretty.glsl`) and as in the page (`<part>.min.glsl`); `.wgsl` for WebGPU; the templated script |
+| `data/<part>.glsl` … | per shader part the assembled source (`<part>.glsl`), the final code readable with original names in comments (`<part>.pretty.glsl`) and as in the page (`<part>.min.glsl`); `.wgsl` for WebGPU; the templated script (of several script parts, each as `<part>.js`) |
 | `data/search.svg` | the size over the search's steps (searched builds) |
 | `data/history.csv` | with `--debug history`: the search's best and current cost over steps and seconds |
 | `data/build.log` | what the build found and decided: passes, walks, sizes, files ([`--verbose`](SETTINGS.md#--quiet-and---verbose) prints it) |
@@ -194,7 +195,7 @@ A cheap line may have paid for others: the first use of a text is spelled out, a
 
 ### The source's names
 
-The names come from aligning each region's tokens with a print of the same code that keeps the source's names: the shaders printed with their names restored, and the script as the build makes it but minified without renaming (Oxc's mangler off), without the alias loop and with the methods' full names. Where the two print the same tokens they are zipped, otherwise a weighted longest common subsequence pairs them. The shader parts are found in the page by building it once more with a marker character around each part's code.
+The names come from aligning each region's tokens with a print of the same code that keeps the source's names: the shaders printed with their names restored, and the script as the build makes it but minified without renaming (Oxc's mangler off), without the alias loop and with the methods' full names (each script part with its own element). Where the two print the same tokens they are zipped, otherwise a weighted longest common subsequence pairs them. The shader parts are found in the page by building it once more with a marker character around each part's code.
 
 ### The project in the report
 
@@ -274,7 +275,7 @@ Dependencies: `brotli` (rust-brotli), `num-bigint` / `num-traits` / `num-integer
 - **The passes** (`src/glsl/pass_tests.rs`): `dce`, `simplify`, `inline`, `reuse` and the greedy passes' rewrites one rule at a time, as tables of statements and result. `PROBE_IN=cases.txt PROBE_PASSES=dce,simplify cargo test --lib probe_cases -- --nocapture` prints rows for new cases (`parse_tests::probe` and `wgsl::tests::probe` do the same for the parsers); check each before adding it.
 - **The program** (`tests/cli.rs`): the command line run on copies of `minimal`: what it refuses, the files each kind of build writes and takes away, `--clean`, checkpoints and `--resume`.
 - **The export** (`src/export/mod.rs`): its checks, its server and the frames it writes, against a DevTools that isn't a browser.
-- **In a browser** (`src/export/browser_tests.rs`, `src/report/viewer_tests.rs`): a small intro recorded as frames, audio and video, the export's shim, and the report's viewer clicked through. They need Chrome or Edge (and ffmpeg for the video), and check nothing where there is none.
+- **In a browser** (`src/export/browser_tests.rs`, `src/report/viewer_tests.rs`, `src/build/parts_tests.rs`): a small intro recorded as frames, audio and video, the export's shim, the report's viewer clicked through, and a page of several script parts that does the same as written, unsearched and searched. They need Chrome or Edge (and ffmpeg for the video), and check nothing where there is none.
 - Unit tests next to the code: the search state, the page, the stripper, annotations, the project file, types, compression.
 - **No shaders:** the tests compare pages but don't compile their shaders. After a change to the passes or the search's moves, run `tools/shader_check.py` on searched builds.
 

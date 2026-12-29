@@ -17,6 +17,9 @@
 //! - and after the running code, when it is given to requestAnimationFrame, a timer or `then`;
 //! - else at any call, any access of a property and any conversion, once it has been made.
 //!
+//! Between two script parts (page::PART) the browser may run what waits for the code to be done, so there and at
+//! any call all of these run.
+//!
 //! What such a function reads stays live wherever it may still run, also after an exception.
 //!
 //! The search moves statements, so the liveness has to hold in every order: of two members of a found site that
@@ -26,6 +29,7 @@
 //! Whatever isn't understood here gives nothing: `eval`, `this`, `arguments`, the window under a name, `try`,
 //! `switch`, labels, classes, generators, `await`, patterns, optional chains, the author's alternatives.
 
+use crate::page::PART;
 use oxc::ast::ast::*;
 use oxc::ast_visit::{Visit, walk};
 use oxc::semantic::{ScopeFlags, ScopeId, Scoping, SymbolId};
@@ -470,7 +474,12 @@ impl<'a> Builder<'_, 'a> {
                 self.then(Event::Make(g), start);
             }
         }
+        let mut end = None;
         for s in statements {
+            // the end of a script part: what waits for it runs
+            if end.replace(s.span().end).is_some_and(|e| self.script.js[e as usize..s.span().start as usize].contains(PART)) {
+                self.call(s.span().start);
+            }
             if !matches!(s, Statement::FunctionDeclaration(_)) {
                 self.statement(s);
             }
@@ -1127,6 +1136,9 @@ pub fn apart(s: &Script) -> Option<Vec<Vec<bool>>> {
             None => continue,
         };
     }
+    if s.js.contains(PART) {
+        runs.iter_mut().for_each(|r| r.any_call |= r.later);
+    }
     let calls = funcs
         .iter()
         .map(|f| {
@@ -1240,6 +1252,10 @@ fn groups(s: &Script) -> Option<Vec<(bool, Vec<(usize, usize)>)>> {
     while let Some(i) = s.js[at..].find("/*@") {
         let start = at + i;
         let end = start + s.js[start..].find("*/")? + 2;
+        if s.js[start..end] == *PART {
+            at = end;
+            continue;
+        }
         let (group, _) = s.js[start + 3..end].split_once('.')?;
         let group: usize = group.parse().ok()?;
         if !s.sites.found.contains(&group) && !s.sites.theirs.contains(&group) {
@@ -1256,6 +1272,7 @@ fn groups(s: &Script) -> Option<Vec<(bool, Vec<(usize, usize)>)>> {
 mod tests {
     use super::Sites;
     use crate::js::script_names;
+    use crate::page::PART;
 
     /// Whether the variables a and b of a script may share a name as they are never live together. The markup
     /// names `go`.
@@ -1375,6 +1392,17 @@ mod tests {
         ] {
             assert!(!share(js), "{js}");
         }
+    }
+
+    /// Between two parts of the script the browser may run what the first one left to it.
+    #[test]
+    fn parts_let_others_run() {
+        for later in ["requestAnimationFrame(()=>{b=2;f(b)})", "x.then(()=>{b=2;f(b)})"] {
+            assert!(share(&format!("{later};a=1;f(a)")), "{later}");
+            assert!(share(&format!("{later};a=1;f(a);{PART};c=1")), "{later}");
+            assert!(!share(&format!("{later};a=1;{PART};f(a)")), "{later}");
+        }
+        assert!(share(&format!("a=1;f(a);{PART}b=2;f(b)")));
     }
 
     #[test]

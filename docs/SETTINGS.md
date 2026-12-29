@@ -128,16 +128,38 @@ Optional, no default. The path of `parameters.yaml`, which holds the values that
 
 ### `html`
 
-Required. The page. `CODE_<PART>` marks where the script part goes: `CODE_MAIN` for `js: {main: ...}`. It must start with a tag a browser recognizes as HTML (`<html>`, `<body>`, `<p>`, `<script>`, ...): the `.cmd` serves the page without a Content-Type, and anything else shows as plain text.
+Required. The page. `CODE_<PART>` marks where a script part goes: `CODE_MAIN` for `js: {main: ...}`. It must start with a tag a browser recognizes as HTML (`<html>`, `<body>`, `<p>`, `<script>`, ...): the `.cmd` serves the page without a Content-Type, and anything else shows as plain text.
 
 ### `js`
 
-Required. The script, as `part: file`; one part for now (`main: src/intro.js`). Part names are lowercase letters, digits and `_`. Markers in the script:
+Required. The script, as `part: file` (`main: src/intro.js`), usually one; [several parts](#several-script-parts) go in `<script>` elements of their own. Part names are lowercase letters, digits and `_`. Markers in the script:
 - `CODE_<PART>` (`CODE_SCENE`, `CODE_POST`) marks where each shader part goes, inside a template literal; a marker for an empty part may be left out;
 - `CODE_WEBGL_ALIASES` marks where the alias loop goes;
 - a `$name` inside a template literal names a module-scope shader declaration and is renamed with it.
 
 As in a shader, `/*@INCLUDE "file"*/` is replaced with that file's text, the path relative to the including file. Use it for nested code, such as an AudioWorklet's source inside a template literal. The included files keep their `/*@DEBUG*/` blocks for the script's own pass, and the report links their code to them.
+
+#### Several script parts
+
+To split one script into files, use `/*@INCLUDE*/`: the page is the same as from one file. Several parts are for code that has to run in several `<script>` elements, such as before and after an element of the page:
+
+```yaml
+js:
+    start: src/start.js
+    main: src/main.js
+```
+
+```html
+<html><script>CODE_START</script><canvas id=c><script>CODE_MAIN</script>
+```
+
+The parts are minified and searched as one script: a variable or function has the same name in all of them, a constant of one goes into another as its value, and the aliases that `CODE_WEBGL_ALIASES` makes in one hold in the later ones. No code moves from one part to another. The tags cost bytes, so one part is smaller where it does.
+
+- Each part fills a `<script>` element without attributes, alone, and the parts are listed in the page's order. The last element may end with the page.
+- Each part is whole: a block, an annotation group or a `/*@DEBUG*/` block can't begin in one and end in another.
+- As in any page, a function can be called from its own part on, and what waits for the script to be done (`then`, a timer, a frame) may run between two parts.
+- Two parts can't declare a function of the same name.
+- `data/` has each part's final code as `<part>.js`.
 
 ### `shaders`
 

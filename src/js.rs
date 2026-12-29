@@ -108,6 +108,17 @@ pub fn check_parses(js: &str) -> Result<()> {
     parse(&Allocator::default(), js, "the script").map(|_| ())
 }
 
+/// The names of a script's functions, those declared at its top level.
+pub fn declared_functions(js: &str) -> Result<Vec<String>> {
+    let allocator = Allocator::default();
+    let program = parse(&allocator, js, "the script")?;
+    let name = |s: &oxc::ast::ast::Statement| match s {
+        oxc::ast::ast::Statement::FunctionDeclaration(f) => f.id.as_ref().map(|id| id.name.to_string()),
+        _ => None,
+    };
+    Ok(program.body.iter().filter_map(name).collect())
+}
+
 /// Whether two scripts are the same but for how they are written: as printed from what is parsed.
 pub fn same_script(a: &str, b: &str) -> bool {
     let print = |js: &str| {

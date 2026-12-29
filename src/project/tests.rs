@@ -211,7 +211,8 @@ fn loads() {
         ("search: {queue: 0}", "search: queue, walks and threads are at least 1"),
         ("experimental: {strains: 3}", "experimental.strains: only with experimental.restart"),
         ("experimental: {strain_share: 2}", "experimental.strain_share 2"),
-        ("js: {main: i.js, music: m.js}", "js: one script part"),
+        ("js: {}", "js: no script part"),
+        ("js: {main: i.js, music: ''}", "js.music: no file"),
         ("js: {Main: i.js}", "js.Main: part names"),
         ("budget: 0", "budget: more than 0"),
         ("shaders:\n  Scene: s.glsl", "shaders.Scene: part names"),
@@ -252,6 +253,39 @@ fn tokens_in_any_source() {
     assert!(p.sources().unwrap().last().unwrap().1.contains("vec4(2.)"));
     let p = load_with("any_source", BASE, "tokens: {P_JS: 1, P_SH: 2, P_NONE: 3}\n").unwrap();
     assert_eq!(p.page_sources().err().unwrap(), "tokens.P_NONE: not in the sources");
+}
+
+/// Several script parts: each in an element of its own, in the page's order, whole by itself.
+#[test]
+fn script_parts() {
+    let dir = folder("script_parts");
+    std::fs::write(dir.join("s.glsl"), "void main(){}").unwrap();
+    let yaml = "html: i.html\njs: {one: a.js, two: b.js}\nshaders:\n  scene: s.glsl\n";
+    let sources = |html: &str, one: &str, two: &str| {
+        for (file, text) in [("i.html", html), ("a.js", one), ("b.js", two)] {
+            std::fs::write(dir.join(file), text).unwrap();
+        }
+        load("script_parts", yaml).unwrap().page_sources().map(|s| s.js)
+    };
+    let html = "<html><script>CODE_ONE</script><p><script> CODE_TWO\n</script>";
+    let js = sources(html, "a=1", "(b=>b)()").unwrap();
+    assert_eq!(js.split(crate::page::PART).map(str::trim).collect::<Vec<_>>(), ["a=1\n;", "(b=>b)()"]);
+    // the last element may end with the page
+    sources("<html><script>CODE_ONE</script><script>CODE_TWO", "", "").unwrap();
+    for (html, one, two, want) in [
+        ("<html><script>CODE_ONE</script>", "", "", "js: no <script>CODE_TWO</script>"),
+        ("<html><script>CODE_ONE;CODE_TWO</script>", "", "", "js: no <script>CODE_ONE</script>"),
+        ("<html><script>CODE_ONE</script><script type=module>CODE_TWO</script>", "", "", "js: no <script>CODE_TWO</script>"),
+        ("<html><script>CODE_ONE</script><script>CODE_TWO</script><script>CODE_ONE</script>", "", "", "CODE_ONE</script> twice"),
+        ("<html><script>CODE_TWO</script><script>CODE_ONE</script>", "", "", "js: CODE_TWO comes earlier"),
+        (html, "f(", "1)", "CODE_ONE: JS minify: the script doesn't parse"),
+        (html, "function f(){}", "f();function f(){}", "js: function f is declared in CODE_ONE and in CODE_TWO"),
+        (html, "/*@DROP*/a", "b/*@END_DROP*/", "goes from one script part into another"),
+        (html, "/*@REORDER*/a;/*@AND*/", "b;/*@END_REORDER*/", "group never closed"),
+    ] {
+        let err = sources(html, one, two).err().unwrap_or_else(|| format!("no error: {html} {one} {two}"));
+        assert!(err.contains(want), "{want}: {err}");
+    }
 }
 
 /// Tokens the sources don't have.

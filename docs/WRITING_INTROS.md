@@ -32,7 +32,7 @@ With `output.server: zip` the page is a `.htm` file, so it needs no such tag, an
 
 Plain words that the build replaces:
 
-- **`CODE_<PART>`** in the page marks where the script goes (`CODE_MAIN`), and in the script, inside a template literal, where each shader part goes (`CODE_SCENE`) ([SETTINGS.md](SETTINGS.md#js)).
+- **`CODE_<PART>`** in the page marks where the script goes (`CODE_MAIN`; [several parts](SETTINGS.md#several-script-parts) each have a `<script>` element), and in the script, inside a template literal, where each shader part goes (`CODE_SCENE`) ([SETTINGS.md](SETTINGS.md#js)).
 - **`CODE_WEBGL_ALIASES;`** in the script marks where the [alias loop](#webgl-aliases) goes.
 - **`P_...` tokens** get their values from [`parameters.yaml`](SETTINGS.md#tokens). Any `P_[A-Z0-9_]+` left in the script after templating is an error, which catches typos.
 
@@ -87,7 +87,7 @@ With `api: webgpu` the shaders are WGSL. `src/wgsl/` parses and prints it into t
 
 The script is stripped token by token, without a parser: comments and whitespace go, line breaks become `;` where needed. Strings, template literals and regular expression literals stay as written.
 
-[`opt.js.minify`](SETTINGS.md#optjsminify) runs Oxc on it: constant folding, dead code removal, shorter statements and one-letter names for every variable, top-level ones included (an intro is one script, so its globals are its own).
+[`opt.js.minify`](SETTINGS.md#optjsminify) runs Oxc on it: constant folding, dead code removal, shorter statements and one-letter names for every variable, top-level ones included (all script parts are minified as one script, so its globals are its own).
 
 - It keeps every template literal without `${}` exactly as written, since those hold the markers and uniform names.
 - It replaces `gl.CONSTANT` (the `source.webgl_context` variable) with the constant's value, so the source can stay readable. A WebGL constant the table doesn't know is an error.

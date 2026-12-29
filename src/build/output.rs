@@ -36,12 +36,16 @@ pub(super) fn finish_build(project: &Project, o: &Options, p: Prepared, searched
     };
     let how = if names.is_empty() { JsNames::AsWritten } else { JsNames::Given(&names) };
     let make = |code: &[String]| build_page_with(&src, code, false, &aliases, how, &uniforms, Some(&state.page_choices));
-    let (js, page) = make(&code)?;
-    if !src.annotations.is_empty() {
-        crate::js::check_parses(&js).map_err(|e| format!("the script with the annotation groups as chosen: {e}"))?;
+    let (scripts, page) = make(&code)?;
+    let parts = scripts.len();
+    for (js, (part, file)) in scripts.into_iter().zip(&project.js) {
+        if parts > 1 || !src.annotations.is_empty() {
+            crate::js::check_parses(&js).map_err(|e| format!("the script with the annotation groups as chosen: {e}"))?;
+        }
+        // (the files of two parts may have one name)
+        let name = file.file_name().filter(|_| parts == 1).map_or(format!("{part}.js"), |n| n.to_string_lossy().into_owned());
+        templated.push((name, js.into_bytes()));
     }
-    let js_name = project.js.file_name().map_or("intro.js".into(), |n| n.to_string_lossy().into_owned());
-    templated.push((js_name, js.into_bytes()));
     let debug_page = build_page_with(&src, &code, true, &aliases, JsNames::AsWritten, &uniforms, Some(&state.page_choices))?.1;
     let raw = minify_program(&program, &sources, &[], None, 1, false)?;
     let ref_code = finish(&mut SearchState::new(raw, false, false)?, false)?.1;
