@@ -670,6 +670,9 @@ fn wgsl_runs_respect_barriers_and_pointers() {
     assert_eq!(wgsl_runs("var a=1.;var b=2.;h=a+b;"), vec![(0, 2)]);
     // a barrier splits the run
     assert_eq!(wgsl_runs("g[0]=1.;h=2.;workgroupBarrier();g[2]=3.;var a=4.;"), vec![(0, 2), (3, 5)]);
+    // a subgroup's value depends on what ran before; a view of a buffer is a pointer
+    assert_eq!(wgsl_runs("g[0]=1.;h=2.;let s=subgroupAdd(h);g[2]=3.;var a=4.;"), vec![(0, 2), (3, 5)]);
+    assert_eq!(wgsl_runs("let p=bufferView<vec2f>(&g,0);p[0]=1.;bufferView<vec2f>(&g,0)[0]=2.;var a=4.;var b=5.;"), vec![(3, 5)]);
     // `w(&a)` writes a: it can't pass the read of a
     assert_eq!(wgsl_runs("var a=1.;var b=2.;w(&a);h=a;"), vec![(0, 2)]);
     // a pointer local may alias anything: its statements stay put

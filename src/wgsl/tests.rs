@@ -240,25 +240,30 @@ fn incendium_validate(sources: &[(String, String)], s: &mut crate::search::state
 /// The passes on a one-part WGSL program (the part's code after dce, inline, simplify and reuse
 /// and the renaming, both checked); naga accepts it.
 fn passes(src: &str) -> String {
-    use crate::glsl::minify::{Program, minify_program};
-    use crate::glsl::program::{PrintMode, split_program};
-    use crate::search::state::SearchState;
     match naga_ok(src) {
         Err(e) if !e.contains("InvalidArgumentPointerSpace") => panic!("source rejected by naga: {e}\n{src}"),
         _ => {}
     }
-    let program = Program { lang: crate::glsl::ast::Lang::Wgsl, ..Program::default() };
-    let sources = vec![("common".to_string(), String::new()), ("main".to_string(), src.to_string())];
-    let m = minify_program(&program, &sources, &["dce", "inline", "simplify", "reuse"], None, 1, false).unwrap();
-    let mut s = SearchState::new(m, true, true).unwrap();
-    s.apply_names();
-    s.verify().unwrap();
-    let code = split_program(&mut s.module, PrintMode::Checked, None).unwrap().join("");
+    let code = packed(src).unwrap();
     match naga_ok(&code) {
         Err(e) if !e.contains("InvalidArgumentPointerSpace") => panic!("output rejected by naga: {e}\n{code}"),
         _ => {}
     }
     code
+}
+
+/// passes() without naga.
+fn packed(src: &str) -> Result<String, String> {
+    use crate::glsl::minify::{Program, minify_program};
+    use crate::glsl::program::{PrintMode, split_program};
+    use crate::search::state::SearchState;
+    let program = Program { lang: crate::glsl::ast::Lang::Wgsl, ..Program::default() };
+    let sources = vec![("common".to_string(), String::new()), ("main".to_string(), src.to_string())];
+    let m = minify_program(&program, &sources, &["dce", "inline", "simplify", "reuse"], None, 1, false)?;
+    let mut s = SearchState::new(m, true, true)?;
+    s.apply_names();
+    s.verify()?;
+    Ok(split_program(&mut s.module, PrintMode::Checked, None)?.join(""))
 }
 
 const BUF: &str = "@group(0)@binding(0)var<storage,read_write>A:array<f32>;\n";
@@ -340,6 +345,90 @@ fn typed_folds_loop_bounds_and_constant_calls() {
     assert_eq!(muls, 2, "the two scalar products, not m*v");
 }
 
+/// What WGSL's extensions add, through the passes and the renaming (Chrome compiles both sides of each
+/// row; naga doesn't know them all). Subgroup and quad calls stay where they are, a filter inside a
+/// function goes to its attributes and with it into the caller.
+#[test]
+fn extensions() {
+    let cases = [
+        (
+            "enable f16;@group(0)@binding(0)var<storage,read_write>A:array<vec4<f16>>;fn h(x:f16)->f16{return x*2;}@compute @workgroup_size(1) fn m(@builtin(global_invocation_id)g:vec3u){A[g.x]=vec4h(1,2,3,4)*h(A[g.y].x)+vec4h(mat2x2h(1,0,0,1)[0],f16(g.x),1.5h);}",
+            "enable f16;@group(0)@binding(0)var<storage,read_write>a:array<vec4<f16>>;@compute@workgroup_size(1)fn b(@builtin(global_invocation_id)b:vec3u){a[b.x]=vec4h(1,2,3,4)*(a[b.y].x*2)+vec4(mat2x2h(1,0,0,1)[0],f16(b.x),1.5h);}",
+        ),
+        (
+            "enable dual_source_blending;struct Out{@location(0)@blend_src(0)color:vec4f,@location(0)@blend_src(1)blend:vec4f}@fragment fn m(@builtin(position)p:vec4f)->Out{var o:Out;o.color=p;o.blend=p*.5;return o;}",
+            "enable dual_source_blending;struct a{@location(0)@blend_src(0)a:vec4f,@location(0)@blend_src(1)b:vec4f}@fragment fn b(@builtin(position)c:vec4f)->a{var b:a;b.a=c;b.b=c*.5;return b;}",
+        ),
+        (
+            "enable clip_distances;struct Out{@builtin(position)pos:vec4f,@builtin(clip_distances)clip:array<f32,2>}@vertex fn m(@builtin(vertex_index)i:u32)->Out{var o:Out;o.pos=vec4f(f32(i),0,0,1);o.clip[0]=o.pos.x;return o;}",
+            "enable clip_distances;struct a{@builtin(position)a:vec4f,@builtin(clip_distances)b:array<f32,2>}@vertex fn b(@builtin(vertex_index)c:u32)->a{var b:a;b.a=vec4(f32(c),0,0,1);b.b[0]=b.a.x;return b;}",
+        ),
+        (
+            "enable primitive_index;@fragment fn m(@builtin(primitive_index)p:u32)->@location(0)vec4f{return vec4f(f32(p));}",
+            "enable primitive_index;@fragment fn a(@builtin(primitive_index)a:u32)->@location(0)vec4f{return vec4f(f32(a));}",
+        ),
+        (
+            "enable subgroups;enable subgroup_size_control;requires subgroup_id;@group(0)@binding(0)var<storage,read_write>A:array<u32>;@compute @workgroup_size(16) @subgroup_size(16) fn m(@builtin(subgroup_id)i:u32,@builtin(num_subgroups)n:u32){A[i]=n;}",
+            "enable subgroups;enable subgroup_size_control;requires subgroup_id;@group(0)@binding(0)var<storage,read_write>a:array<u32>;@compute@workgroup_size(16)@subgroup_size(16)fn b(@builtin(subgroup_id)b:u32,@builtin(num_subgroups)c:u32){a[b]=c;}",
+        ),
+        (
+            "enable subgroups;@group(0)@binding(0)var<storage,read_write>A:array<f32>;@compute @workgroup_size(8) fn m(@builtin(global_invocation_id)g:vec3u){let s=subgroupAdd(A[g.x]);let q=A[g.y]*2.;if g.x>3u{A[g.x]=s+q;}}",
+            "enable subgroups;@group(0)@binding(0)var<storage,read_write>a:array<f32>;@compute@workgroup_size(8)fn b(@builtin(global_invocation_id)b:vec3u){let c=subgroupAdd(a[b.x]);let d=a[b.y]*2;if b.x>3u{a[b.x]=c+d;}}",
+        ),
+        (
+            "enable subgroups;@group(0)@binding(0)var<storage,read_write>A:array<f32>;fn k(x:f32)->f32{return subgroupMax(x)*2.;}@compute @workgroup_size(8) fn m(@builtin(global_invocation_id)g:vec3u){var s=k(A[g.x]);if A[g.y]>3.{s+=1.;}A[g.x]=s;}",
+            "enable subgroups;@group(0)@binding(0)var<storage,read_write>a:array<f32>;@compute@workgroup_size(8)fn b(@builtin(global_invocation_id)b:vec3u){var c=subgroupMax(a[b.x])*2;if a[b.y]>3{c+=1;}a[b.x]=c;}",
+        ),
+        (
+            "enable subgroups;@fragment fn m(@builtin(position)p:vec4f)->@location(0)vec4f{let d=quadSwapX(p);let e=p*2.;if p.x>9.{return d;}return e;}",
+            "enable subgroups;@fragment fn a(@builtin(position)a:vec4f)->@location(0)vec4f{let b=quadSwapX(a);if a.x>9{return b;}return a*2;}",
+        ),
+        (
+            "requires immediate_address_space;struct Im{a:f32,b:f32}var<immediate>im:Im;fn f(p:ptr<immediate,Im>)->f32{let q=p.a;return q*(*p).b+q;}@fragment fn m(@builtin(position)p:vec4f)->@location(0)vec4f{return vec4f(f(&im)*p.x);}",
+            "requires immediate_address_space;struct b{a:f32,b:f32}var<immediate>a:b;@fragment fn c(@builtin(position)c:vec4f)->@location(0)vec4f{let b=(&a).a;return vec4f((b*a.b+b)*c.x);}",
+        ),
+        (
+            "requires linear_indexing;@group(0)@binding(0)var<storage,read_write>A:array<u32>;@compute @workgroup_size(1) fn m(@builtin(global_invocation_index)g:u32,@builtin(workgroup_index)w:u32){A[g]=w;}",
+            "requires linear_indexing;@group(0)@binding(0)var<storage,read_write>a:array<u32>;@compute@workgroup_size(1)fn b(@builtin(global_invocation_index)b:u32,@builtin(workgroup_index)c:u32){a[b]=c;}",
+        ),
+        (
+            "requires texture_and_sampler_let,texture_formats_tier1;@group(0)@binding(0)var tex:texture_2d<f32>;@group(0)@binding(1)var o:texture_storage_2d<rg16unorm,write>;@compute @workgroup_size(1) fn m(){let u=tex;textureStore(o,vec2(),textureLoad(u,vec2i(),0));}",
+            "requires texture_and_sampler_let,texture_formats_tier1;@group(0)@binding(0)var a:texture_2d<f32>;@group(0)@binding(1)var b:texture_storage_2d<rg16unorm,write>;@compute@workgroup_size(1)fn c(){textureStore(b,vec2(),textureLoad(a,vec2i(),0));}",
+        ),
+        (
+            "requires swizzle_assignment;@fragment fn m(@builtin(position)p:vec4f)->@location(0)vec4f{var v=p;v.xy=v.yx;v.zw*=v.xy;return v;}",
+            "requires swizzle_assignment;@fragment fn a(@builtin(position)b:vec4f)->@location(0)vec4f{var a=b;a.xy=a.yx;a.zw*=a.xy;return a;}",
+        ),
+        (
+            "requires buffer_view;struct Pt{pos:vec2f,vel:vec2f}@group(0)@binding(0)var<storage,read_write>buf:buffer;@compute @workgroup_size(1) fn m(@builtin(global_invocation_id)g:vec3u){let p=bufferView<Pt>(&buf,g.x*16);let old=p.vel;p.vel=vec2f(1,2);bufferView<Pt>(&buf,0).pos=old+p.vel;let a=bufferArrayView<array<f32>>(&buf,0,bufferLength(&buf));a[1]=3.;*bufferView<f32>(&buf,0)=1;}",
+            "requires buffer_view;struct b{b:vec2f,a:vec2f}@group(0)@binding(0)var<storage,read_write>a:buffer;@compute@workgroup_size(1)fn c(@builtin(global_invocation_id)d:vec3u){let c=bufferView<b>(&a,d.x*16);let e=c.a;c.a=vec2f(1,2);bufferView<b>(&a,0).b=e+c.a;let f=bufferArrayView<array<f32>>(&a,0,bufferLength(&a));f[1]=3;*bufferView<f32>(&a,0)=1;}",
+        ),
+        (
+            "@must_use fn f(x:f32)->f32{return x+1;}@fragment fn m(@builtin(position)p:vec4f)->@location(0)vec4f{return vec4f(f(p.x),f(p.y),0,1);}",
+            "fn a(a:f32)->f32{return a+1;}@fragment fn b(@builtin(position)b:vec4f)->@location(0)vec4f{return vec4(a(b.x),a(b.y),0,1);}",
+        ),
+        (
+            "@group(0)@binding(0)var t:texture_2d<f32>;@group(0)@binding(1)var s:sampler;fn look(p:vec2f)->vec4f{var c=vec4f();@diagnostic(off,derivative_uniformity) if p.x>1.{c=textureSample(t,s,p);}return c;}@fragment fn m(@builtin(position)p:vec4f)->@location(0)vec4f{return look(p.xy);}",
+            "@group(0)@binding(0)var a:texture_2d<f32>;@group(0)@binding(1)var b:sampler;@fragment@diagnostic(off,derivative_uniformity)fn c(@builtin(position)e:vec4f)->@location(0)vec4f{let c:vec2f=e.xy;var d=vec4f();if c.x>1{d=textureSample(a,b,c);}return d;}",
+        ),
+        (
+            "@group(0)@binding(0)var t:texture_2d<f32>;@group(0)@binding(1)var s:sampler;@fragment @diagnostic(error,derivative_uniformity) fn m(@builtin(position)p:vec4f)->@location(0)vec4f{var c=vec4f();switch i32(p.x) @diagnostic(off,derivative_uniformity) {case 1 @diagnostic(warning,derivative_uniformity) {c=textureSample(t,s,p.xy);}default{c.x=1.;}}loop @diagnostic(off,chromium.unreachable_code) {c.y+=1.;if c.y>4.{break;}continuing @diagnostic(error,derivative_uniformity) {c.z+=1.;}}return c;}",
+            "@group(0)@binding(0)var a:texture_2d<f32>;@group(0)@binding(1)var b:sampler;@fragment@diagnostic(off,derivative_uniformity)@diagnostic(off,chromium.unreachable_code)fn c(@builtin(position)d:vec4f)->@location(0)vec4f{var c=vec4f();switch i32(d.x){case 1{c=textureSample(a,b,d.xy);}default{c.x=1;}}loop{c.y+=1;if c.y>4{break;}continuing{c.z+=1;}}return c;}",
+        ),
+    ];
+    for (src, want) in cases {
+        assert_eq!(packed(src).as_deref(), Ok(want), "{src}");
+    }
+    for (bad, err) in [
+        ("fn f(){@diagnostic(off,derivative_uniformity) let a=1;}", "attributes on a statement that takes none"),
+        ("fn f(){@must_not if true {}}", "'@must_not' isn't an attribute of a statement"),
+        ("struct sample{a:f32}var<private> s:array<sample,2>;", "'sample' is a word of WGSL's own"),
+    ] {
+        let e = packed(&format!("{bad}@compute @workgroup_size(1) fn m(){{}}")).unwrap_err();
+        assert!(e.contains(err), "{bad}: {e}");
+    }
+}
+
 #[test]
 fn passes_keep_loops_and_switches() {
     passes(&format!(
@@ -408,12 +497,16 @@ fn parse_table() {
 }
 
 /// `PROBE_IN=cases.txt cargo test --lib wgsl::tests::probe -- --nocapture`: (source, minimal
-/// print or error) rows.
+/// print or error) rows. With PROBE_PASSES=1 the print after the passes and the renaming.
 #[test]
 fn probe() {
     let Some(path) = std::env::var_os("PROBE_IN") else { return };
     for c in std::fs::read_to_string(path).unwrap().lines().filter(|l| !l.is_empty()) {
-        let got = parse(c).and_then(|m| print_module(&m, &m.decls, None, true)).unwrap_or_else(|e| format!("error: {e}"));
+        let got = match std::env::var_os("PROBE_PASSES") {
+            Some(_) => packed(c),
+            None => parse(c).and_then(|m| print_module(&m, &m.decls, None, true)),
+        };
+        let got = got.unwrap_or_else(|e| format!("error: {e}"));
         let naga = if got.starts_with("error") {
             String::new()
         } else {

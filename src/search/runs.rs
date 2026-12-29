@@ -150,7 +150,7 @@ impl Runs<'_> {
         }
         match self.m.node(e) {
             // a write through a pointer, or to the script's buffer
-            Node::Unary { .. } => {
+            Node::Unary { .. } | Node::Call { .. } => {
                 acc.barrier = true;
                 self.expr(e, acc);
             }
@@ -260,7 +260,7 @@ pub fn independent_runs(m: &Module, r: &Resolver) -> Vec<(Id, usize, usize)> {
                 Node::VarDecl { init: Some(i), ty, .. } => {
                     let copy = matches!(m.node(*i), Node::Ident { .. })
                         && sym_of.get(i).is_some_and(|x| pointer_syms.contains(x) || ptr_params.contains(x));
-                    if m.type_name(*ty).starts_with("ptr<") || matches!(m.node(*i), Node::Unary { op: "&", .. }) || copy {
+                    if m.type_name(*ty).starts_with("ptr<") || crate::glsl::tree::makes_pointer(m, *i) || copy {
                         pointer_syms.insert(sym_of[&d]);
                     }
                 }

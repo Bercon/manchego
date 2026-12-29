@@ -8,7 +8,7 @@ use crate::glsl::dce::names_in;
 use crate::glsl::effects::walk;
 use crate::glsl::resolve::Symbol;
 use crate::glsl::simplify::multi_use_candidates;
-use crate::glsl::tree::wgsl_concrete;
+use crate::glsl::tree::{makes_pointer, wgsl_concrete};
 use crate::search::state::SearchState;
 use std::collections::{HashMap, HashSet};
 
@@ -110,7 +110,7 @@ fn doubtful_names(m: &Module) -> Doubtful {
     for n in m.decls.iter().flat_map(|&d| walk(m, d)) {
         match m.node(n) {
             Node::VarDecl { ty, name, .. } | Node::Param { ty, name, .. } if own(*ty) => out.extend([name.clone()]),
-            Node::VarDecl { name, init: Some(i), .. } if matches!(m.node(*i), Node::Unary { op: "&", .. }) => out.extend([name.clone()]),
+            Node::VarDecl { name, init: Some(i), .. } if makes_pointer(m, *i) => out.extend([name.clone()]),
             Node::Unary { op: "&", expr } => out.extend(names_in(m, *expr)),
             Node::Call { callee, args } if m.type_name(*callee) == "textureStore" => out.extend(names_in(m, args[0])),
             _ => {}

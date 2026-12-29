@@ -1,10 +1,10 @@
 //! WGSL tokenizer and parser into the shared tree (glsl::ast with Lang::Wgsl), the whole WGSL
-//! grammar without extensions: structs,
-//! `const` / `override` / `var<space, access>` / `alias` at module scope, functions with
+//! grammar with what its extensions add (`enable` and `requires` name them): structs, `const` / `override` / `var<space, access>` / `alias` at module scope, functions with
 //! attributes, `let` / `var` / `const`, `if`, `for`, `while`, `loop` / `continuing` / `break if`,
 //! `switch`, `discard`, `++` / `--` and compound assignments, `_ = e`, pointers (`&`, `*`),
 //! templated types and calls (`array<f32, 4>(...)`, `bitcast<u32>(x)`). `const_assert` is
-//! dropped (it only checks). Directives (`enable f16;`) are kept as written.
+//! dropped (it only checks), as `@must_use` is. Directives (`enable f16;`) are kept as written. A
+//! `@diagnostic` filter inside a function that silences a rule moves to the function's attributes.
 //!
 //! The tree conventions (ast::Lang): a type is a Type node named as written without spaces
 //! (`vec3f`, `array<f32,4>`, "" for none), a declaration's kind holds its attributes, keyword and
@@ -27,8 +27,21 @@ pub const KEYWORDS: &[&str] = &[
 
 /// Identifiers that take a template list when followed by '<' (in types and calls).
 fn is_templated(name: &str) -> bool {
-    matches!(name, "array" | "bitcast" | "ptr" | "atomic" | "vec2" | "vec3" | "vec4" | "sampler" | "binding_array")
-        || (name.starts_with("mat") && name.len() == 6 && name.as_bytes()[4] == b'x')
+    matches!(
+        name,
+        "array"
+            | "bitcast"
+            | "ptr"
+            | "atomic"
+            | "vec2"
+            | "vec3"
+            | "vec4"
+            | "sampler"
+            | "binding_array"
+            | "texel_buffer"
+            | "bufferView"
+            | "bufferArrayView"
+    ) || (name.starts_with("mat") && name.len() == 6 && name.as_bytes()[4] == b'x')
         || name.starts_with("texture_")
 }
 
@@ -186,12 +199,35 @@ fn parse_literal(tok: &Tok) -> Result<Literal> {
     Ok(Literal { value, is_float: true, hex_text })
 }
 
+/// The severity and the rule of `diagnostic(severity,rule)`.
+fn diagnostic_filter(attr: &str) -> Option<(&str, &str)> {
+    attr.strip_prefix("diagnostic(")?.strip_suffix(')')?.split_once(',')
+}
+
+/// The rules a function's attributes silence.
+pub fn silenced(attrs: &str) -> impl Iterator<Item = &str> {
+    attrs.split('@').filter_map(diagnostic_filter).filter(|(severity, _)| *severity != "error").map(|(_, rule)| rule)
+}
+
+/// A function's attributes that silence `rules` too.
+pub fn silence<'r>(attrs: &str, rules: impl Iterator<Item = &'r str>) -> String {
+    let mut out = attrs.to_string();
+    for rule in rules {
+        if !silenced(&out).any(|r| r == rule) {
+            out = out.replace(&format!("@diagnostic(error,{rule})"), "") + &format!("@diagnostic(off,{rule})");
+        }
+    }
+    out
+}
+
 pub struct Parser<'a> {
     toks: Vec<Tok>,
     i: usize,
     source: &'a str,
     /// expressions written in parentheses (unary-level operands of & | ^ << >>)
     parenthesized: std::collections::HashSet<Id>,
+    /// the rules that filters inside the function being read silence
+    silenced: Vec<String>,
     pub m: Module,
 }
 
@@ -204,7 +240,7 @@ fn op(s: &str) -> &'static str {
 impl<'a> Parser<'a> {
     pub fn new(source: &'a str) -> Result<Parser<'a>> {
         let m = Module { lang: Lang::Wgsl, ..Module::default() };
-        Ok(Parser { toks: tokenize(source)?, i: 0, source, parenthesized: Default::default(), m })
+        Ok(Parser { toks: tokenize(source)?, i: 0, source, parenthesized: Default::default(), silenced: Vec::new(), m })
     }
 
     fn peek(&self, k: usize) -> &Tok {
@@ -332,6 +368,9 @@ impl<'a> Parser<'a> {
         let mut out = String::new();
         while self.accept("@") {
             let name = self.word()?;
+            if name == "must_use" {
+                continue;
+            }
             out.push('@');
             out.push_str(&name);
             if self.accept("(") {
@@ -339,7 +378,14 @@ impl<'a> Parser<'a> {
                 while !self.accept(")") {
                     let tok = self.peek(0).clone();
                     match tok.kind {
-                        Kind::Ident if WORD_ATTRS.contains(&name.as_str()) => args.push(self.word()?),
+                        Kind::Ident if WORD_ATTRS.contains(&name.as_str()) => {
+                            let mut word = self.word()?;
+                            // a browser's own rule: `chromium.unreachable_code`
+                            while name == "diagnostic" && self.accept(".") {
+                                word = format!("{word}.{}", self.word()?);
+                            }
+                            args.push(word);
+                        }
                         Kind::Int | Kind::Float => {
                             self.i += 1;
                             args.push(crate::glsl::print::format_literal(&parse_literal(&tok)?));
@@ -405,8 +451,29 @@ impl<'a> Parser<'a> {
         } else {
             self.m.add(Node::Type { name: String::new(), precision: "" })
         };
+        self.silenced.clear();
         let body = self.block()?;
-        Ok(self.m.add(Node::Function { ret, name, params, body, section: None, attrs: intern_dyn(attrs) }))
+        let attrs = silence(attrs, self.silenced.iter().map(|s| s.as_str()));
+        Ok(self.m.add(Node::Function { ret, name, params, body, section: None, attrs: intern_dyn(&attrs) }))
+    }
+
+    /// The attributes of a statement or a block, which are `@diagnostic` filters. They only decide which
+    /// programs are refused, so one that silences its rule does it for the whole function, and one
+    /// that makes it an error goes.
+    fn filters(&mut self) -> Result<()> {
+        if !self.at("@") {
+            return Ok(());
+        }
+        let attrs = self.attrs()?;
+        for a in attrs.split('@').skip(1) {
+            let Some((severity, rule)) = diagnostic_filter(a) else {
+                return self.error(&format!("'@{a}' isn't an attribute of a statement"));
+            };
+            if severity != "error" {
+                self.silenced.push(rule.to_string());
+            }
+        }
+        Ok(())
     }
 
     /// A type as its text without spaces: `f32`, `vec3<f32>`, `array<vec4f,4>`.
@@ -482,6 +549,7 @@ impl<'a> Parser<'a> {
 
     // -- statements
     fn block(&mut self) -> Result<Id> {
+        self.filters()?;
         self.expect("{")?;
         let mut stmts = Vec::new();
         while !self.accept("}") {
@@ -493,6 +561,12 @@ impl<'a> Parser<'a> {
     fn statement(&mut self) -> Result<Vec<Id>> {
         if self.peek(0).kind == Kind::Eof {
             return self.error("unexpected end");
+        }
+        if self.at("@") {
+            self.filters()?;
+            if !["{", "if", "switch", "loop", "for", "while"].iter().any(|s| self.at(s)) {
+                return self.error("attributes on a statement that takes none");
+            }
         }
         if self.at("{") {
             return Ok(vec![self.block()?]);
@@ -523,6 +597,7 @@ impl<'a> Parser<'a> {
             return Ok(vec![self.m.add(Node::While { cond, body })]);
         }
         if self.accept("loop") {
+            self.filters()?;
             self.expect("{")?;
             let mut stmts = Vec::new();
             let mut continuing = None;
@@ -562,6 +637,7 @@ impl<'a> Parser<'a> {
 
     /// A continuing block (after the word): statements, the last may be `break if e;`.
     fn continuing(&mut self) -> Result<Id> {
+        self.filters()?;
         self.expect("{")?;
         let mut stmts = Vec::new();
         while !self.accept("}") {
@@ -582,7 +658,7 @@ impl<'a> Parser<'a> {
     /// clause's selectors as Case labels, then its block.
     fn switch(&mut self) -> Result<Id> {
         let expr = self.expr()?;
-        self.attrs()?;
+        self.filters()?;
         self.expect("{")?;
         let mut stmts = Vec::new();
         while !self.accept("}") {

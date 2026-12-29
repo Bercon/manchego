@@ -75,5 +75,5 @@ chosen on the nine examples hold for others.
 
 Not about size or speed, in no order:
 
-- **WebGPU:** extension syntax, `entryPoint` names in the script, `reuse` of untyped `var`s.
+- **WebGPU:** `entryPoint` names in the script, `reuse` of untyped `var`s.
 - **A smaller bootstrap:** the cuts and ideas are in [BOOTSTRAP.md](BOOTSTRAP.md#can-we-make-it-even-smaller).

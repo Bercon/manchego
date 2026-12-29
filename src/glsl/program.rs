@@ -223,6 +223,22 @@ pub fn parse_program_lang(lang: Lang, sources: &[(&str, &str)], substituted_lett
         }
         seen.insert(name, s);
     }
+    // a type's text shows which of its words are declarations only if none is a predeclared one too
+    if lang == Lang::Wgsl {
+        let templates = (0..m.nodes.len() as Id).filter_map(|n| match m.node(n) {
+            Node::Type { name, .. } if name.contains('<') => Some(name.as_str()),
+            _ => None,
+        });
+        let words: std::collections::HashSet<&str> = templates.flat_map(|t| t.split(|c: char| !c.is_alphanumeric() && c != '_')).collect();
+        for &d in m.decls.iter().filter(|&&d| !matches!(m.node(d), Node::Function { .. })) {
+            let name = m.name(d).unwrap();
+            if words.contains(name) && crate::wgsl::names::is_taken(name) {
+                return Err(format!(
+                    "WGSL: '{name}' is a word of WGSL's own that a type like array<{name}> can't tell apart: name it otherwise"
+                ));
+            }
+        }
+    }
     convert_terms(&mut m);
     // undeclared names and uses across parts, as an error here rather than in a pass
     crate::glsl::resolve::Resolver::new(&m, &m.decls)?;

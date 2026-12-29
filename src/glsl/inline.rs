@@ -3,10 +3,11 @@
 //! place of the call statement), and inline_function for the greedy inline-multi pass. Functions
 //! are known by name, the last declaration of a name winning.
 
-use crate::glsl::ast::{Id, Lang, Module, Node, is_stmt_choice, is_uniform};
+use crate::glsl::ast::{Id, Lang, Module, Node, intern_dyn, is_stmt_choice, is_uniform};
 use crate::glsl::effects::{Effects, has_writes, walk};
 use crate::glsl::resolve::is_entry;
 use crate::glsl::tree::*;
+use crate::wgsl::parse::{silence, silenced};
 use std::collections::{HashMap, HashSet};
 
 /// Inline every function called exactly once (repeated). Returns the inlined names.
@@ -160,6 +161,16 @@ fn literal_fits(m: &Module, a: Id, ptype: &str) -> bool {
     }
 }
 
+/// WGSL: the caller silences the rules the inlined function does.
+fn keep_silent(m: &mut Module, f: Id, caller: Id) {
+    let Node::Function { attrs: inlined, .. } = *m.node(f) else { unreachable!() };
+    if let Node::Function { attrs, .. } = m.node_mut(caller)
+        && inlined.contains("@diagnostic")
+    {
+        *attrs = intern_dyn(&silence(attrs, silenced(inlined)));
+    }
+}
+
 fn inline_one(m: &mut Module, counter: &mut u64, target: Option<&str>) -> Option<String> {
     let funcs_list = funcs_ordered(m);
     let funcs: HashMap<String, Id> = funcs_list.iter().cloned().collect();
@@ -199,6 +210,7 @@ fn inline_one(m: &mut Module, counter: &mut u64, target: Option<&str>) -> Option
         let (ret, params, fbody) = fparts(m, f);
         if params.iter().any(|&p| is_out(m, p)) {
             if inline_out_call(m, f, caller, call, counter, &funcs, &effects) {
+                keep_silent(m, f, caller);
                 return Some(name);
             }
             continue;
@@ -271,6 +283,7 @@ fn inline_one(m: &mut Module, counter: &mut u64, target: Option<&str>) -> Option
                 let Node::Return { expr: Some(new) } = m.node(holder) else { unreachable!() };
                 let new = *new;
                 if (m.lang == Lang::Glsl || wgsl_concrete(m, new)) && replace_node(m, caller_body, call, new) {
+                    keep_silent(m, f, caller);
                     return Some(name);
                 }
             }
@@ -337,6 +350,7 @@ fn inline_one(m: &mut Module, counter: &mut u64, target: Option<&str>) -> Option
             bs.splice(k..k, spliced);
         }
         set_stmts(m, block, bs);
+        keep_silent(m, f, caller);
         return Some(name);
     }
     None

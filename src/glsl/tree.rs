@@ -254,6 +254,15 @@ pub fn replace_node(m: &mut Module, body: Id, node: Id, new: Id) -> bool {
     found
 }
 
+/// WGSL: whether a value is a pointer made on the spot: `&x`, or a view of a buffer.
+pub fn makes_pointer(m: &Module, e: Id) -> bool {
+    match m.node(e) {
+        Node::Unary { op: "&", .. } => true,
+        Node::Call { callee, .. } => ["bufferView<", "bufferArrayView<"].iter().any(|v| m.type_name(*callee).starts_with(v)),
+        _ => false,
+    }
+}
+
 pub fn lhs_root(m: &Module, mut e: Id) -> Id {
     while let Node::Index { expr, .. } | Node::Member { expr, .. } = m.node(e) {
         e = *expr;

@@ -27,7 +27,7 @@ const TYPES: &[&str] = &[
     "vec4i", "vec2u", "vec3u", "vec4u", "mat2x2", "mat2x3", "mat2x4", "mat3x2", "mat3x3", "mat3x4", "mat4x2", "mat4x3", "mat4x4",
     "mat2x2f", "mat2x3f", "mat2x4f", "mat3x2f", "mat3x3f", "mat3x4f", "mat4x2f", "mat4x3f", "mat4x4f", "mat2x2h", "mat2x3h", "mat2x4h",
     "mat3x2h", "mat3x3h", "mat3x4h", "mat4x2h", "mat4x3h", "mat4x4h", "array", "atomic", "ptr", "sampler", "sampler_comparison",
-    "binding_array",
+    "binding_array", "buffer", "texel_buffer",
 ];
 
 /// Builtin functions.
@@ -44,24 +44,28 @@ const FUNCTIONS: &[&str] = &[
     "atomicSub", "atomicMax", "atomicMin", "atomicAnd", "atomicOr", "atomicXor", "atomicExchange", "atomicCompareExchangeWeak",
     "pack4x8snorm", "pack4x8unorm", "pack4xI8", "pack4xU8", "pack4xI8Clamp", "pack4xU8Clamp", "pack2x16snorm", "pack2x16unorm",
     "pack2x16float", "unpack4x8snorm", "unpack4x8unorm", "unpack4xI8", "unpack4xU8", "unpack2x16snorm", "unpack2x16unorm",
-    "unpack2x16float", "storageBarrier", "textureBarrier", "workgroupBarrier", "workgroupUniformLoad", "subgroupAdd", "subgroupBallot",
-    "subgroupBroadcast", "subgroupMax", "subgroupMin",
+    "unpack2x16float", "storageBarrier", "textureBarrier", "workgroupBarrier", "workgroupUniformLoad", "bufferView", "bufferArrayView",
+    "bufferLength", "atomicStoreMax", "atomicStoreMin", "subgroupAdd", "subgroupAll", "subgroupAnd", "subgroupAny", "subgroupBallot",
+    "subgroupBroadcast", "subgroupBroadcastFirst", "subgroupElect", "subgroupExclusiveAdd", "subgroupExclusiveMul", "subgroupInclusiveAdd",
+    "subgroupInclusiveMul", "subgroupMax", "subgroupMin", "subgroupMul", "subgroupOr", "subgroupShuffle", "subgroupShuffleDown",
+    "subgroupShuffleUp", "subgroupShuffleXor", "subgroupXor", "quadBroadcast", "quadSwapDiagonal", "quadSwapX", "quadSwapY",
 ];
 
 /// Enumerants: address spaces, access modes, texel formats, builtin values, interpolation,
 /// attribute names. Context dependent in WGSL (a name may take them), but the template types and
 /// attributes are kept as text, so they are never generated or declared.
 const ENUMERANTS: &[&str] = &[
-    "function", "private", "workgroup", "uniform", "storage", "handle", "read", "write", "read_write", "rgba8unorm", "rgba8snorm",
-    "rgba8uint", "rgba8sint", "rgba16uint", "rgba16sint", "rgba16float", "r32uint", "r32sint", "r32float", "rg32uint", "rg32sint",
-    "rg32float", "rgba32uint", "rgba32sint", "rgba32float", "bgra8unorm", "r8unorm", "r8snorm", "r8uint", "r8sint", "rg8unorm", "rg8snorm",
-    "rg8uint", "rg8sint", "r16uint", "r16sint", "r16float", "rg16uint", "rg16sint", "rg16float", "rgb10a2uint", "rgb10a2unorm",
+    "function", "private", "workgroup", "uniform", "storage", "handle", "immediate", "read", "write", "read_write", "rgba8unorm",
+    "rgba8snorm", "rgba8uint", "rgba8sint", "rgba16uint", "rgba16sint", "rgba16float", "r32uint", "r32sint", "r32float", "rg32uint",
+    "rg32sint", "rg32float", "rgba32uint", "rgba32sint", "rgba32float", "bgra8unorm", "r8unorm", "r8snorm", "r8uint", "r8sint", "rg8unorm",
+    "rg8snorm", "rg8uint", "rg8sint", "r16uint", "r16sint", "r16float", "rg16uint", "rg16sint", "rg16float", "rgb10a2uint", "rgb10a2unorm",
     "rg11b10ufloat", "vertex_index", "instance_index", "position", "front_facing", "frag_depth", "sample_index", "sample_mask",
     "local_invocation_id", "local_invocation_index", "global_invocation_id", "workgroup_id", "num_workgroups", "clip_distances",
     "subgroup_invocation_id", "subgroup_size", "perspective", "linear", "flat", "center", "centroid", "sample", "first", "either", "align",
     "binding", "builtin", "compute", "fragment", "group", "id", "interpolate", "invariant", "location", "blend_src", "must_use", "size",
     "vertex", "workgroup_size", "off", "info", "warning", "error", "derivative_uniformity", "f16", "clip_distances",
-    "dual_source_blending", "subgroups",
+    "dual_source_blending", "subgroups", "r16unorm", "r16snorm", "rg16unorm", "rg16snorm", "rgba16unorm", "rgba16snorm", "primitive_index",
+    "subgroup_id", "num_subgroups", "global_invocation_index", "workgroup_index", "subgroup_size_control", "diagnostic",
 ];
 
 /// A name a WGSL declaration can't take and short_names never generates (including `_` and

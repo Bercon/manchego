@@ -40,9 +40,13 @@ pub fn is_module_var(m: &Module, kind: &str) -> bool {
     }
 }
 
-/// WGSL builtins with a side effect (writes, synchronisation).
+/// WGSL builtins with a side effect (writes, synchronisation), and those of subgroups and quads,
+/// whose values depend on which invocations get to them: their calls stay where they are.
 pub fn wgsl_builtin_writes(name: &str) -> bool {
     name.starts_with("atomic")
+        || name.starts_with("subgroup")
+        || name.starts_with("quadSwap")
+        || name == "quadBroadcast"
         || matches!(name, "textureStore" | "workgroupBarrier" | "storageBarrier" | "textureBarrier" | "workgroupUniformLoad")
 }
 
@@ -139,8 +143,9 @@ impl Effects {
                     *writes = true;
                 }
                 // WGSL: a write through a pointer (`*p = x`, `(*p)[i] = x`, `p[i] = x` with p a
-                // pointer parameter: any write to a parameter's root, parameters being immutable)
-                if matches!(m.node(root), Node::Unary { op: "*", .. }) {
+                // pointer parameter: any write to a parameter's root, parameters being immutable,
+                // `bufferView<S>(&b, 0).x = x`)
+                if matches!(m.node(root), Node::Unary { op: "*", .. } | Node::Call { .. }) {
                     *writes = true;
                 }
             }

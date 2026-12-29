@@ -89,9 +89,7 @@ pub(super) fn remote_names(m: &Module) -> (HashSet<String>, HashSet<String>) {
             Node::VarDecl { name, ty, .. } | Node::Param { name, ty, .. } if m.type_name(*ty).starts_with("ptr<") => {
                 pointers.extend([name.clone()])
             }
-            Node::VarDecl { name, init: Some(i), .. } if matches!(m.node(*i), Node::Unary { op: "&", .. }) => {
-                pointers.extend([name.clone()])
-            }
+            Node::VarDecl { name, init: Some(i), .. } if makes_pointer(m, *i) => pointers.extend([name.clone()]),
             Node::Unary { op: "&", expr } => remote.extend(names_in(m, *expr)),
             Node::Call { callee, args } if m.type_name(*callee) == "textureStore" => remote.extend(names_in(m, args[0])),
             _ => {}
