@@ -547,6 +547,14 @@ against the default, smaller / same / bigger:
 - Not tried: the guess as it is with a smaller share of chance in the draw (offline 3.4% of the picks save bits at a quarter of it, but other temperatures were level in builds before), a guess drawn from by its odds instead of the best of 32,
   weights that change with the walk's heat, and builds of 100k steps.
 
+**WGSL locals without a type in `reuse` (lost).** A strict inference said which type each `var x = e;` has (`1` an `i32`, `1.` an `f32`, `vec3(1,2.,3)` a `vec3<f32>`, none where a rule isn't certain), and a dead local
+gave its place to a later one of the same type, which saves its `var`. It finds one such pair in feenikslintu and one in incendium; the other seven pages are the same.
+
+- On those two: −1.2 ±4.5 bytes a page on the seeds to choose on (3 smaller, 3 bigger), **+6.2 ±2.4** on the confirming ones (1 smaller, 5 bigger). Over all six seeds feenikslintu −1.8 ±4.1, incendium +6.8 ±2.6, at 1.01× the processor time.
+- Without a search +1 and −4 bytes, so the size before the search doesn't tell. Why it loses wasn't measured; probably `var` is cheap, repeated so often, and one name ties what the search could name apart.
+- The values computed in Chrome are the same with and without it. A small shader of nothing but such locals got 19 bytes smaller (778 to 759), unsearched, so it may pay on a page with many.
+- Not tried: each pair as a choice of the search.
+
 ## Search algorithms
 
 Measured on the search at Brotli's cost (`search.cost: brotli`).
