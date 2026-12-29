@@ -53,7 +53,7 @@ output:
     # How the .cmd gets its page to the browser: tcp, a raw TCP socket on [::1]:8 that sends the file as an HTTP
     # response (135 bytes; Chrome and Edge); tcp_firefox, the same with a status line Firefox takes
     # too (142 bytes); both 7 more over 8191 bytes; http, HttpListener on [::1]:9999 with the command
-    # hidden in a Brotli metadata block (201 bytes; any browser); safe, HttpListener with nothing
+    # hidden in a Brotli metadata block (191 bytes, 10 more over 8191; any browser); safe, HttpListener with nothing
     # undocumented, for a file that should still run in years (317 bytes; any browser, any folder,
     # the next port if 9999 is taken); zip, no server: Windows 11's tar.exe unpacks the page from the
     # file to .htm beside it, which the default browser opens (48 bytes; any browser). zip packs with

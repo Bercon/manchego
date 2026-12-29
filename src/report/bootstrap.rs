@@ -13,17 +13,24 @@ pub fn bootstrap_info(server: Bootstrap, cmd: &[u8], header: usize) -> StatInfo 
         let words: Vec<String> = cmd[..end].split(|&b| b == b' ').map(shown).collect();
         format!("{}\n{}", words.join(" "), shown(&cmd[(end + 1).min(header)..header]))
     } else {
-        String::from_utf8_lossy(&cmd[..header]).trim_end().replace('\r', "\n")
+        String::from_utf8_lossy(&cmd[..header]).trim_end_matches('\0').trim_end().replace('\r', "\n")
     };
     let text = match server {
         Bootstrap::Http => format!(
-            "The .cmd's first line, run by cmd when the file is opened.\n\
+            "The .cmd's first line, run by cmd when the file is opened. The whole file is one Brotli stream.\n\
              - A Brotli stream may start with a metadata block that decoders skip: this line is one.\n\
-             - Its first character is `,`, which cmd ignores; the second, `{}`, is the block's length: {} bytes, the rest of the line padded with spaces.\n\
-             - PowerShell listens on http://[::1]:9999/, opens the browser there and answers with this very file, sent with Content-Encoding: br.\n\
+             - Its first character is `,`, which cmd ignores. The second, `{0}`, is the block's length, the other {1} bytes. {3}.\n\
+             - PowerShell listens on http://[::1]:9999/, opens the browser there and answers with this very file, sent with Content-Encoding: br. `|% G*t`, `|% R*e`, `|% Ad*` and `|% Cl*` call GetContext, take its Response and call AddHeader and Close (`%%` is a `%` in a batch file). `KeepAlive=0` ends the connection after the page: otherwise Windows would reset it when PowerShell exits.\n\
+             - {2}\n\
              - The browser's Brotli decoder skips the metadata block and inflates the page.",
             char::from(cmd[1]),
             header - 2,
+            if line.contains("&exit") {
+                "`&exit` ends cmd before the compressed page."
+            } else {
+                "The line ends in a NUL, and the compressed page has no CR LF or LF CR, which ends cmd there: no `exit` is needed."
+            },
+            if cmd[1] == b'^' { "To cmd it is the escape character, and `^p` is `p`" } else { "`cd.` does nothing" },
         ),
         Bootstrap::Safe => format!(
             "The .cmd's one line of text, run by cmd when the file is opened. Nothing in it relies on undocumented behaviour.\n\

@@ -10,9 +10,19 @@ use std::io::Write;
 const LAUNCH: &str = "powershell($h=[Net.HttpListener]@{}).Prefixes.Add(($u='http://[::1]:9999/'));\
 $h.Start();saps $u;($r=$h.GetContext().Response).Headers.Add('Content-Encoding:br');\
 $r.Close((gc '%~f0' -En 3),1)&exit/b";
-const META_EXPLORER: &str = ",cd.&powershell($h=[Net.HttpListener]@{}).Prefixes.Add(($u='http://[::1]:9999/'));\
-$h.Start();saps $u;($r=$h.GetContext().Response).Headers.Add('Content-Encoding:br');\
-$r.Close((gc '%~f0' -En 3),1)&exit";
+
+/// The HttpListener bootstrap's header, for a `.cmd` cmd stops in by itself (fits). The whole file is
+/// the page's Brotli stream: `,^` is the head of a metadata block, and the rest of the line its body,
+/// 2 * `^` + 1 bytes. cmd skips the comma, and `^p` is `p` to it.
+///
+/// It has no `&exit`: the NUL ends the command, and the batch. Without KeepAlive=0 Windows resets the
+/// connection when PowerShell exits, and a browser that hasn't read the page by then loses it.
+const HTTP: &str = ",^powershell(\"$h=[Net.HttpListener]@{}).Prefixes.Add(($u='http://[::1]:9999/'));$h.Start();saps $u;\
+($r=$h|%% G*t|%% R*e)|%% Ad* Content-Encoding br;$r.KeepAlive=0;$r|%% Cl* (gc '%~f0'-En 3)1\0";
+/// HTTP for any stream at any size: `&exit` ends cmd behind the line. `cd.` does nothing, and its `c`
+/// makes the block long enough (the space before -En fills it).
+const HTTP_EXIT: &str = ",cd.&powershell(\"$h=[Net.HttpListener]@{}).Prefixes.Add(($u='http://[::1]:9999/'));$h.Start();saps $u;\
+($r=$h|%% G*t|%% R*e)|%% Ad* Content-Encoding br;$r.KeepAlive=0;$r|%% Cl* (gc '%~f0' -En 3)1\"&exit\n";
 
 /// The TCP bootstrap's header for Chromium (Chrome, Edge), for a `.cmd` cmd stops in by itself (fits).
 /// The file is an HTTP response as it is: line 1 is a status line and a header to the browser (a CR
@@ -61,7 +71,8 @@ pub enum Bootstrap {
     Tcp,
     /// TCP, Chromium and Firefox: the 142-byte header, or the 149-byte one over 8191 bytes
     TcpFirefox,
-    /// HttpListener: META_EXPLORER in the metadata block, 201 bytes, any browser
+    /// HttpListener, the command in the stream's metadata block, any browser: the 191-byte header, or
+    /// the 201-byte one over 8191 bytes
     Http,
     /// HttpListener with SAFE in front of the stream, 317 bytes: any browser, any path, and only
     /// what is documented
@@ -83,27 +94,32 @@ impl Bootstrap {
         }
     }
 
-    /// The TCP headers: the one for a stream that stops cmd by itself (fits), and the one for any.
-    fn tcp(self) -> Option<(&'static str, &'static str)> {
+    /// The headers: the one for a stream that stops cmd by itself (fits), and the one for any.
+    fn headers(self) -> Option<(&'static str, &'static str)> {
         match self {
-            Bootstrap::Http | Bootstrap::Safe | Bootstrap::Zip => None,
+            Bootstrap::Safe | Bootstrap::Zip => None,
+            Bootstrap::Http => Some((HTTP, HTTP_EXIT)),
             Bootstrap::Tcp => Some((TCP, TCP_EXIT)),
             Bootstrap::TcpFirefox => Some((TCP_FIREFOX, TCP_FIREFOX_EXIT)),
         }
     }
 
     /// The `.cmd`, and how many of its bytes are the header in front of the compressed page. Http: the
-    /// script in the metadata block (the header's first byte is the one of the stream it replaces).
-    /// TCP: the header, then the stream without its empty metadata block (the browser reads the body
-    /// as a bare Brotli stream). Safe: the header, then that same bare stream.
+    /// header, a metadata block, in place of the stream's empty one, its first byte. TCP: the header,
+    /// then the stream without that block (the browser reads the body as a bare Brotli stream). Safe:
+    /// the header, then that same bare stream.
     pub fn write(self, stream: &[u8]) -> Result<(Vec<u8>, usize)> {
-        if self == Bootstrap::Zip {
-            return Err("a ZIP .cmd has no Brotli stream".into());
-        }
-        let (header, body) = match self.tcp() {
-            Some((short, any)) => fits(short, stream).map_or_else(|| (any, plain_stream(stream)), |body| (short, body)),
-            None if self == Bootstrap::Safe => (SAFE, plain_stream(stream)),
-            None => return Ok((bootstrap(stream, META_EXPLORER)?, 2 + meta_len(META_EXPLORER))),
+        let (header, body) = match self.headers() {
+            _ if self == Bootstrap::Zip => return Err("a ZIP .cmd has no Brotli stream".into()),
+            _ if self == Bootstrap::Http && stream.first() != Some(&0x0C) => {
+                return Err("output.server http: the stream doesn't start with WBITS 16 and an empty metadata block".into());
+            }
+            None => (SAFE, plain_stream(stream)),
+            Some((short, any)) => match self.fits(stream) {
+                Some(body) => (short, body),
+                None if self == Bootstrap::Http => (any, stream[1..].to_vec()),
+                None => (any, plain_stream(stream)),
+            },
         };
         Ok(([header.as_bytes(), &body].concat(), header.len()))
     }
@@ -113,38 +129,45 @@ impl Bootstrap {
     /// starts with a CR and a NUL (open_stream). A written TCP file is a byte bigger than this where
     /// zeros of the page's last symbol run into that byte.
     pub fn bits(self, stream_bits: usize) -> usize {
-        let body = stream_bits - 7;
-        let Some((short, any)) = self.tcp() else {
-            return if self == Bootstrap::Safe { SAFE.len() * 8 + body } else { (1 + meta_len(META_EXPLORER)) * 8 + stream_bits };
-        };
-        if short.len() + (body + 3).div_ceil(8) <= CMD_BUFFER { short.len() * 8 + body + 3 } else { any.len() * 8 + body }
+        let Some((short, any)) = self.headers() else { return SAFE.len() * 8 + stream_bits - 7 };
+        let (dropped, more) = if self == Bootstrap::Http { (8, 0) } else { (7, 3) };
+        let body = stream_bits - dropped;
+        if short.len() + (body + more).div_ceil(8) <= CMD_BUFFER { short.len() * 8 + body + more } else { any.len() * 8 + body }
     }
 
-    /// For a page whose stream the short TCP header doesn't fit, as for its line break pair: a stream
+    /// For a page whose stream the short header doesn't fit, as for its line break pair: a stream
     /// of a coding near `coding` that it does, the `.cmd` as small as this stream's bits would have it
     /// (or a byte or so more, if there is none). None: the stream will do, or nothing helps. `meter`:
     /// the one that wrote it.
     pub(super) fn refit(self, stream: &[u8], page: &recode::Page, coding: &recode::Coding, meter: &mut recode::Meter) -> Option<Vec<u8>> {
-        let (short, any) = self.tcp()?;
+        let (short, any) = self.headers()?;
         let bits = stream_bits(stream);
         let cost = self.bits(bits);
-        if cost > CMD_BUFFER * 8 || fits(short, stream).is_some() {
+        if cost > CMD_BUFFER * 8 || self.fits(stream).is_some() {
             return None;
         }
         let size = cost.div_ceil(8);
         (size..size + any.len() - short.len()).find_map(|size| {
             let wanted = |s: &[u8]| {
-                fits(short, s).is_some_and(|body| short.len() + body.len() <= size && decode_open(&body).is_some_and(|v| v == page.data))
+                self.fits(s).is_some_and(|body| {
+                    let served = if self == Bootstrap::Http { decode(s) } else { decode_open(&body) };
+                    short.len() + body.len() <= size && served.is_some_and(|v| v == page.data)
+                })
             };
             recode::another(page, coding, meter, (size * 8 - (cost - bits)) as u32, wanted)
         })
     }
-}
 
-/// The body for a header without `&exit`, if cmd stops by itself in the file they make: it reads
-/// the file whole, and no line break pair in the page ends a read early.
-fn fits(header: &str, stream: &[u8]) -> Option<Vec<u8>> {
-    open_stream(stream).filter(|body| header.len() + body.len() <= CMD_BUFFER)
+    /// The body for the header without `&exit`, if cmd stops by itself in the file they make: it reads
+    /// the file whole, and no line break pair in the page ends a read early.
+    fn fits(self, stream: &[u8]) -> Option<Vec<u8>> {
+        let (short, _) = self.headers()?;
+        let body = match self {
+            Bootstrap::Http => stream.get(1..).filter(|body| stream[0] == 0x0C && !line_break_pair(body)).map(<[u8]>::to_vec),
+            _ => open_stream(stream),
+        };
+        body.filter(|body| short.len() + body.len() <= CMD_BUFFER)
+    }
 }
 
 static BOOTSTRAP: std::sync::RwLock<Bootstrap> = std::sync::RwLock::new(Bootstrap::Tcp);
@@ -157,28 +180,6 @@ pub fn set_bootstrap(b: Bootstrap) {
 /// The bootstrap in use: Tcp unless set_bootstrap set another.
 pub fn bootstrap_in_use() -> Bootstrap {
     *BOOTSTRAP.read().unwrap()
-}
-
-/// The .cmd file: the script in the metadata block, then the rest of the stream.
-fn bootstrap(stream: &[u8], script: &str) -> Result<Vec<u8>> {
-    if stream[0] != 0x0C {
-        return Err("meta bootstrap: the stream doesn't start with WBITS 16 and an empty metadata block".into());
-    }
-    let line = script.as_bytes();
-    if line[0] != 0x2C || line[1] >= 0x80 {
-        return Err("meta bootstrap: the script must start with ',' and an ASCII character".into());
-    }
-    let meta_len = meta_len(script);
-    let body = &line[2..];
-    if body.len() + 1 > meta_len {
-        return Err(format!("meta bootstrap: the script is {} bytes too long", body.len() + 1 - meta_len));
-    }
-    let mut out = Vec::with_capacity(2 + meta_len + stream.len());
-    out.extend_from_slice(line);
-    out.resize(2 + meta_len - 1, b' ');
-    out.push(b'\n');
-    out.extend_from_slice(&stream[1..]);
-    Ok(out)
 }
 
 /// The stream as a plain `.br` file, for a compo that takes the compressed page with no bootstrap:
@@ -308,11 +309,6 @@ rem Serves {br_name} on http://[::1]:9999/ with Content-Encoding: br and opens t
     )
 }
 
-/// The metadata block's length for a script starting ',' + c: 2 * c + 1.
-fn meta_len(script: &str) -> usize {
-    ((script.as_bytes()[1] as usize) << 1) + 1
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -337,7 +333,7 @@ mod tests {
     /// decoding to the page.
     #[test]
     fn bootstraps_are_their_costs() {
-        let sizes = [(TCP, 135), (TCP_EXIT, 142), (TCP_FIREFOX, 142), (TCP_FIREFOX_EXIT, 149), (SAFE, 317)];
+        let sizes = [(TCP, 135), (TCP_EXIT, 142), (TCP_FIREFOX, 142), (TCP_FIREFOX_EXIT, 149), (HTTP, 191), (HTTP_EXIT, 201), (SAFE, 317)];
         for (h, size) in sizes {
             assert_eq!(h.len(), size, "{h}");
         }
@@ -347,13 +343,14 @@ mod tests {
                 let s = stream(&p, Mode::Generic, 0);
                 let (cmd, n) = b.write(&s).unwrap();
                 let (short, open) = match b {
-                    Bootstrap::Http => (201, false),
+                    Bootstrap::Http => (HTTP.len(), false),
                     Bootstrap::Safe => (SAFE.len(), false),
                     Bootstrap::Zip => unreachable!(),
                     Bootstrap::Tcp => (TCP.len(), n != TCP_EXIT.len()),
                     Bootstrap::TcpFirefox => (TCP_FIREFOX.len(), n != TCP_FIREFOX_EXIT.len()),
                 };
-                let bits = if n == short { b.bits(stream_bits(&s)) } else { n * 8 + stream_bits(&s) - 7 };
+                let dropped = if b == Bootstrap::Http { 8 } else { 7 };
+                let bits = if n == short { b.bits(stream_bits(&s)) } else { n * 8 + stream_bits(&s) - dropped };
                 let over = cmd.len() - bits.div_ceil(8);
                 assert!(over <= 1, "{b:?}: {over}");
                 exact += (n == short && over == 0) as usize;
@@ -379,10 +376,35 @@ mod tests {
         }
     }
 
+    /// The HttpListener headers are one metadata block each, to their last byte, of a stream with a
+    /// 64 KB window: what follows is where the next block starts. The block's length is in the second
+    /// byte, so the command and it go together.
+    #[test]
+    fn http_headers_are_metadata_blocks() {
+        for h in [HTTP, HTTP_EXIT] {
+            let b = h.as_bytes();
+            assert!(h.is_ascii() && b[0] == b',' && b.len() == 2 + 2 * b[1] as usize + 1, "{h}");
+            // an empty last block behind it
+            assert_eq!(decode(&[b, &[3]].concat()).unwrap(), b"");
+        }
+        let code = |h: &'static str, end| h[h.find("powershell").unwrap()..].strip_suffix(end).unwrap().replace("' -En", "'-En");
+        assert_eq!(code(HTTP, "\0"), code(HTTP_EXIT, "\"&exit\n"));
+        assert!(Bootstrap::Http.write(&[0x1B, 0]).is_err());
+    }
+
     /// cmd's rules for a `.cmd` (docs/BOOTSTRAP.md): `&exit` ends line 1, or the file is one read and
     /// its only line break pair is the header's last LF and the body's first CR, with a NUL behind it.
+    /// The HttpListener header has the NUL itself, and no line break anywhere before it.
     fn cmd_stops(cmd: &[u8], n: usize) {
         let header = std::str::from_utf8(&cmd[..n]).unwrap();
+        if header == HTTP {
+            assert!(cmd.len() <= CMD_BUFFER && !line_break_pair(cmd), "{}", cmd.len());
+            assert_eq!(cmd.iter().position(|b| b"\0\r\n".contains(b)), Some(n - 1));
+            return;
+        }
+        if header == HTTP_EXIT {
+            return;
+        }
         assert!(!header.contains('\0') && header.ends_with("\n\n"), "{header}");
         if header.lines().next().unwrap().ends_with("&exit") {
             return;
@@ -393,24 +415,30 @@ mod tests {
         assert_eq!(cmd[n..n + 2], *b"\r\0");
     }
 
+    /// The Brotli stream the browser gets of a `.cmd` with a header of n bytes: with HttpListener the
+    /// whole file is.
+    fn served(b: Bootstrap, cmd: &[u8], n: usize) -> &[u8] {
+        if b == Bootstrap::Http { cmd } else { &cmd[n..] }
+    }
+
     /// Every header the build writes is one cmd stops behind, whatever the page: some thousand streams
     /// of about 4 KB, of which 1 in 8 has a line break pair.
     #[test]
     fn cmd_stops_behind_every_header() {
-        assert!(META_EXPLORER.ends_with("&exit"));
+        assert!(HTTP_EXIT.ends_with("\"&exit\n") && HTTP_EXIT.lines().count() == 1);
         let mut headers = std::collections::BTreeMap::new();
         for len in 5000..6000 {
             let page = noise(len, 23, "();function(");
             let s = stream(&page[..len], Mode::Generic, 0);
-            for b in [Bootstrap::Tcp, Bootstrap::TcpFirefox] {
+            for b in [Bootstrap::Tcp, Bootstrap::TcpFirefox, Bootstrap::Http] {
                 let (cmd, n) = b.write(&s).unwrap();
                 cmd_stops(&cmd, n);
-                assert!(decode_open(&cmd[n..]).unwrap() == page[..len], "{b:?} {len}");
-                *headers.entry((b == Bootstrap::Tcp, n)).or_insert(0) += 1;
+                assert!(decode_open(served(b, &cmd, n)).unwrap() == page[..len], "{b:?} {len}");
+                *headers.entry((b as usize, n)).or_insert(0) += 1;
             }
         }
         println!("{headers:?}");
-        for (key, least) in [((true, 135), 800), ((true, 142), 50), ((false, 142), 800), ((false, 149), 50)] {
+        for (key, least) in [((0, 135), 800), ((0, 142), 50), ((1, 142), 800), ((1, 149), 50), ((2, 191), 800), ((2, 201), 50)] {
             assert!(headers.get(&key).is_some_and(|&n| n >= least), "{key:?}: {headers:?}");
         }
     }
@@ -428,9 +456,9 @@ mod tests {
             let coding = recode::read(&stream(data, Mode::Generic, 0), data).unwrap();
             let first = recode::Meter::best().stream(&page, &coding);
             let mut pairs = 0;
-            for b in [Bootstrap::Tcp, Bootstrap::TcpFirefox] {
-                let short = b.tcp().unwrap().0;
-                let had = fits(short, &first).is_none();
+            for b in [Bootstrap::Tcp, Bootstrap::TcpFirefox, Bootstrap::Http] {
+                let short = b.headers().unwrap().0;
+                let had = b.fits(&first).is_none();
                 let better = b.refit(&first, &page, &coding, &mut recode::Meter::best());
                 assert_eq!(better.is_some(), had);
                 let (cmd, n) = b.write(better.as_ref().unwrap_or(&first)).unwrap();
@@ -438,13 +466,13 @@ mod tests {
                 assert_eq!(n, short.len());
                 let size = b.bits(stream_bits(&first)).div_ceil(8);
                 assert!(cmd.len() <= size + usize::from(!had), "{} for {size}", cmd.len());
-                assert!(decode_open(&cmd[n..]).unwrap() == *data);
+                assert!(decode_open(served(b, &cmd, n)).unwrap() == *data);
                 pairs += usize::from(had);
             }
             pairs
         });
         let (pairs, pages) = (pairs.iter().sum::<usize>(), pages.len());
-        println!("{pairs} of {pages} pages' two files with a pair");
+        println!("{pairs} of {pages} pages' three files with a pair");
         assert!(pairs > 20, "{pairs}");
     }
 
@@ -454,11 +482,11 @@ mod tests {
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
         crate::search::optimizer::par_map(&pages(), threads, |p| {
             let html = String::from_utf8(p.clone()).unwrap().replace("<html>\n", "<html>");
-            for b in [Bootstrap::Tcp, Bootstrap::TcpFirefox] {
+            for b in [Bootstrap::Tcp, Bootstrap::TcpFirefox, Bootstrap::Http] {
                 let (cmd, n) = b.write(&compress_page(&html, Some(b), None, recode::Effort { chains: 2, steps: 1_000 }).unwrap()).unwrap();
                 cmd_stops(&cmd, n);
-                assert_eq!(n, b.tcp().unwrap().0.len());
-                assert!(decode_open(&cmd[n..]).unwrap() == page_bytes(&html));
+                assert_eq!(n, b.headers().unwrap().0.len());
+                assert!(decode_open(served(b, &cmd, n)).unwrap() == page_bytes(&html));
             }
         });
     }
@@ -477,9 +505,9 @@ mod tests {
         page
     }
 
-    /// Over CMD_BUFFER bytes the TCP headers are the ones with `&exit`, and the cost says so.
+    /// Over CMD_BUFFER bytes the headers are the ones with `&exit`, and the cost says so.
     #[test]
-    fn big_tcp_files_exit() {
+    fn big_files_exit() {
         let mut sizes = [0, 0];
         for len in (14800..=16000).step_by(30) {
             let mut page = noise(len, 23, "();function(");
@@ -496,6 +524,12 @@ mod tests {
                 }
                 sizes[big as usize] += 1;
             }
+            let (cmd, n) = Bootstrap::Http.write(&s).unwrap();
+            cmd_stops(&cmd, n);
+            let bits = Bootstrap::Http.bits(stream_bits(&s));
+            let big = HTTP.len() + s.len() - 1 > CMD_BUFFER;
+            assert_eq!(bits, if big { HTTP_EXIT.len() } else { HTTP.len() } * 8 + stream_bits(&s) - 8, "{len}");
+            assert!(if big { n == HTTP_EXIT.len() } else { n == HTTP.len() || line_break_pair(&s[1..]) }, "{len}");
         }
         assert!(sizes[0] > 0 && sizes[1] > 0, "both headers: {sizes:?}");
     }

@@ -564,7 +564,8 @@ pub fn another(page: &Page, from: &Coding, m: &mut Meter, limit: u32, wanted: im
     // the codes as written take a tenth of a second, those chosen closely a few milliseconds for a
     // few bits more: enough to tell the codings that can't fit
     let mut close = Meter::with(Care::Close);
-    let most = limit + CLOSE;
+    // (more for a coding whose own closely chosen codes are further off)
+    let most = limit + CLOSE.max(close.bits(page, from).saturating_sub(m.bits(page, from)));
     let mut now = State::new(page, from.clone(), &mut w);
     // (the state's bits are those of the quick codes, a little more than the stream's)
     let limit = limit.max(now.bits);
