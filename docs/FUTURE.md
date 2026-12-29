@@ -63,7 +63,6 @@ chosen on the nine examples hold for others.
 - **The guess for PPMd,** and the new moves in the ZIP's walks. They share the freer names: in short searches 23 bytes a
   page smaller, but feenikslintu and incendium 10–32 bigger.
 - **Rare symbols removed in the final stage,** aimed at the costliest ones: perhaps half a byte.
-- **Styles that a script assigns whole,** written otherwise as the markup is: 4 bits on one of 12 pages.
 
 ## Features
 

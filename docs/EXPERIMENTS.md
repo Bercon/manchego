@@ -555,6 +555,13 @@ gave its place to a later one of the same type, which saves its `var`. It finds 
 - The values computed in Chrome are the same with and without it. A small shader of nothing but such locals got 19 bytes smaller (778 to 759), unsearched, so it may pay on a page with many.
 - Not tried: each pair as a choice of the search.
 
+- **Styles a script assigns whole** (`c.style='position:fixed;left:0;top:0'`), written otherwise as the last step writes the markup: the order, case and spaces of the declarations and the `;` at the end.
+  Only for an element that the markup has by its id and the script never sets, only where nothing uses the assignment's value, and only if the script does nothing else with a style than to set or read one property of it.
+  Of the nine examples feenikslintu and incendium have such a style (the `minimal` template, too), so only these two can change. On all six seeds (0, 100, 200, 1000, 1100, 1200; 20k steps) 3 of their 12 pages
+  did: 4, 8 and 11 bits smaller by the step's own count, −0.17 ±0.11 bytes a page (2 smaller, 10 the same, 0 bigger). On the seeds to choose on nothing changed; on the three to confirm on −0.33 ±0.21 (2 / 4 / 0).
+  Under two standard errors, and spread over the nine examples under 0.1 bytes a page, for about 175 more lines, tests included, that must be right about what a script does. Processor time 1.00×. Lost.
+  Not tried: `style.cssText=` and markup in the script's strings (no example has either), elements that the script makes (`createElement`), the string's quotes, and changing the style during the search.
+
 ## Search algorithms
 
 Measured on the search at Brotli's cost (`search.cost: brotli`).
