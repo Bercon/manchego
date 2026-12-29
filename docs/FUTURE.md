@@ -31,16 +31,9 @@ What the last round of experiments left open, the most promising first. The gain
 
 | # | Step | Expected gain |
 |---:|---|---|
-| 1 | [Shared script names where they pay](#shared-script-names-where-they-pay) | 4–6 bytes on two of nine pages |
-| 2 | [A longer final stage, or a better one](#a-longer-final-stage-or-a-better-one) | up to 3 bytes a page |
-| 3 | [Walks that share what they found](#walks-that-share-what-they-found) | a few bytes a page at 100k steps |
-| 4 | [Between 1 KB and 4 KB](#between-1-kb-and-4-kb) | unknown |
-
-### Shared script names where they pay
-
-Script variables that are never live together may share a name. That takes 20 bytes off core_critical, but newton_protocol and knits_n_sips end 4–6 bytes bigger with it than without. So a search with more choices ends worse there, and the
-walks that keep the names apart in all rounds but the last don't save it. Not tried: a few walks that never share and come to the end on their own, with the smaller page written; or a look at which shared
-names those two pages end with, and what parting them saves.
+| 1 | [A longer final stage, or a better one](#a-longer-final-stage-or-a-better-one) | up to 3 bytes a page |
+| 2 | [Walks that share what they found](#walks-that-share-what-they-found) | a few bytes a page at 100k steps |
+| 3 | [Between 1 KB and 4 KB](#between-1-kb-and-4-kb) | unknown |
 
 ### A longer final stage, or a better one
 

@@ -562,6 +562,23 @@ gave its place to a later one of the same type, which saves its `var`. It finds 
   Under two standard errors, and spread over the nine examples under 0.1 bytes a page, for about 175 more lines, tests included, that must be right about what a script does. Processor time 1.00×. Lost.
   Not tried: `style.cssText=` and markup in the script's strings (no example has either), elements that the script makes (`createElement`), the string's quotes, and changing the style during the search.
 
+**Script names shared only where that pays (lost).**
+
+- **A few walks that never share names, to the end on their own:** 8 of the 32 walks form a line of their own from the first round on, get the polish and the last polish by themselves, and the page
+  written smaller is kept. −0.07 ±0.92 bytes a page at 1.21× the processor time (27 builds of 20k steps, seeds 0, 100 and 200, 10 / 9 / 8 smaller, same, bigger), where 30k steps gave −2.59 ±1.20 at 1.33×. Of the 24 pages with names
+  to share, the line of its own won one (knits_n_sips, by 34 bits); on the others it ended 26 to 225 bits behind. By page: knits_n_sips −3, −5, +5, newton_protocol +5, −3, −3, core_critical −6, +7, −6. With the end chosen before the last
+  polish, by the walks' cost, it takes no more time (0.97×) but gives +0.11 ±0.90 (9 / 10 / 8). With 16 of the 32 walks and that choice +2.41 ±1.24 at 0.98× (9 / 4 / 14), perhaps as too few walks are left that share
+  (core_critical −5, +16, +10). 16 walks with both ends finished: −1.8 ±2.1 at 1.30× on seed 0 alone, the eight pages with names to share, then stopped.
+- **The names the two pages end with, parted:** newton_protocol ends with 5–6 of 125 possible pairs sharing a name, knits_n_sips with 2–3 of 8. Every other name for each variable that shares, the 16 cheapest with a short final stage
+  each: the best parting costs 12 bits in the median, and of 98 variables on 12 finished pages 3 save anything, 1 bit each. On those two pages it is 3 of 38, and 5 more cost nothing. All names parted, then both
+  polishes again, against the end it came from: newton_protocol −1, +30 and +37 bits, knits_n_sips −4, 0 and −2, core_critical +92, virgo_1302 +60, highway_4k +117, kornell_box +23, fluid_dynamics_101 +5, feenikslintu −13 (seeds 0, 100 and 200
+  for the first two, 0 for the others). That is under a byte on the two pages for a polish more, so no move or step was built from it.
+- **The best second end given both polishes too,** the control: smaller on 4 of the same 12 pages, by up to 69 bits. An end that shares does as well as a second try as one that doesn't.
+- **The loss itself doesn't show here:** with no names shared at all newton_protocol and knits_n_sips are −2.0 ±1.7 bytes on seeds 0, 100 and 200, +1.3 ±2.7 on 1000, 1100 and 1200, −0.3 ±1.6 over the 12 builds
+  (7 / 1 / 4). So the 4–6 bytes measured before can't be told from the seeds' noise.
+
+- Not measured: the walks of their own on seeds 1000, 1100 and 1200, as none passed the choice, and longer builds.
+
 ## Search algorithms
 
 Measured on the search at Brotli's cost (`search.cost: brotli`).
