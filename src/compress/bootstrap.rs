@@ -6,11 +6,6 @@ use crate::glsl::parse::Result;
 use crate::recode;
 use std::io::Write;
 
-/// The command line `<name>_launch.cmd` is made of (launcher).
-const LAUNCH: &str = "powershell($h=[Net.HttpListener]@{}).Prefixes.Add(($u='http://[::1]:9999/'));\
-$h.Start();saps $u;($r=$h.GetContext().Response).Headers.Add('Content-Encoding:br');\
-$r.KeepAlive=0;$r.Close((gc '%~f0' -En 3),1)&exit/b";
-
 /// The HttpListener bootstrap's header, for a `.cmd` cmd stops in by itself (fits). The whole file is
 /// the page's Brotli stream: `,^` is the head of a metadata block, and the rest of the line its body,
 /// 2 * `^` + 1 bytes. cmd skips the comma, and `^p` is `p` to it.
@@ -291,22 +286,31 @@ fn decode_open(stream: &[u8]) -> Option<Vec<u8>> {
     Some(w.into_inner().unwrap_or_else(|v| v))
 }
 
-/// `<name>_launch.cmd`, written beside a `<name>.html.br`: LAUNCH as a plain batch file that
-/// serves the `.br` next to it (not itself) with Content-Encoding: br and Content-Type: text/html, so
-/// the stream can be watched without a web server. Not part of the entry and not counted against the budget.
-pub fn launcher(br_name: &str) -> String {
-    let file = format!("%~dp0{}", br_name.replace('\'', "''"));
-    let line = LAUNCH.replace("'%~f0'", &format!("'{file}'"));
-    // the .cmd leaves the type to the browser's sniffing; a launcher has bytes to spare
-    let line = line.replace("Headers.Add('Content-Encoding:br');", "Headers.Add('Content-Encoding:br');$r.ContentType='text/html';");
-    assert!(line.contains("ContentType"), "LAUNCH sets Content-Encoding");
-    assert!(line.contains(&file), "LAUNCH reads '%~f0'");
-    format!(
-        "@echo off
-rem Serves {br_name} on http://[::1]:9999/ with Content-Encoding: br and opens the browser there.
-{line}
-"
-    )
+/// `<name>_launch.cmd`, written beside a `<name>.html.br`: a batch file that serves the `.br` the way
+/// SAFE serves itself, so the stream can be watched without a web server. It finds the `.br` by its own
+/// name, as cmd would misread letters outside ASCII and `%` in a name written here. Where something fails,
+/// the console stays open with the message. Not part of the entry and not counted against the budget.
+pub fn launcher() -> String {
+    let command = SAFE.strip_prefix("set \"f=%~f0\"&").and_then(|c| c.strip_suffix("&exit/b\r\n")).expect("SAFE's frame");
+    let whole = command.replace("|select -Skip 332", "");
+    assert!(whole.len() < command.len(), "SAFE skips its own line");
+    // (7 characters: `_launch`)
+    [
+        "@echo off",
+        "rem Serves the .html.br beside this file with Content-Encoding: br and opens the browser there.",
+        "setlocal",
+        "set \"f=%~dpn0\"",
+        "set \"f=%f:~0,-7%.html.br\"",
+        "if exist \"%f%\" goto serve",
+        "echo Not found: \"%f%\"",
+        "pause",
+        "exit/b 1",
+        ":serve",
+        &whole,
+        "if errorlevel 1 pause",
+        "",
+    ]
+    .join("\r\n")
 }
 
 #[cfg(test)]
@@ -316,16 +320,11 @@ mod tests {
 
     #[test]
     fn launcher_serves_the_br_beside_it() {
-        let l = launcher("it's.html.br");
-        assert!(l.starts_with(
-            "@echo off
-"
-        ));
-        assert!(l.contains("powershell($h=[Net.HttpListener]"));
-        assert!(l.contains("(gc '%~dp0it''s.html.br' -En 3)"));
-        assert!(!l.contains("%~f0") && !l.contains(",f 2>nul"));
-        assert!(l.contains("$r.ContentType='text/html'") && l.contains("$r.KeepAlive=0"));
-        assert!(l.trim_end().ends_with("exit/b"));
+        let l = launcher();
+        assert!(l.is_ascii() && l.starts_with("@echo off\r\n") && l.ends_with("\r\n"));
+        assert!(l.contains("\r\npowershell -nop \"do{$h=[Net.HttpListener]@{};"));
+        assert!(l.contains("$r.KeepAlive=0;$r.Close((gc -lit $env:f -En Byte),1)\"\r\n"));
+        assert!(!l.contains("%~f0") && !l.contains("-Skip"));
     }
 
     /// The headers' sizes, and each bootstrap's .cmd is the size its cost says, or a byte more where

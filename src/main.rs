@@ -415,10 +415,10 @@ fn write_outputs(out: &build::Output, project: &Project, history: bool) {
     for ext in [".cmd", ".html.br"].into_iter().filter(|&e| e != out.entry_ext) {
         let _ = std::fs::remove_file(out_dir.join(format!("{}{ext}", project.name)));
     }
-    // <name>_launch.cmd: serves the .html.br the way the .cmd serves itself
+    // <name>_launch.cmd: serves the .html.br the way the safe .cmd serves itself
     let launch_path = out_dir.join(format!("{}_launch.cmd", project.name));
     if out.entry_ext == ".html.br" {
-        write(&launch_path, compress::launcher(&format!("{}.html.br", project.name)).as_bytes());
+        write(&launch_path, compress::launcher().as_bytes());
         manchego::note!(
             "Wrote {} (serves {}.html.br with Content-Encoding: br and opens the browser)",
             launch_path.display(),

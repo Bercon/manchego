@@ -125,7 +125,7 @@ fn files_of_each_bootstrap() {
 
     runs(&dir, &["--no-search", "--output.bootstrap", "none"]);
     assert_eq!(names(&build), ["data", "minimal.html.br", "minimal_launch.cmd", "minimal_report.html", "minimal_uncompressed.html"]);
-    assert!(read(build.join("minimal_launch.cmd")).contains("minimal.html.br"));
+    assert!(read(build.join("minimal_launch.cmd")).contains(".html.br"));
 
     runs(&dir, &["--no-search", "--output.bootstrap", "cmd_safe"]);
     assert_eq!(names(&build), ["data", "minimal.cmd", "minimal_report.html", "minimal_safe.cmd", "minimal_uncompressed.html"]);
