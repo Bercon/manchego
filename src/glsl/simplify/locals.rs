@@ -4,7 +4,7 @@
 use super::analysis::*;
 use super::calls::is_constant;
 use crate::glsl::ast::{Id, Lang, Module, Node};
-use crate::glsl::effects::walk;
+use crate::glsl::effects::{asks_neighbours, in_branch, walk};
 use crate::glsl::print::format_literal;
 use crate::glsl::resolve::{Resolver, Symbol};
 use crate::glsl::tree::*;
@@ -49,6 +49,9 @@ pub(super) fn inline_single_use_locals(m: &mut Module) -> bool {
                     continue;
                 }
                 if names.iter().any(|n| declared_in(m, between).contains(n)) {
+                    continue;
+                }
+                if asks_neighbours(m, init) && in_branch(m, &parents, block, k + 1, refn) {
                     continue;
                 }
                 if !replace_node(m, body, refn, init) {
@@ -176,6 +179,9 @@ pub fn multi_use_candidates(m: &Module) -> Vec<(Id, Id, usize, Id, Vec<Id>)> {
                     continue;
                 }
                 if names.iter().any(|n| declared_in(m, between).contains(n)) {
+                    continue;
+                }
+                if asks_neighbours(m, *init) && nodes[1..].iter().any(|&u| in_branch(m, &parents, block, k + 1, u)) {
                     continue;
                 }
                 out.push((*f, block, k, d, nodes[1..].to_vec()));

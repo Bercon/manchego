@@ -50,6 +50,75 @@ pub fn wgsl_builtin_writes(name: &str) -> bool {
         || matches!(name, "textureStore" | "workgroupBarrier" | "storageBarrier" | "textureBarrier" | "workgroupUniformLoad")
 }
 
+/// Whether a builtin asks the neighbouring pixels: a derivative, or a sample whose mip level one picks.
+/// Where the pixels part ways its value is undefined, and WGSL refuses it there.
+fn builtin_asks_neighbours(lang: Lang, name: &str) -> bool {
+    match lang {
+        Lang::Wgsl => {
+            name.starts_with("textureSample") && !["Level", "Grad", "ClampToEdge"].iter().any(|e| name.ends_with(e))
+                || ["dpdx", "dpdy", "fwidth"].iter().any(|d| name.starts_with(d))
+        }
+        Lang::Glsl => {
+            matches!(name, "dFdx" | "dFdy" | "fwidth" | "textureOffset")
+                || matches!(name, "texture" | "texture2D" | "textureCube" | "texture2DProj" | "textureProj" | "textureProjOffset")
+        }
+    }
+}
+
+/// Whether the expression, or a function it calls, asks the neighbouring pixels.
+pub fn asks_neighbours(m: &Module, e: Id) -> bool {
+    walk(m, e).into_iter().any(|n| {
+        let Node::Call { callee, .. } = m.node(n) else { return false };
+        let name = m.type_name(*callee);
+        // (a shader's functions don't call themselves)
+        let function = m.decls.iter().find(|&&d| matches!(m.node(d), Node::Function { name: f, .. } if f == name));
+        function.map_or_else(|| builtin_asks_neighbours(m.lang, name), |&f| asks_neighbours(m, f))
+    })
+}
+
+/// Whether only some of the pixels may get to `node`, of those that get to the start of `top` (or to
+/// its statement `from`): it is in a branch, or behind a jump.
+pub fn in_branch(m: &Module, parents: &HashMap<Id, Id>, top: Id, from: usize, node: Id) -> bool {
+    let mut at = node;
+    while at != top {
+        let Some(&p) = parents.get(&at) else { return true };
+        let branch = match m.node(p) {
+            Node::Binary { op: "&&" | "||", right, .. } => *right == at,
+            Node::Ternary { cond, .. } | Node::If { cond, .. } => *cond != at,
+            Node::Switch { expr, .. } => *expr != at,
+            Node::Block { stmts, .. } => {
+                let first = if p == top { from } else { 0 };
+                stmts.iter().skip(first).take_while(|&&s| s != at).any(|&s| jumps_out(m, s, false, false))
+            }
+            _ => false,
+        };
+        if branch {
+            return true;
+        }
+        at = p;
+    }
+    false
+}
+
+/// Whether the statement holds a jump out of it.
+fn jumps_out(m: &Module, s: Id, in_loop: bool, in_switch: bool) -> bool {
+    match m.node(s) {
+        Node::Return { .. } => true,
+        Node::BreakIf { .. } => !in_loop,
+        Node::Keyword { word } => match *word {
+            "break" => !in_loop && !in_switch,
+            "continue" => !in_loop,
+            // (a discarded pixel goes on for its neighbours in WGSL)
+            _ => m.lang == Lang::Glsl,
+        },
+        n => {
+            let in_loop = in_loop || matches!(n, Node::For { .. } | Node::While { .. } | Node::DoWhile { .. } | Node::Loop { .. });
+            let in_switch = in_switch || matches!(n, Node::Switch { .. });
+            children(n).into_iter().any(|c| jumps_out(m, c, in_loop, in_switch))
+        }
+    }
+}
+
 pub struct Effects {
     /// name -> the last function declared with it, in first-declaration order of the names
     pub funcs: Vec<(String, Id)>,

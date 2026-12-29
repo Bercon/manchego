@@ -411,6 +411,7 @@ void main() {
                 let mut m = s.module.clone();
                 let link = |m: &Module| multi_use_locals(m).into_iter().next();
                 m = reparsed(&m);
+                simplify_all(&mut m);
                 while let Some(k) = link(&m) {
                     assert!(inline_local(&mut m, &k));
                     simplify_all(&mut m);

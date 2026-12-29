@@ -266,6 +266,54 @@ fn packed(src: &str) -> Result<String, String> {
     Ok(split_program(&mut s.module, PrintMode::Checked, None)?.join(""))
 }
 
+/// A sample or a derivative stays where every pixel gets to it: naga refuses the ones that moved.
+#[test]
+fn samples_stay_out_of_branches() {
+    let head = "@group(0)@binding(0)var t:texture_2d<f32>;@group(0)@binding(1)var s:sampler;";
+    let look = "fn look(p:vec2f)->f32{let c=textureSample(t,s,p);return c.x*c.y;}";
+    let run = |functions: &str, body: &str| {
+        passes(&format!("{head}{functions}@fragment fn main(@location(0)u:vec4f)->@location(0)vec4f{{var x=u;{body}return x;}}"))
+    };
+    let sample = "textureSample(";
+    for (functions, body, asks, branch) in [
+        // into a branch, a loop's body, behind a return, a function's sample
+        ("", "let c=textureSample(t,s,u.xy);if u.z>0.{x=c;}", sample, "if"),
+        ("", "let c=dpdx(u.x);if u.z>0.{x.y=2.;}else{x.x=c;}", "dpdx(", "if"),
+        ("", "let c=fwidth(u.x);if u.z>0.{return x;}x.x=c;", "fwidth(", "if"),
+        ("", "let c=textureSample(t,s,u.xy).x;let d=u.z>0.&&c>.5;if d{x.y=2.;}", sample, "&&"),
+        (look, "let c=look(u.xy)+look(u.yx);if u.z>0.{x.x=c;}", "+", "if"),
+        // as an argument, into the function's `&&`
+        ("fn both(a:f32,b:f32)->bool{return a>0.&&b>.5;}", "if both(u.z,dpdy(u.y)){x.x=2.;}", "dpdy(", "&&"),
+    ] {
+        let out = run(functions, body);
+        assert!(out.find(asks).unwrap() < out.find(branch).unwrap(), "{body}: {out}");
+    }
+    // where every pixel gets to it, or a level is given, it moves
+    for body in [
+        "let c=textureSample(t,s,u.xy);x.z=2.;x+=c;",
+        "let c=textureSample(t,s,u.xy);if c.x>0.{x.y=2.;}",
+        "let c=textureSample(t,s,u.xy);for(var i=0;i<3;i++){if x.y>4.{break;}x.y+=x.y;}x+=c;",
+        "let c=textureSampleLevel(t,s,u.xy,0.);if u.z>0.{x=c;}",
+    ] {
+        let out = run("", body);
+        assert!(!out.contains("let "), "{body}: {out}");
+    }
+}
+
+/// The operands of `&&` and `||` swap only where the left one may move behind the right.
+#[test]
+fn samples_stay_left_of_and() {
+    let swaps = |cond: &str| {
+        let src = format!("@fragment fn main(@location(0)u:vec4f)->@location(0)vec4f{{if {cond}{{return u;}}return u.yxzw;}}");
+        let m = parse(&src).unwrap();
+        crate::search::choices::swappable_binaries(&m)
+            .into_iter()
+            .filter(|&n| matches!(m.node(n), crate::glsl::ast::Node::Binary { op: "&&", .. }))
+            .count()
+    };
+    assert_eq!((swaps("u.x>0.&&u.y>0."), swaps("dpdx(u.x)>0.&&u.y>0.")), (1, 0));
+}
+
 const BUF: &str = "@group(0)@binding(0)var<storage,read_write>A:array<f32>;\n";
 
 #[test]

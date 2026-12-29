@@ -3,7 +3,7 @@
 
 use crate::glsl::ast::{Id, Lang, Literal, Module, Node};
 use crate::glsl::dec::Dec;
-use crate::glsl::effects::{Effects, walk};
+use crate::glsl::effects::{Effects, asks_neighbours, walk};
 use crate::glsl::print::{comma_allowed, format_literal};
 use crate::glsl::types::{ScopedTypes, TypeEnv, swizzle_indices, type_of, vec_size};
 use std::collections::HashSet;
@@ -504,6 +504,7 @@ pub fn swappable_binaries(m: &Module) -> Vec<Id> {
                     && (*op != "*" || scalar_mul.as_ref().is_none_or(|s| s.contains(&n)))
                     && fx.pure(m, *left)
                     && fx.pure(m, *right)
+                    && !(matches!(*op, "&&" | "||") && asks_neighbours(m, *left))
             }
             _ => false,
         })

@@ -4,7 +4,7 @@
 //! are known by name, the last declaration of a name winning.
 
 use crate::glsl::ast::{Id, Lang, Module, Node, intern_dyn, is_stmt_choice, is_uniform};
-use crate::glsl::effects::{Effects, has_writes, walk};
+use crate::glsl::effects::{Effects, asks_neighbours, has_writes, in_branch, walk};
 use crate::glsl::resolve::is_entry;
 use crate::glsl::tree::*;
 use crate::wgsl::parse::{silence, silenced};
@@ -274,7 +274,19 @@ fn inline_one(m: &mut Module, counter: &mut u64, target: Option<&str>) -> Option
                 let written = written_names(m, e, &funcs);
                 written.is_empty() || args.iter().all(|&a| names_in(m, a).is_disjoint(&written))
             };
-            if ok_writes && params.iter().zip(&args).enumerate().all(|(k, (&p, &a))| trivial(m, a, p) || ident_uses(m, e, &pnames[k]) == 1)
+            // an argument that asks the neighbouring pixels stays out of the body's branches
+            let ok_branches = params.iter().zip(&args).enumerate().all(|(k, (_, &a))| {
+                !asks_neighbours(m, a) || {
+                    let parents = parents_of(m, e);
+                    walk(m, e)
+                        .into_iter()
+                        .filter(|&n| matches!(m.node(n), Node::Ident { name } if *name == pnames[k]))
+                        .all(|n| !in_branch(m, &parents, e, 0, n))
+                }
+            });
+            if ok_writes
+                && ok_branches
+                && params.iter().zip(&args).enumerate().all(|(k, (&p, &a))| trivial(m, a, p) || ident_uses(m, e, &pnames[k]) == 1)
             {
                 let holder = m.add(Node::Return { expr: Some(e) });
                 for (k, &a) in args.iter().enumerate() {
