@@ -3,7 +3,8 @@
 //!
 //! - Template literals without `${}` are kept exactly as written: they hold the `CODE_<PART>`
 //!   markers and the uniform names, which are filled in later. They become placeholder strings
-//!   for Oxc and go back afterwards.
+//!   for Oxc and go back afterwards. One that Oxc puts into another string (it folds two joined
+//!   literals) is a name to it instead, which it leaves alone.
 //! - `ctx.CONSTANT` (ctx: the WebGL context variable) becomes the constant's value.
 //! - Top-level names are mangled too (an intro is one script). The WebGL context variable may be
 //!   renamed; its new name is returned for the method aliases.
@@ -39,6 +40,8 @@ struct Edits<'s> {
     context: &'s str,
     edits: Vec<(u32, u32, String)>,
     templates: Vec<String>,
+    /// the templates whose placeholder is a name, not a string
+    named: &'s HashSet<usize>,
     error: Option<String>,
 }
 
@@ -47,7 +50,8 @@ impl<'a> Visit<'a> for Edits<'_> {
         if it.expressions.is_empty() {
             let k = self.templates.len();
             self.templates.push(self.source[it.span.start as usize..it.span.end as usize].to_string());
-            self.edits.push((it.span.start, it.span.end, format!("\"{HOLE}{k}__\"")));
+            let quote = if self.named.contains(&k) { "" } else { "\"" };
+            self.edits.push((it.span.start, it.span.end, format!("{quote}{HOLE}{k}__{quote}")));
         }
         walk::walk_template_literal(self, it);
     }
@@ -156,13 +160,32 @@ pub fn minify_readable(js: &str, context: &str, variant: usize) -> Result<String
 }
 
 fn minify_uncached(js: &str, context: &str, mangle: bool, keep: &[String], variant: usize) -> Result<(String, String)> {
+    let mut named = HashSet::new();
+    loop {
+        let (out, new_context, lost) = minify_with(js, context, mangle, keep, variant, &named)?;
+        if lost.is_empty() {
+            return Ok((out, new_context));
+        }
+        named.extend(lost);
+    }
+}
+
+/// minify_uncached with some of the templates as names; also those it couldn't put back.
+fn minify_with(
+    js: &str,
+    context: &str,
+    mangle: bool,
+    keep: &[String],
+    variant: usize,
+    named: &HashSet<usize>,
+) -> Result<(String, String, Vec<usize>)> {
     if js.contains(HOLE) {
         return Err(format!("JS minify: the script contains {HOLE}, which the minifier uses itself"));
     }
     // 1. template literals to placeholders, WebGL constants to values
     let allocator = Allocator::default();
     let program = parse(&allocator, js, "the script")?;
-    let mut edits = Edits { source: js, context, edits: Vec::new(), templates: Vec::new(), error: None };
+    let mut edits = Edits { source: js, context, edits: Vec::new(), templates: Vec::new(), named, error: None };
     edits.visit_program(&program);
     if let Some(e) = edits.error {
         return Err(e);
@@ -229,16 +252,19 @@ fn minify_uncached(js: &str, context: &str, mangle: bool, keep: &[String], varia
     // then the template literals back
     let code = unwrap_block(&code)?;
     let mut out = code.trim_end().trim_end_matches(';').to_string();
+    let mut lost = Vec::new();
     for (k, text) in edits.templates.iter().enumerate().rev() {
         let hole = format!("{HOLE}{k}__");
         for q in ['"', '\'', '`'] {
             out = out.replace(&format!("{q}{hole}{q}"), text);
         }
-        if out.contains(&hole) {
-            return Err(format!("JS minify: the template literal {text} ended up inside another expression"));
+        if named.contains(&k) {
+            out = out.replace(&hole, text);
+        } else if out.contains(&hole) {
+            lost.push(k);
         }
     }
-    Ok((out, new_context))
+    Ok((out, new_context, lost))
 }
 
 /// A script minified for size alone (report.html's viewer): compressed, local names mangled,
@@ -1012,6 +1038,19 @@ mod tests {
         assert!(out.contains("bindTexture(3553,"), "{out}");
         assert!(!out.contains("program") && ctx.len() == 1, "{out} / {ctx}");
         assert!(out.contains(&format!("{ctx}.createProgram()")), "{out}");
+    }
+
+    /// Oxc folds joined literals into one string, which has no place for a template: those stay apart.
+    #[test]
+    fn joined_templates_stay_templates() {
+        for (js, want) in [
+            ("f(s,`CODE_COMMON`+`CODE_SCENE`)", "f(s,`CODE_COMMON`+`CODE_SCENE`)"),
+            ("f(`CODE_COMMON`+'x'+`CODE_SCENE`+y,`z`)", "f(`CODE_COMMON`+`x`+`CODE_SCENE`+y,`z`)"),
+            ("const a=`CODE_COMMON`;f(a+`CODE_SCENE`)", "let e=`CODE_COMMON`;f(e+`CODE_SCENE`)"),
+            ("f(`CODE_COMMON`+y)", "f(`CODE_COMMON`+y)"),
+        ] {
+            assert_eq!(minify(js, "gl", &[], 0).unwrap().0, want);
+        }
     }
 
     #[test]
