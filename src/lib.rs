@@ -48,6 +48,7 @@ pub mod js;
 pub mod js_assigned;
 mod js_live;
 pub mod js_sites;
+mod js_values;
 pub mod log;
 mod markup;
 pub mod page;

@@ -3,8 +3,9 @@
 //!
 //! - Template literals without `${}` are kept exactly as written: they hold the `CODE_<PART>`
 //!   markers and the uniform names, which are filled in later. They become placeholder strings
-//!   for Oxc and go back afterwards. One that Oxc puts into another string (it folds two joined
-//!   literals) is a name to it instead, which it leaves alone.
+//!   for Oxc and go back afterwards. One whose text the script
+//!   calculates with (js_values), or that Oxc puts into another string (it folds two joined literals), is a
+//!   name to it instead, which it leaves alone.
 //! - `ctx.CONSTANT` (ctx: the WebGL context variable) becomes the constant's value.
 //! - Top-level names are mangled too (an intro is one script). The WebGL context variable may be
 //!   renamed; its new name is returned for the method aliases.
@@ -15,6 +16,7 @@
 use crate::glsl::parse::Result;
 pub use crate::js_live::Sites;
 use crate::js_live::{self, Script};
+use crate::js_values::calculated_templates;
 use crate::webgl_constants::webgl_constant;
 use oxc::allocator::Allocator;
 use oxc::ast::ast::{
@@ -42,6 +44,8 @@ struct Edits<'s> {
     templates: Vec<String>,
     /// the templates whose placeholder is a name, not a string
     named: &'s HashSet<usize>,
+    /// where each template starts
+    starts: Vec<u32>,
     error: Option<String>,
 }
 
@@ -49,6 +53,7 @@ impl<'a> Visit<'a> for Edits<'_> {
     fn visit_template_literal(&mut self, it: &TemplateLiteral<'a>) {
         if it.expressions.is_empty() {
             let k = self.templates.len();
+            self.starts.push(it.span.start);
             self.templates.push(self.source[it.span.start as usize..it.span.end as usize].to_string());
             let quote = if self.named.contains(&k) { "" } else { "\"" };
             self.edits.push((it.span.start, it.span.end, format!("{quote}{HOLE}{k}__{quote}")));
@@ -160,7 +165,13 @@ pub fn minify_readable(js: &str, context: &str, variant: usize) -> Result<String
 }
 
 fn minify_uncached(js: &str, context: &str, mangle: bool, keep: &[String], variant: usize) -> Result<(String, String)> {
-    let mut named = HashSet::new();
+    let allocator = Allocator::default();
+    let program = parse(&allocator, js, "the script")?;
+    let mut numbers =
+        Edits { source: js, context, edits: Vec::new(), templates: Vec::new(), named: &HashSet::new(), starts: Vec::new(), error: None };
+    numbers.visit_program(&program);
+    let calculated = calculated_templates(&program);
+    let mut named: HashSet<usize> = (0..numbers.starts.len()).filter(|&k| calculated.contains(&numbers.starts[k])).collect();
     loop {
         let (out, new_context, lost) = minify_with(js, context, mangle, keep, variant, &named)?;
         if lost.is_empty() {
@@ -185,7 +196,7 @@ fn minify_with(
     // 1. template literals to placeholders, WebGL constants to values
     let allocator = Allocator::default();
     let program = parse(&allocator, js, "the script")?;
-    let mut edits = Edits { source: js, context, edits: Vec::new(), templates: Vec::new(), named, error: None };
+    let mut edits = Edits { source: js, context, edits: Vec::new(), templates: Vec::new(), named, starts: Vec::new(), error: None };
     edits.visit_program(&program);
     if let Some(e) = edits.error {
         return Err(e);
@@ -1048,6 +1059,30 @@ mod tests {
             ("f(`CODE_COMMON`+'x'+`CODE_SCENE`+y,`z`)", "f(`CODE_COMMON`+`x`+`CODE_SCENE`+y,`z`)"),
             ("const a=`CODE_COMMON`;f(a+`CODE_SCENE`)", "let e=`CODE_COMMON`;f(e+`CODE_SCENE`)"),
             ("f(`CODE_COMMON`+y)", "f(`CODE_COMMON`+y)"),
+        ] {
+            assert_eq!(minify(js, "gl", &[], 0).unwrap().0, want);
+        }
+    }
+
+    /// What the script calculates from a template's text isn't worked out from its placeholder's.
+    #[test]
+    fn templates_keep_their_values() {
+        for (js, want) in [
+            ("f(`abc`.length)", "f(`abc`.length)"),
+            ("f(+`12`,`12`*2)", "f(+`12`,`12`*2)"),
+            ("f(``||g)", "f(``||g)"),
+            ("f(`a`==`a`)", "f(`a`==`a`)"),
+            ("f(`b`<`a`?1:2)", "f(`b`<`a`?1:2)"),
+            ("f(`abc`[1],`abc`.charCodeAt(1))", "f(`abc`[1],`abc`.charCodeAt(1))"),
+            ("f(parseInt(`12`),Math.max(`3`,2))", "f(parseInt(`12`),Math.max(`3`,2))"),
+            ("f('xay'.indexOf(`a`))", "f(`xay`.indexOf(`a`))"),
+            ("if(``)f();else g()", "``?f():g()"),
+            ("const s=`abc`,n=s;f(n.length)", "let e=`abc`;f(e.length)"),
+            ("let s;s=`12`;f(s*2)", "let e;e=`12`,f(e*2)"),
+            ("const a=[`12`,`x`];f(a[0]*2)", "let e=[`12`,`x`];f(e[0]*2)"),
+            ("const n=s=>s.length;f(n(`abc`))", "f((e=>e.length)(`abc`))"),
+            ("f((s=>s.length)(`abc`))", "f((e=>e.length)(`abc`))"),
+            ("function n(s){return s.length}f(n(`abc`))", "function e(e){return e.length}f(e(`abc`))"),
         ] {
             assert_eq!(minify(js, "gl", &[], 0).unwrap().0, want);
         }
