@@ -24,6 +24,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -524,11 +525,19 @@ struct Browser {
     profile: PathBuf,
 }
 
+/// A folder for a browser's profile, another for each. (By the clock alone two launched in one tick of
+/// it had one profile, which made them one browser: each waited for the page of the other.)
+fn new_profile() -> PathBuf {
+    static LAUNCHED: AtomicU32 = AtomicU32::new(0);
+    let k = LAUNCHED.fetch_add(1, Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    std::env::temp_dir().join(format!("manchego-export-{}-{nanos}-{k}", std::process::id()))
+}
+
 impl Browser {
     fn launch(req: &Request, cfg: &ExportConfig) -> Result<Browser> {
         let exe = find_browser(req.chrome.as_deref())?;
-        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-        let profile = std::env::temp_dir().join(format!("manchego-export-{}-{nanos}", std::process::id()));
+        let profile = new_profile();
         let _ = std::fs::remove_dir_all(&profile);
         std::fs::create_dir_all(&profile).map_err(|e| format!("{}: {e}", profile.display()))?;
         let mut c = Command::new(&exe);
@@ -658,6 +667,13 @@ mod tests {
         assert_eq!(parse_frames("2.5s,1", 30.0), Ok(vec![1, 75]));
         assert!(parse_frames("", 60.0).is_err() && parse_frames("x", 60.0).is_err() && parse_frames("-1s", 60.0).is_err());
         assert!(text.starts_with("<script>") && text.ends_with("</script><html>x") && text.contains("{fps:60,clock:'chrome'}"));
+    }
+
+    #[test]
+    fn a_profile_for_each_browser() {
+        // (many in one tick)
+        let made: std::collections::HashSet<_> = (0..1000).map(|_| new_profile()).collect();
+        assert_eq!(made.len(), 1000);
     }
 
     #[test]
