@@ -1397,11 +1397,12 @@ fn existing_marks(js: &str) -> Vec<(usize, usize)> {
 }
 
 /// The sites that fit (members in order, apart, separated by what the site says alone; no marker
-/// inside; nested in one member of any site they overlap), marked.
+/// inside; nested in one member of any site they overlap), marked. None right after a `/`: with its
+/// marker that would be a line comment.
 pub(crate) fn mark_sites(js: &str, base: usize, mut sites: Vec<Site>) -> Found {
     let marks = existing_marks(js);
     let fits = |s: &Site| -> bool {
-        if s.members.is_empty() || s.members.iter().any(|&(a, b)| a >= b || b > js.len()) {
+        if s.members.is_empty() || s.members.iter().any(|&(a, b)| a >= b || b > js.len() || js[..a].ends_with('/')) {
             return false;
         }
         let alts = &s.site.alts;
@@ -1640,6 +1641,10 @@ mod tests {
         assert!(v.contains(&"x=1000;y='a';z=f`b`+o[\"c\"]".to_string()));
         assert!(v.contains(&"x=1e3;y=`a`;z=f`b`+o[\"c\"]".to_string()));
         assert!(v.contains(&"x=1e3;y='a';z=f`b`+o['c']".to_string()));
+        // no marker makes a line comment of a division
+        let (found, v) = variants("x=t/1e3;y=t*1e3", &only(SiteKind::Choices));
+        assert_eq!((found.groups.len(), found.text.contains("//")), (1, false));
+        assert_eq!(v, ["x=t/1e3;y=t*1000"]);
         // never a template after a tag
         assert!(!v.iter().any(|s| s.contains("f``")));
     }
