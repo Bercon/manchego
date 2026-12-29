@@ -579,6 +579,33 @@ gave its place to a later one of the same type, which saves its `var`. It finds 
 
 - Not measured: the walks of their own on seeds 1000, 1100 and 1200, as none passed the choice, and longer builds.
 
+**A better final stage, and rare symbols removed in it (lost).**
+
+- **Three changes inside the final stage, at the same time as today's,** fresh builds of the nine examples on seeds 0, 100 and 200 (27 pairs; the first three changes and all three start from the same end of the walks as
+  the default). Each paid for its time with fewer steps:
+
+  | Change | Bytes a page | Smaller / same / bigger | Processor time |
+  |---|---:|---|---:|
+  | The whole page parsed again at the end of rounds 1 to 3, the time from the last round | +0.56 ±0.53 | 8 / 7 / 12 | 0.99× |
+  | Trees merged or parted, or a block type changed, with the maps and the parse made anew at once | +0.59 ±0.68 | 10 / 4 / 13 | 1.00× |
+  | Rare symbols removed, the costliest first | +1.00 ±0.59 | 9 / 5 / 13 | 1.00× |
+  | All three | +0.48 ±0.72 | 11 / 1 / 15 | 1.02× |
+  | 24k steps of the search | +0.04 ±1.13 | 11 / 2 / 14 | 1.12× |
+  | 30k steps of the search | −2.59 ±1.20 | 16 / 1 / 10 | 1.33× |
+
+  Not confirmed on other seeds, as none was smaller. Before that, on the ends of the walks of 14 builds (the seven 4 KB intros, seeds 100 and 200; the stage's first part alone),
+  in bits a page. The same stage on other random numbers: +5.1 ±4.3. 1.3 times its steps: −3.9 ±4.6 at 1.18×.
+  - *The whole page parsed between the rounds:* −0.3 ±3.7 with 16 ways on the best 6 ends, −2.5 ±3.4 with 64 ways on the best 2, both with a shorter last round (1.03× and 1.09×).
+    A parse makes four of five ends smaller, by 26–31 bits when it is made. The likely reason nothing is left is that the parse after the last round saves the same bits anyway.
+  - *The parse at once:* each context goes to the tree where its symbols cost least and windows all along the page are parsed again, twice, then 500 small steps instead of 2,000.
+    More of these trials are taken (15% for 9%) and each saves more, but the stage ends where it did: −2.3 ±4.4 with 78% of the steps, −1.6 ±4.4 at 1.29× with all of them. The page parsed as one window
+    +7.6 ±5.8, the maps alone made anew +10.1 ±6.5. With the parse of `whole` in each trial the stage takes 4.5 times as long (two pages).
+  - *Rare symbols:* of four symbols used once or twice the one that takes the most bits goes, and the copies around its uses are parsed again without it. As one step in 100
+    −1.9 ±4.9, in 200 +9.5 ±3.9, only symbols used once −6.2 ±5.4 (the one built).
+  - The seven pages of seed 0 tried first had promised 17 to 24 bits for the parse at once: all arms there, 1.3 times the steps too, were compared with one unlucky run of
+    the stage. A probe of it needs its own noise measured, 16 bits a page between two runs.
+- Not measured: more steps of the final stage in whole builds (on the fixed ends only), the three at 100k steps, the whole-page parse inside a round rather than at its end.
+
 ## Search algorithms
 
 Measured on the search at Brotli's cost (`search.cost: brotli`).

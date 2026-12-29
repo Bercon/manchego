@@ -31,15 +31,8 @@ What the last round of experiments left open, the most promising first. The gain
 
 | # | Step | Expected gain |
 |---:|---|---|
-| 1 | [A longer final stage, or a better one](#a-longer-final-stage-or-a-better-one) | up to 3 bytes a page |
-| 2 | [Walks that share what they found](#walks-that-share-what-they-found) | a few bytes a page at 100k steps |
-| 3 | [Between 1 KB and 4 KB](#between-1-kb-and-4-kb) | unknown |
-
-### A longer final stage, or a better one
-
-Ten times the steps of the final stage save another 23 bits a page, on 25 of 27 finished pages, so it doesn't end at the best coding. Parsing the whole page again takes part of that. What is left is in the block types, the context maps and the
-codes, which change together with the parse. Its aimed changes, more steps with fewer windows and other shapes to start from gave nothing. Not tried: the whole-page parse inside the stage, on the ends of its rounds, with
-the time taken from the last of them; and trees merged or parted with the parse made anew at once instead of in small steps.
+| 1 | [Walks that share what they found](#walks-that-share-what-they-found) | a few bytes a page at 100k steps |
+| 2 | [Between 1 KB and 4 KB](#between-1-kb-and-4-kb) | unknown |
 
 ### Walks that share what they found
 
@@ -55,4 +48,3 @@ chosen on the nine examples hold for others.
 
 - **The guess for PPMd,** and the new moves in the ZIP's walks. They share the freer names: in short searches 23 bytes a
   page smaller, but feenikslintu and incendium 10–32 bigger.
-- **Rare symbols removed in the final stage,** aimed at the costliest ones: perhaps half a byte.
