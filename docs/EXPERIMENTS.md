@@ -519,6 +519,34 @@ core_critical −37.5, virgo_1302 −23.8, highway_4k −20.3, kornell_box −20
 - **The coding's bits counted along a walk could be too few:** a context map wasn't measured again when one change brought an entry into use by several symbols at once. The written file was right, but
   a walk could keep a change for bits it didn't save. All 54 pages of six seeds are the same with it put right.
 
+### What was left on the list (29 December 2026)
+
+Fresh builds of the nine examples at 20k steps, paired by seed; a gain is the mean a page with its standard error. Chosen on seeds 0, 100 and 200,
+"confirmed" on 1000, 1100 and 1200. Several ideas were measured at once, four builds at a time, so processor times are rough. The bar, over those six
+seeds: 24k steps gave +0.9 ±0.9 bytes a page for 1.11× the time and 30k −1.8 ±0.9 for 1.31×.
+
+**A guess fitted to the page, or to many pages (lost).** The guess that picks one rename of 32 got fitted weights in place of its fixed ones, in whole builds at 20k steps. It got sixteen features
+(the literals by their codes and by their trees' entropy, copies broken inside, near an edge and at an end, copies joined, the new literals, symbols new to a tree, names and spots changed). Bytes a page
+against the default, smaller / same / bigger:
+
+| Weights | Builds | Bytes a page | S / s / b |
+|---|---|---|---|
+| fitted once a round by least squares on 2,048 random renames of the states it starts from | 9 (seed 0) | +6.3 ±1.3 | 0 / 0 / 9 |
+| fixed, by least squares over the other eight examples | 9 (seed 0) | +5.0 ±1.4 | 1 / 1 / 7 |
+| once a round, costly renames counted less, those the guess knows nothing of taken as 20 bits | 27 | +4.0 ±1.3 | 7 / 0 / 20 |
+| fixed, the same way | 27 | +1.9 ±1.0 | 7 / 4 / 16 |
+| fixed, fitted (logistic) to the odds that a walk takes the rename and its bits change | 27 | +2.9 ±0.9 | 6 / 2 / 19 |
+
+- Seeds 0, 100 and 200; the first two were stopped after seed 0. As none was smaller there, nothing went on to the confirming seeds. More steps on the same 27 builds: 24k +0.0 ±1.1, 30k −2.6 ±1.2.
+- Processor time 0.95–1.0× the default's, the fit's own renames counted (1.3% of the candidates). The arms ran at other times than the default on a loaded machine, so that is rough.
+- Fixed weights were always fitted without the example they were used on, on renames from seed 5000. The way they are fitted was picked by the average over all nine, though.
+- **The pick's average cost misleads.** Offline (nine examples, four rounds, judged on states 800 and 1,600 steps into a walk) the correlation goes from 0.77 to 0.80 fitted a round and 0.79 fixed, and the pick's cost from 19.7 bits to 14.8
+  and 13.6. But 34–36% of those picks then cost exactly nothing, where today's do 12%, and those that save bits fall from 2.6% to 1.3% and 1.1%. They are mostly renames the guess knows nothing of, which it takes as 4 bits, while a
+  fitted guess seldom says so little of the others.
+- With 20 bits for those, 2.3% (a round) and 2.6% (fixed) of the picks save bits, no more than today's. The weights fitted to the odds get 3.7%, and 8.0% that a walk would take where today's get 5.0%, and whole builds were still bigger. Why isn't known.
+- Not tried: the guess as it is with a smaller share of chance in the draw (offline 3.4% of the picks save bits at a quarter of it, but other temperatures were level in builds before), a guess drawn from by its odds instead of the best of 32,
+  weights that change with the walk's heat, and builds of 100k steps.
+
 ## Search algorithms
 
 Measured on the search at Brotli's cost (`search.cost: brotli`).

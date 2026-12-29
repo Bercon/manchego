@@ -33,9 +33,8 @@ What the last round of experiments left open, the most promising first. The gain
 |---:|---|---|
 | 1 | [Shared script names where they pay](#shared-script-names-where-they-pay) | 4–6 bytes on two of nine pages |
 | 2 | [A longer final stage, or a better one](#a-longer-final-stage-or-a-better-one) | up to 3 bytes a page |
-| 3 | [A guess that knows more](#a-guess-that-knows-more) | 0–3 bytes, or the same in less time |
-| 4 | [Walks that share what they found](#walks-that-share-what-they-found) | a few bytes a page at 100k steps |
-| 5 | [Between 1 KB and 4 KB](#between-1-kb-and-4-kb) | unknown |
+| 3 | [Walks that share what they found](#walks-that-share-what-they-found) | a few bytes a page at 100k steps |
+| 4 | [Between 1 KB and 4 KB](#between-1-kb-and-4-kb) | unknown |
 
 ### Shared script names where they pay
 
@@ -48,11 +47,6 @@ names those two pages end with, and what parting them saves.
 Ten times the steps of the final stage save another 23 bits a page, on 25 of 27 finished pages, so it doesn't end at the best coding. Parsing the whole page again takes part of that. What is left is in the block types, the context maps and the
 codes, which change together with the parse. Its aimed changes, more steps with fewer windows and other shapes to start from gave nothing. Not tried: the whole-page parse inside the stage, on the ends of its rounds, with
 the time taken from the last of them; and trees merged or parted with the parse made anew at once instead of in small steps.
-
-### A guess that knows more
-
-The guess picks one rename of 32. Its pick costs 15.7 bits on average, where the cheapest of the 32 costs 1.7. Ten weights fitted to random renames of the page at hand pick one of 9.8. Fitted on what the walk costs anyway they are no better than
-the fixed ones, so a fit needs renames costed for it alone, about an eighth more candidates. Not tried in a build: the weights fitted once a round on a few hundred random renames, or fixed ones fitted over many pages.
 
 ### Walks that share what they found
 
