@@ -7,7 +7,7 @@ The intro Manchego writes is one `.cmd` file. Double-clicked, it starts PowerShe
 | **`tcp`** (default) | 135 bytes ([142](#when-the-page-doesnt-fit) over 8191 bytes) | Chrome, Edge | The file is an HTTP response as well as a batch file. PowerShell sends it over a raw TCP socket. |
 | `tcp_firefox` | 142 bytes ([149](#when-the-page-doesnt-fit) over 8191 bytes) | Chrome, Edge, Firefox | The same, with a status line that Firefox also accepts. |
 | `http` | 191 bytes ([201](#when-the-page-doesnt-fit) over 8191 bytes) | any | The file is a Brotli stream. The command hides in its leading metadata block. PowerShell's HttpListener serves it. |
-| `safe` | 317 bytes | any | One plain batch line in front of the Brotli stream. PowerShell's HttpListener serves what follows the line. [Nothing in it is undocumented](#the-safe-bootstrap). |
+| `safe` | 332 bytes | any | One plain batch line in front of the Brotli stream. PowerShell's HttpListener serves what follows the line. [Nothing in it is undocumented](#the-safe-bootstrap). |
 | `zip` | 48 bytes ([61](#the-zip-bootstrap) over 8191 bytes) | any | No server. The file is also a ZIP file: Windows' `tar.exe` unpacks the page to `.htm`, which the default browser opens. Packed with [PPMd](PPMD.md) instead of Brotli. |
 
 Compos usually run intros in Chrome or Edge: they are faster and support WebGPU better. So the default is the smallest header that works there. The TCP files also carry the Brotli stream without its empty metadata block, so they come out about 55 bytes smaller than `http` (48 for `tcp_firefox`). The search's sizes are those of the `.cmd` `output.server` picks. `output.bootstrap: cmd_safe` also writes `<name>_safe.cmd`, a backup with the header of `safe`, whichever one the entry has.
@@ -347,25 +347,26 @@ Other silent prefixes are `break&` (`b`), `if 1==1 ` (`i`), `call ` (`c`), `colo
 
 ## The safe bootstrap
 
-`output.server: safe`, 317 bytes: 182 more than `tcp`. The other headers save bytes on tricks: a file that is a batch file and something else at once, HTTP that browsers only put up with, cmd's undocumented way of reading a file. A Windows or browser update may end any of them. This one is for a file that should keep working, and it uses only what Microsoft documents and what the HTTP, Brotli and MIME standards say.
+`output.server: safe`, 332 bytes: 197 more than `tcp`. The other headers save bytes on tricks: a file that is a batch file and something else at once, HTTP that browsers only put up with, cmd's undocumented way of reading a file. A Windows or browser update may end any of them. This one is for a file that should keep working, and it uses only what Microsoft documents and what the HTTP, Brotli and MIME standards say.
 
 ```
-set "f=%~f0"&powershell -nop "do{$h=[Net.HttpListener]@{};$h.Prefixes.Add(($u='http://localhost:'+(9999+$i++)+'/'));$h.Start()}until($?);start $u;$r=$h.GetContext().Response;$r.ContentType='text/html;charset=utf-8';$r.AddHeader('Content-Encoding','br');$r.Close((gc -lit $env:f -En Byte|select -Skip 317),1)"&exit/b
+set "f=%~f0"&powershell -nop "do{$h=[Net.HttpListener]@{};$h.Prefixes.Add(($u='http://localhost:'+(9999+$i++)+'/'));$h.Start()}until($?);start $u;$r=$h.GetContext().Response;$r.ContentType='text/html;charset=utf-8';$r.AddHeader('Content-Encoding','br');$r.KeepAlive=0;$r.Close((gc -lit $env:f -En Byte|select -Skip 332),1)"&exit/b
 <Brotli encoded data here>
 ```
 
-It is one batch line, ended by a CR LF, that serves the file from byte 317 on and leaves. cmd never gets to the page. The page is a complete Brotli stream, the one in `<name>.html.br`, and http.sys writes the HTTP around it. Chrome, Edge and Firefox all ask for `br` on `localhost` themselves (`Accept-Encoding`), so they get only what they asked for.
+It is one batch line, ended by a CR LF, that serves the file from byte 332 on and leaves. cmd never gets to the page. The page is a complete Brotli stream, the one in `<name>.html.br`, and http.sys writes the HTTP around it. Chrome, Edge and Firefox all ask for `br` on `localhost` themselves (`Accept-Encoding`), so they get only what they asked for.
 
-A header with only documented features takes 229 bytes. The other 88 are for machines that aren't like the one it was made on:
+A header with only documented features takes 229 bytes. The other 103 are for machines that aren't like the one it was made on:
 
 | Part | Bytes | Without it |
 |---|---|---|
 | `do{...}until($?)` and a port that counts up from 9999 | 24 | when another program has the port, the browser shows that program's page |
 | `set "f=%~f0"`, `-lit $env:f` | 18 | nothing is served from a folder with an apostrophe or square brackets in its path (`it's`, `demo [2026]`) |
 | `$r.ContentType='text/html;charset=utf-8'` | 41 | the browser guesses the type, and the character set of a page with letters outside ASCII |
+| `$r.KeepAlive=0` | 15 | a browser that is slow to read [loses the page](#the-end-of-the-connection) when PowerShell exits |
 | `-nop` | 5 | the user's PowerShell profile runs first, and may be slow or print something |
 
-**Tested** on Windows 11 without admin rights: 90 of 90 loads whole in Chrome and Edge 159 and Firefox 162, with the browser sent there by the test. A client in the browser's place also got the page exactly from folders with apostrophes, brackets, `&`, `%`, `!`, `$` and Japanese letters in their names, started from another folder, with port 9999 taken on `0.0.0.0`, `127.0.0.1`, `::1` or `::`, from three intros started at once, with a request 2 seconds late, and for a page of 60 KB. A console it is started from goes on afterwards. Not tested: a real double-click.
+**Tested** on Windows 11 without admin rights: 90 of 90 loads whole in Chrome and Edge 159 and Firefox 162, with the browser sent there by the test. A client in the browser's place also got the page exactly from folders with apostrophes, brackets, `&`, `%`, `!`, `$` and Japanese letters in their names, started from another folder, with port 9999 taken on `0.0.0.0`, `127.0.0.1`, `::1` or `::`, from three intros started at once, with a request 2 seconds late, with the answer read 3 seconds late, and for a page of 60 KB. A console it is started from goes on afterwards. Not tested: a real double-click.
 
 **What it still needs**: Windows PowerShell 5 that may run scripts from the command line (a locked-down company PC may not allow it), and a default browser. It answers one request, like the others, so reloading the page fails.
 
@@ -521,6 +522,6 @@ Ideas not yet tried:
 
 * **Manchego** puts the HTTP header first, in a word cmd can't run, has cmd stop at a CR and a NUL that start the page, and lets `SendFile` itself wait for the browser: 135 bytes, and 142 with Firefox instead of 151. It no longer loses the page in a slow browser. The build keeps the CR LF and LF CR pairs out of the page that make cmd run a part of it, which the 142 and the 137 bytes didn't know about.
 
-* **Manchego** adds a header with no tricks in it, for files that should last: 317 bytes.
+* **Manchego** adds a header with no tricks in it, for files that should last, 317 bytes, and later has it end its connection properly: 332 bytes.
 
 * **Manchego** calls HttpListener's methods through the pipeline, by wildcard, and has cmd stop at a NUL: 191 bytes instead of 201. `KeepAlive=0` is among them, so a slow browser no longer loses the page.

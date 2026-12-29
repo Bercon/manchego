@@ -9,7 +9,7 @@ use std::io::Write;
 /// The command line `<name>_launch.cmd` is made of (launcher).
 const LAUNCH: &str = "powershell($h=[Net.HttpListener]@{}).Prefixes.Add(($u='http://[::1]:9999/'));\
 $h.Start();saps $u;($r=$h.GetContext().Response).Headers.Add('Content-Encoding:br');\
-$r.Close((gc '%~f0' -En 3),1)&exit/b";
+$r.KeepAlive=0;$r.Close((gc '%~f0' -En 3),1)&exit/b";
 
 /// The HttpListener bootstrap's header, for a `.cmd` cmd stops in by itself (fits). The whole file is
 /// the page's Brotli stream: `,^` is the head of a metadata block, and the rest of the line its body,
@@ -50,7 +50,7 @@ const TCP_FIREFOX_EXIT: &str = "%HTTP/1.0 2 %powershell(\"$l=[Net.Sockets.TcpLis
 const SAFE: &str = "set \"f=%~f0\"&powershell -nop \"do{$h=[Net.HttpListener]@{};\
 $h.Prefixes.Add(($u='http://localhost:'+(9999+$i++)+'/'));$h.Start()}until($?);start $u;\
 $r=$h.GetContext().Response;$r.ContentType='text/html;charset=utf-8';$r.AddHeader('Content-Encoding','br');\
-$r.Close((gc -lit $env:f -En Byte|select -Skip 317),1)\"&exit/b\r\n";
+$r.KeepAlive=0;$r.Close((gc -lit $env:f -En Byte|select -Skip 332),1)\"&exit/b\r\n";
 
 /// The bytes of a batch file cmd reads at a time. In a bigger file, or behind a line break pair
 /// (line_break_pair), it loses its place at the NUL and runs a part of the compressed page.
@@ -74,7 +74,7 @@ pub enum Bootstrap {
     /// HttpListener, the command in the stream's metadata block, any browser: the 191-byte header, or
     /// the 201-byte one over 8191 bytes
     Http,
-    /// HttpListener with SAFE in front of the stream, 317 bytes: any browser, any path, and only
+    /// HttpListener with SAFE in front of the stream, 332 bytes: any browser, any path, and only
     /// what is documented
     Safe,
     /// no server: a ZIP file that unpacks itself, 48 bytes, the page packed with PPMd instead of
@@ -324,7 +324,7 @@ mod tests {
         assert!(l.contains("powershell($h=[Net.HttpListener]"));
         assert!(l.contains("(gc '%~dp0it''s.html.br' -En 3)"));
         assert!(!l.contains("%~f0") && !l.contains(",f 2>nul"));
-        assert!(l.contains("$r.ContentType='text/html'"));
+        assert!(l.contains("$r.ContentType='text/html'") && l.contains("$r.KeepAlive=0"));
         assert!(l.trim_end().ends_with("exit/b"));
     }
 
@@ -333,7 +333,7 @@ mod tests {
     /// decoding to the page.
     #[test]
     fn bootstraps_are_their_costs() {
-        let sizes = [(TCP, 135), (TCP_EXIT, 142), (TCP_FIREFOX, 142), (TCP_FIREFOX_EXIT, 149), (HTTP, 191), (HTTP_EXIT, 201), (SAFE, 317)];
+        let sizes = [(TCP, 135), (TCP_EXIT, 142), (TCP_FIREFOX, 142), (TCP_FIREFOX_EXIT, 149), (HTTP, 191), (HTTP_EXIT, 201), (SAFE, 332)];
         for (h, size) in sizes {
             assert_eq!(h.len(), size, "{h}");
         }
