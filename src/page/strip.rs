@@ -307,6 +307,67 @@ pub fn name_entry_points(js: &str, entries: &[String]) -> String {
     out
 }
 
+/// A WebGPU script with the keys of its pipelines' `constants` that are among `overrides` as the script
+/// names the shaders' declarations, `$K`: `constants: {K: 3}` becomes `constants: {$K: 3}`, and also
+/// `constants.K = 3` and `constants['K']`. A script that can't be read here stays as it is.
+pub fn name_overrides(js: &str, overrides: &[String]) -> String {
+    let Ok(toks) = tokens(js) else { return js.to_string() };
+    // the word, or what a string holds
+    let inner = |t: &Tok| match t.kind {
+        Kind::Str if t.text.len() > 2 => t.text[1..t.text.len() - 1].to_string(),
+        _ => t.text.to_string(),
+    };
+    let text = |k: usize| toks.get(k).map_or("", |t| t.text);
+    let known = |k: usize| toks.get(k).filter(|t| matches!(t.kind, Kind::Word | Kind::Str)).map(inner).filter(|n| overrides.contains(n));
+    let mut found: Vec<(usize, String)> = Vec::new();
+    for (k, t) in toks.iter().enumerate() {
+        if !matches!(t.kind, Kind::Word | Kind::Str) || inner(t) != "constants" {
+            continue;
+        }
+        match text(k + 1) {
+            "." | "?." => found.extend(known(k + 2).map(|n| (k + 2, format!("${n}")))),
+            "[" if text(k + 3) == "]" => found.extend(known(k + 2).map(|n| (k + 2, format!("`${n}`")))),
+            // the objects of the value: `{..}`, `c?{..}:{..}`
+            ":" | "=" => {
+                let mut open: Vec<&str> = Vec::new();
+                for j in k + 2..toks.len() {
+                    let t = &toks[j];
+                    if open.is_empty() && j > k + 2 && (matches!(t.text, "," | ";") || t.newline && ends_statement(&toks[j - 1])) {
+                        break;
+                    }
+                    match t.text {
+                        "(" | "[" | "{" => open.push(t.text),
+                        ")" | "]" | "}" if open.pop().is_none() => break,
+                        _ => {}
+                    }
+                    let key = open == ["{"] && matches!(toks[j - 1].text, "{" | ",");
+                    if let Some(name) = known(j).filter(|_| key) {
+                        match text(j + 1) {
+                            ":" => found.push((j, format!("${name}"))),
+                            "," | "}" if t.kind == Kind::Word => found.push((j, format!("${name}:{name}"))),
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = js.to_string();
+    for (k, new) in found.into_iter().rev() {
+        let at = toks[k].text.as_ptr() as usize - js.as_ptr() as usize;
+        out.replace_range(at..at + toks[k].text.len(), &new);
+    }
+    out
+}
+
+/// The `names` the script has as `$name` outside its template literals too (name_overrides).
+pub fn dollar_words(js: &str, names: &[String]) -> Vec<String> {
+    let toks = tokens(js).unwrap_or_default();
+    let has = |n: &&String| toks.iter().any(|t| t.kind == Kind::Word && t.text.strip_prefix('$') == Some(n));
+    names.iter().filter(has).cloned().collect()
+}
+
 fn ends_statement(t: &Tok) -> bool {
     matches!(t.kind, Kind::Word | Kind::Number | Kind::Str | Kind::Template) || matches!(t.text, ")" | "]" | "}" | "++" | "--")
 }
@@ -487,7 +548,7 @@ pub fn strip_page(html: &str, html_minify: bool) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{name_entry_points, strip, strip_page};
+    use super::{name_entry_points, name_overrides, strip, strip_page};
 
     #[test]
     fn entry_points_are_named() {
@@ -506,6 +567,23 @@ mod tests {
             ("a.entryPoint=='vs'", "a.entryPoint=='vs'"),
         ] {
             assert_eq!(name_entry_points(js, &entries), want);
+        }
+    }
+
+    #[test]
+    fn overrides_are_named() {
+        let overrides = ["K", "size"].map(String::from);
+        for (js, want) in [
+            ("{module, constants: {K: 3, x: 1, size: K}}", "{module, constants: {$K: 3, x: 1, $size: K}}"),
+            ("{constants:{'K':3,size}}", "{constants:{$K:3,$size:size}}"),
+            ("{\"constants\":i?{K:1}:{K:2},K:3}", "{\"constants\":i?{$K:1}:{$K:2},K:3}"),
+            ("d.constants = {K: f({K: 1}, K)}\nx={K:1}", "d.constants = {$K: f({K: 1}, K)}\nx={K:1}"),
+            ("d.constants.K=2;constants['size']=3", "d.constants.$K=2;constants[`$size`]=3"),
+            ("{constants:{[`$K`]:1}}", "{constants:{[`$K`]:1}}"),
+            ("{constants:c,K:1}", "{constants:c,K:1}"),
+            ("a//constants:{K:1}\n", "a//constants:{K:1}\n"),
+        ] {
+            assert_eq!(name_overrides(js, &overrides), want);
         }
     }
 

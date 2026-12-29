@@ -117,6 +117,10 @@ A WebGPU pipeline without an `entryPoint` takes its module's only function of th
 
 A module with several of one stage needs them named. `entryPoint: 'march'` (also `d.entryPoint = 'march'`, and either side of a `?:`) becomes the name the shader's `march` gets. Where the script puts the name together or keeps it elsewhere, write it as `` `$march` ``, as for any other declaration. Entry points in different modules may have one name, and then print alike. One the script doesn't name, beside another of its stage, is an error.
 
+#### Overrides
+
+A pipeline's `constants` set the shaders' `override`s by name. `constants: {STEPS: 64}` (also `{STEPS}`, `d.constants.STEPS = 64`, and either side of a `?:`) gets the name the shader's `STEPS` gets. Where the script keeps the constants elsewhere, name them `` `$STEPS` ``: `` c = {[`$STEPS`]: 64} ``. An override with an `@id` goes by its number, which stays.
+
 ### Substituted letters
 
 A script can edit the shader text before it compiles it, replacing single letters with other text (`` code.replaceAll(`Z`, data) ``). `source.substituted_letters` lists those letters, so the packer keeps every one of them intact in its output:

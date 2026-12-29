@@ -29,7 +29,7 @@ enum Gap {
 
 /// A part of the page with gaps for the uniforms' names where rename_uniforms puts them.
 fn uniform_gaps(part: &str, uniforms: &[(String, String)]) -> Vec<Piece<Gap>> {
-    if uniforms.is_empty() || !part.contains('`') {
+    if uniforms.is_empty() || !part.contains(['`', '$']) {
         return vec![Piece::Text(part.to_string())];
     }
     // renamed to their numbers between marks the page doesn't have
@@ -134,7 +134,7 @@ impl PageTemplate {
         let mut out =
             String::with_capacity(self.parts.iter().map(|p| p.len()).sum::<usize>() + code.iter().map(|c| c.len()).sum::<usize>());
         for (k, part) in self.parts.iter().enumerate() {
-            if uniforms.is_empty() || !part.contains('`') {
+            if uniforms.is_empty() || !part.contains(['`', '$']) {
                 out.push_str(part);
             } else {
                 out.push_str(&rename_uniforms(part, uniforms));

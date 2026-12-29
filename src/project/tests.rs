@@ -161,6 +161,16 @@ fn entry_points_of_the_script() {
 }
 
 #[test]
+fn overrides_of_the_script() {
+    let dir = folder("wgsl_overrides");
+    std::fs::write(dir.join("c.wgsl"), "override K=1.;override M=1.;").unwrap();
+    std::fs::write(dir.join("s.wgsl"), "@id(1) override L=2.;override N:f32;@compute @workgroup_size(1) fn go(){}").unwrap();
+    std::fs::write(dir.join("e.js"), "g({constants:{K:2,L:3,N:4}},`$M`,`CODE_COMMON`,`CODE_SCENE`)").unwrap();
+    let p = load("wgsl_overrides", "api: webgpu\nhtml: i.html\njs: {main: e.js}\nshaders:\n  common: c.wgsl\n  scene: s.wgsl\n").unwrap();
+    assert_eq!(p.script_names().unwrap(), ["M", "K", "N"]);
+}
+
+#[test]
 fn loads() {
     let p = load_with(
         "ok",

@@ -891,6 +891,25 @@ pub fn entry_points(source: &str) -> Vec<String> {
     out
 }
 
+/// The names of a source's `override`s that a pipeline's `constants` go by (one with an `@id` goes by
+/// that), as far as it can be read.
+pub fn overrides(source: &str) -> Vec<String> {
+    let toks = tokenize(source).unwrap_or_default();
+    let mut out = Vec::new();
+    let mut id = false;
+    for (k, t) in toks.iter().enumerate() {
+        match t.text.as_str() {
+            "id" if k > 0 && toks[k - 1].text == "@" => id = true,
+            "override" => {
+                let name = toks.get(k + 1).filter(|_| !std::mem::take(&mut id));
+                out.extend(name.map(|n| n.text.clone()));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 pub fn parse(source: &str) -> Result<Module> {
     Parser::new(source)?.module()
 }
