@@ -32,17 +32,11 @@ What the last round of experiments left open, the most promising first. The gain
 | # | Step | Expected gain |
 |---:|---|---|
 | 1 | [Walks that share what they found](#walks-that-share-what-they-found) | a few bytes a page at 100k steps |
-| 2 | [Between 1 KB and 4 KB](#between-1-kb-and-4-kb) | unknown |
 
 ### Walks that share what they found
 
 All walks of a round start from the best ends of the one before, whole. Names and declarations of one end put into another (crossover) are unresolved at the default 20k steps: 3.4 ±1.7 bytes smaller on some seeds, 1.0 ±2.0
 on another. Not tried: more seeds, and builds of 100k steps and more. Merging walks part by part lost on the older search, where the children started 17–40 bytes behind. Turns of the final stage and cool walks lost too, so steps are what it has to beat.
-
-### Between 1 KB and 4 KB
-
-Pages up to 2 KB get eight starts, larger ones one. The examples have none between 0.9 and 3.3 KB, so the limit is a guess. An example of 2 KB or two would tell, and also whether the settings
-chosen on the nine examples hold for others.
 
 ## Smaller or less certain
 

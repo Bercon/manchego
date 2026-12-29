@@ -606,6 +606,23 @@ gave its place to a later one of the same type, which saves its `var`. It finds 
     the stage. A probe of it needs its own noise measured, 16 bits a page between two runs.
 - Not measured: more steps of the final stage in whole builds (on the fixed ends only), the three at 100k steps, the whole-page parse inside a round rather than at its end.
 
+**Pages between 0.9 and 2.7 KB (the limit for eight starts stays at 2 KB).** The examples have none between 0.9 and 3.3 KB, so ten more intros were made: three written for it and seven cut down, 878, 1009, 1216, 1527,
+1844, 1876, 1889, 2320, 2619 and 2630 bytes, in WebGL 1, WebGL 2 and WebGPU. The limit counts the whole `.cmd` of the page the search starts from, by its first coding, before the polish and the walks; what is written
+is 5–7% smaller. Eight starts gain up to about 1 KB, are level from there to 2 KB and tend to lose above. Eight starts against one, all six seeds:
+
+| Pages | Bytes a page | The confirming seeds | Smaller / same / bigger | Processor time |
+|---|---:|---:|---|---:|
+| kornell_box (802) | −10.8 ±1.4 | −9.0 ±2.1 | 6 / 0 / 0 | 1.19× |
+| fluid_dynamics_101 (885) | −3.7 ±0.7 | −2.7 ±1.2 | 6 / 0 / 0 | 1.03× |
+| 878 and 1009 bytes | −1.8 ±1.0 | −2.7 ±1.1 | 7 / 1 / 4 | 1.07× |
+| Five of 1.2–1.9 KB | −0.7 ±0.9 | −2.5 ±1.1 | 16 / 3 / 11 | 1.02× |
+| Three of 2.3–2.6 KB | +1.9 ±1.0 | +2.3 ±1.8 | 6 / 1 / 11 | 1.11× |
+
+- **Against 22k steps from one start:** +0.5 ±0.8 on the five and +1.5 ±1.1 on the three. At 100k steps the five got −1.1 ±0.9 at 1.02× (two seeds). A limit of 1 KB would do about as well and save 2% of the time there.
+- **The other defaults hold.** A screen on eight of the pages, two seeds, one start in every arm: 16 walks at queue 2 with 40k steps +0.2 ±0.9 at 1.32×, 64 walks of 10k steps +1.4 ±1.2 at 0.90×, no last polish +3.2 ±0.7
+  at 0.89× (none of 16 smaller), no sharing of names between script variables that are never live together +1.4 ±1.6, and 22k steps, for scale, +1.1 ±1.2 at 1.06×.
+- **Not tried:** other numbers of starts, more WebGPU pages (the one, of 1.5 KB, got −4.7 ±0.9, but −2.0 ±1.4 against 22k steps), and the other defaults at 100k steps.
+
 ## Search algorithms
 
 Measured on the search at Brotli's cost (`search.cost: brotli`).
