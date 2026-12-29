@@ -22,11 +22,11 @@ The old intros were converted from jsexe and TeapotTracer's PNG packer; their RE
 
 ### The page
 
-**It starts with a tag a browser recognizes as HTML:** `<html>`, `<body>`, `<p>`, `<b>`, `<script>` and a few others. The `.cmd` serves the page without a Content-Type, so the browser guesses the type from the first bytes, and a page that starts with `<canvas` or with text is shown as plain text. `<name>_uncompressed.html` works either way, because there the file extension decides, so the build checks this and stops.
+**It starts with a tag a browser recognizes as HTML:** `<html>`, `<body>`, `<p>`, `<b>`, `<script>` and a few others. The `.cmd` serves the page without a Content-Type, so the browser guesses the type from the first bytes, and a page that starts with `<canvas` or with text is shown as plain text. `<name>_uncompressed.html` works either way, because there the file extension decides.
 
 With `output.server: zip` the page is a `.htm` file, so it needs no such tag, and a leading `<html>` is left out.
 
-`<html>` is usually cheapest, because `<html>` plus a line break is a word in Brotli's built-in dictionary.
+`<html>` plus a line break is a word in Brotli's built-in dictionary, so its typically least bytes. Line break is added automatically. So you can write `<html><canvas>...` and it becomes `<html>\n<canvas>...`.
 
 ### Placeholders
 

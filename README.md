@@ -143,7 +143,7 @@ MIT, see [LICENSE](LICENSE). The vendored Brotli encoder in `vendor/brotli/` kee
 
 ## AI disclosure
 
-Manchego was built entirely with agentic coding with human prompting and reviewing. Examples used are old productions that are 100% human written.
+Manchego was built entirely with agentic coding with human prompting and reviewing. Examples used are old productions that are 100% human written, excluding the minimal example.
 
 <br>
 <br>
