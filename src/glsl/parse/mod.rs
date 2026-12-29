@@ -6,22 +6,32 @@
 //! lists of words.rs too (a superset: none is short enough to change the generated names), and module
 //! `in` / `out` variables, `layout(location=N)` included, are declarations of their own kind.
 //! The `#version` line is dropped; the page writes it (api.rs).
+//!
+//! Two things are written another way in the tree: an array's size is its value (`float a[N*2]` with
+//! `const int N=4;` is `float a[8]`), and a struct declared in a function stands in front of it, under
+//! a name nothing else has (settle_local_structs).
 
 mod preprocess;
+mod scope;
 mod tokens;
 mod words;
 
 pub use preprocess::{preprocess, strip_comments};
+pub use scope::{Scope, settle_local_structs};
 pub use tokens::{Kind, Tok, count, exponent, line_of, tokenize};
 pub use words::{
     ASSIGN, ASSIGN_OPS, BUILTIN_FUNCTIONS, BUILTIN_TYPES, BUILTIN_VARIABLES, COMMA, KEYWORDS, PRIMARY, TERNARY, UNARY, binary_level,
     intern, is_builtin_type, is_io, is_writable,
 };
 
-use crate::glsl::ast::{Id, Module, Node};
-use std::collections::HashSet;
+use crate::glsl::ast::{INSTANCE, Id, Module, Node, intern_dyn};
+use scope::{Int, Known, evaluate, local_struct_name};
+use std::collections::{HashMap, HashSet};
 use tokens::parse_literal;
-use words::{DECL_QUALS, HIGHEST_BINARY, INTERPOLATION, IO_KINDS, LOWEST_BINARY, PARAM_QUALS, PRECISIONS, is_keyword, qualified_io};
+use words::{
+    BLOCK_LAYOUTS, DECL_QUALS, HIGHEST_BINARY, INTERPOLATION, IO_KINDS, LOWEST_BINARY, MATRIX_LAYOUTS, PARAM_QUALS, PRECISIONS, is_keyword,
+    qualified_io,
+};
 
 pub type Result<T> = std::result::Result<T, String>;
 
@@ -29,13 +39,17 @@ pub struct Parser<'a> {
     toks: Vec<Tok>,
     i: usize,
     source: &'a str,
-    structs: HashSet<String>,
+    /// the scopes around the current token, module scope first
+    scopes: Vec<Scope>,
+    /// the part (local_struct_name), and how many structs its functions declared so far
+    part: usize,
+    local_structs: usize,
     pub m: Module,
 }
 
 impl<'a> Parser<'a> {
     pub fn new(source: &'a str) -> Result<Parser<'a>> {
-        Ok(Parser { toks: tokenize(source)?, i: 0, source, structs: HashSet::new(), m: Module::default() })
+        Ok(Parser { toks: tokenize(source)?, i: 0, source, scopes: vec![Scope::new()], part: 0, local_structs: 0, m: Module::default() })
     }
 
     fn peek(&self, k: usize) -> &Tok {
@@ -88,7 +102,87 @@ impl<'a> Parser<'a> {
 
     fn is_type(&self, k: usize) -> bool {
         let t = self.peek(k);
-        t.kind == Kind::Ident && (is_builtin_type(&t.text) || self.structs.contains(&t.text) || PRECISIONS.contains(&t.text.as_str()))
+        t.kind == Kind::Ident && (is_builtin_type(&t.text) || PRECISIONS.contains(&t.text.as_str()) || self.names_struct(k))
+    }
+
+    /// Whether the word at k names a struct (common's may be unknown here): only a type has another
+    /// word after it, or after its array size.
+    fn names_struct(&self, k: usize) -> bool {
+        let t = self.peek(k);
+        t.kind == Kind::Ident && !is_keyword(&t.text) && self.peek(self.after_brackets(k + 1)).kind == Kind::Ident
+    }
+
+    /// The place after the `[...]` at k, k where there is none.
+    fn after_brackets(&self, k: usize) -> usize {
+        self.after_pair(k, "[", "]")
+    }
+
+    fn after_pair(&self, k: usize, open: &str, close: &str) -> usize {
+        if !self.at(open, k) {
+            return k;
+        }
+        let mut depth = 0;
+        for i in k.. {
+            if self.at(open, i) {
+                depth += 1;
+            } else if self.at(close, i) {
+                depth -= 1;
+            }
+            if depth == 0 || self.peek(i).kind == Kind::Eof {
+                return i + 1;
+            }
+        }
+        unreachable!()
+    }
+
+    // -- scopes
+    /// What the innermost declaration of a name in scope is.
+    fn known(&self, name: &str) -> Option<&Known> {
+        self.scopes.iter().rev().find_map(|s| s.get(name))
+    }
+
+    /// (A name declared twice in one scope, as two options of an alternative may, is no constant.)
+    fn declare(&mut self, name: &str, what: Known) {
+        let scope = self.scopes.last_mut().unwrap();
+        let what = if scope.contains_key(name) { Known::Other } else { what };
+        scope.insert(name.to_string(), what);
+    }
+
+    /// At a boundary of a statement alternative: what was declared since its start is only there
+    /// with one of the options, so no constant from here on.
+    fn end_option(&mut self, before: &HashSet<String>) -> Result<()> {
+        let scope = self.scopes.last_mut().unwrap();
+        for (_, what) in scope.iter_mut().filter(|(name, _)| !before.contains(*name)) {
+            if matches!(what, Known::Struct(_)) {
+                return self.error("a struct can't be declared in a statement alternative");
+            }
+            *what = Known::Other;
+        }
+        Ok(())
+    }
+
+    /// f in a scope of its own.
+    fn scoped<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        self.scopes.push(Scope::new());
+        let r = f(self);
+        self.scopes.pop();
+        r
+    }
+
+    /// The value of a constant int expression, None for any other.
+    fn const_int(&self, e: Id) -> Option<Int> {
+        evaluate(&self.m, e, &|name| match self.known(name) {
+            Some(Known::Int(v)) => Some(*v),
+            _ => None,
+        })
+    }
+
+    /// A type's name in the tree.
+    fn struct_name(&self, name: String) -> String {
+        match self.known(&name) {
+            Some(Known::Struct(new)) => new.clone(),
+            _ => name,
+        }
     }
 
     fn ty(&mut self) -> Result<Id> {
@@ -101,10 +195,11 @@ impl<'a> Parser<'a> {
             return self.error("expected a type");
         }
         self.i += 1;
+        let name = self.struct_name(name);
         Ok(self.m.add(Node::Type { name, precision: prec }))
     }
 
-    /// `[N]` (Some("[N]")), `[]` (Some("[]")) or nothing (None). A size is an integer literal.
+    /// `[N]` (Some("[N]")), `[]` (Some("[]")) or nothing (None). A size is a constant int expression.
     fn array_dims(&mut self) -> Result<Option<String>> {
         if !self.accept("[") {
             return Ok(None);
@@ -112,12 +207,12 @@ impl<'a> Parser<'a> {
         if self.accept("]") {
             return Ok(Some("[]".to_string()));
         }
-        let tok = self.peek(0).clone();
-        if tok.kind != Kind::Int {
-            return self.error("an array's size must be an integer literal");
-        }
-        let n = parse_literal(&tok)?.value.int_string();
-        self.i += 1;
+        let e = self.ternary_expr()?;
+        let n = match self.const_int(e) {
+            Some(Int::Signed(n @ 1..)) => n as u32,
+            Some(Int::Unsigned(n @ 1..)) => n,
+            _ => return self.error("an array's size must be a positive constant made of integer literals and const ints"),
+        };
         self.expect("]")?;
         if self.at("[", 0) {
             return self.error("arrays of arrays are not GLSL ES 3.00");
@@ -130,9 +225,6 @@ impl<'a> Parser<'a> {
         let Node::Type { name, precision } = self.m.node(elem).clone() else { unreachable!() };
         if name.contains('[') {
             return self.error("arrays of arrays are not GLSL ES 3.00");
-        }
-        if !is_builtin_type(&name) {
-            return self.error("arrays of structs are not supported");
         }
         Ok(self.m.add(Node::Type { name: format!("{name}{dims}"), precision }))
     }
@@ -153,20 +245,12 @@ impl<'a> Parser<'a> {
         if !self.is_type(k + p) || (p == 1 && PRECISIONS.contains(&self.peek(k + 1).text.as_str())) {
             return 0;
         }
-        let n = p + 1;
-        if self.at("[", k + n) {
-            if self.at("]", k + n + 1) {
-                return n + 2;
-            }
-            if self.peek(k + n + 1).kind == Kind::Int && self.at("]", k + n + 2) {
-                return n + 3;
-            }
-        }
-        n
+        self.after_brackets(k + p + 1) - k
     }
 
     // -- module
-    pub fn module(mut self) -> Result<Module> {
+    /// The module, and what is declared at module scope.
+    pub fn module(mut self) -> Result<(Module, Scope)> {
         let mut prototypes = false;
         while self.peek(0).kind != Kind::Eof {
             if self.accept("precision") {
@@ -181,6 +265,9 @@ impl<'a> Parser<'a> {
             } else if self.at("struct", 0) {
                 let ds = self.struct_decl()?;
                 self.m.decls.extend(ds);
+            } else if self.at_uniform_block() {
+                let d = self.uniform_block()?;
+                self.m.decls.push(d);
             } else if self.at("layout", 0)
                 || ((self.at("in", 0) || self.at("out", 0)) && self.is_type(1))
                 || INTERPOLATION.contains(&self.peek(0).text.as_str())
@@ -206,7 +293,7 @@ impl<'a> Parser<'a> {
         if prototypes {
             self.callees_first()?;
         }
-        Ok(self.m)
+        Ok((self.m, self.scopes.swap_remove(0)))
     }
 
     /// Move each function after the functions it calls (GLSL has no recursion, so there is such
@@ -241,14 +328,48 @@ impl<'a> Parser<'a> {
         Err("GLSL: recursive functions".to_string())
     }
 
-    /// A struct, and the variables declared with it (`struct S{float a;} s;`).
+    /// A struct, and the variables declared with it (`struct S{float a;} s;`). In a function the
+    /// struct goes to the module's declarations, before the function's, and the variables are all
+    /// that is returned.
     fn struct_decl(&mut self) -> Result<Vec<Id>> {
         self.expect("struct")?;
         let name = self.ident()?;
-        self.structs.insert(name.clone());
+        let members = self.members(false)?;
+        let mut out = Vec::new();
+        if self.scopes.len() == 1 {
+            self.declare(&name, Known::Other);
+            out.push(self.m.add(Node::Struct { name: name.clone(), members, section: None }));
+        } else {
+            if self.scopes.last().unwrap().contains_key(&name) {
+                return self.error(&format!("'{name}' declared twice in one scope"));
+            }
+            let new = local_struct_name(&name, self.part, self.local_structs);
+            self.local_structs += 1;
+            self.declare(&name, Known::Struct(new.clone()));
+            let d = self.m.add(Node::Struct { name: new, members, section: None });
+            self.m.decls.push(d);
+        }
+        if !self.at(";", 0) {
+            // the variables: a declaration of the struct's type
+            let at = self.i;
+            self.toks.insert(at, Tok { kind: Kind::Ident, text: name, pos: self.toks[at].pos });
+            out.extend(self.declaration_of("")?);
+        }
+        self.expect(";")?;
+        Ok(out)
+    }
+
+    /// The members of a struct or a uniform block, in braces, as Params with a layout of their own in
+    /// qual (`layout(row_major)mat4 m;`, only in a block).
+    fn members(&mut self, block: bool) -> Result<Vec<Id>> {
         self.expect("{")?;
         let mut members = Vec::new();
         while !self.accept("}") {
+            let mut layout = "";
+            if block {
+                layout = self.layout(MATRIX_LAYOUTS)?;
+                self.accept("uniform");
+            }
             let t = self.sized_ty()?;
             let mut first = true;
             loop {
@@ -261,28 +382,89 @@ impl<'a> Parser<'a> {
                     }
                     ty = self.array_of(ty, &d)?;
                 }
-                members.push(self.m.add(Node::Param { qual: "", name: n, ty }));
+                members.push(self.m.add(Node::Param { qual: layout, name: n, ty }));
                 if !self.accept(",") {
                     break;
                 }
             }
             self.expect(";")?;
         }
-        let mut out = vec![self.m.add(Node::Struct { name: name.clone(), members, section: None })];
-        if !self.at(";", 0) {
-            // the variables: a declaration of the struct's type
-            let at = self.i;
-            self.toks.insert(at, Tok { kind: Kind::Ident, text: name, pos: self.toks[at].pos });
-            out.extend(self.declaration_of("")?);
+        Ok(members)
+    }
+
+    /// `[layout(...)] uniform Name {`, or a default layout for the blocks after it, `layout(...) uniform;`.
+    fn at_uniform_block(&self) -> bool {
+        let k = if self.at("layout", 0) { self.after_pair(1, "(", ")") } else { 0 };
+        self.at("uniform", k) && (self.at("{", k + 2) || self.at(";", k + 1))
+    }
+
+    fn uniform_block(&mut self) -> Result<Id> {
+        let layout = self.layout(BLOCK_LAYOUTS)?;
+        self.expect("uniform")?;
+        if self.at(";", 0) {
+            return self.error("a default layout is not supported: write it in front of each uniform block");
         }
+        let name = self.ident()?;
+        self.declare(&name, Known::Other);
+        let members = self.members(true)?;
+        if members.is_empty() {
+            return self.error("a uniform block needs a member");
+        }
+        let instance = if self.at(";", 0) {
+            for &mbr in &members {
+                // names of the module, as uniforms of their own are
+                let Node::Param { qual, name, ty } = self.m.node(mbr).clone() else { unreachable!() };
+                self.declare(&name, Known::Other);
+                let kind = if qual.is_empty() { "uniform" } else { intern_dyn(&format!("{qual}uniform")) };
+                *self.m.node_mut(mbr) = Node::VarDecl { kind, name, ty, init: None, section: None, gone: false };
+            }
+            None
+        } else {
+            let variable = self.ident()?;
+            self.declare(&variable, Known::Other);
+            let mut ty = self.m.add(Node::Type { name: name.clone(), precision: "" });
+            if let Some(d) = self.array_dims()? {
+                if d == "[]" {
+                    return self.error("this array needs a size");
+                }
+                ty = self.array_of(ty, &d)?;
+            }
+            Some(self.m.add(Node::VarDecl { kind: INSTANCE, name: variable, ty, init: None, section: None, gone: false }))
+        };
         self.expect(";")?;
-        Ok(out)
+        Ok(self.m.add(Node::UniformBlock { layout, name, members, instance, section: None }))
+    }
+
+    /// `layout(a, b)` with these words, as it is printed, or "" where there is none.
+    fn layout(&mut self, words: &[&str]) -> Result<&'static str> {
+        if !self.accept("layout") {
+            return Ok("");
+        }
+        self.expect("(")?;
+        let mut all = Vec::new();
+        loop {
+            if !words.contains(&self.peek(0).text.as_str()) {
+                return self.error(&format!("the layouts supported here are {}", words.join(", ")));
+            }
+            all.push(self.word()?);
+            if !self.accept(",") {
+                break;
+            }
+        }
+        self.expect(")")?;
+        Ok(intern_dyn(&format!("layout({})", all.join(","))))
     }
 
     /// A function definition, or None for a prototype.
     fn function(&mut self) -> Result<Option<Id>> {
         let ret = self.sized_ty()?;
         let name = self.ident()?;
+        self.declare(&name, Known::Other);
+        self.scoped(|p| p.function_after(ret, name))
+    }
+
+    /// The parameters and the body.
+    fn function_after(&mut self, ret: Id, name: String) -> Result<Option<Id>> {
         self.expect("(")?;
         let mut params = Vec::new();
         if self.at("void", 0) && self.at(")", 1) {
@@ -305,6 +487,7 @@ impl<'a> Parser<'a> {
                 }
                 ty = self.array_of(ty, &d)?;
             }
+            self.declare(&n, Known::Other);
             params.push(self.m.add(Node::Param { qual: intern(&qual), name: n, ty }));
             if !self.at(")", 0) {
                 self.expect(",")?;
@@ -396,6 +579,9 @@ impl<'a> Parser<'a> {
                 }
                 ty = self.array_of(ty, &d)?;
             }
+            let constant = kind == "const" && matches!(self.m.type_name(ty), "int" | "uint");
+            let value = init.filter(|_| constant).and_then(|i| self.const_int(i));
+            self.declare(&name, value.map_or(Known::Other, Known::Int));
             out.push(self.m.add(Node::VarDecl { kind, name, ty, init, section: None, gone: false }));
             if !self.accept(",") {
                 return Ok(out);
@@ -406,10 +592,25 @@ impl<'a> Parser<'a> {
     // -- statements
     fn block(&mut self) -> Result<Id> {
         self.expect("{")?;
-        let mut stmts = Vec::new();
-        while !self.accept("}") {
-            stmts.extend(self.statement()?);
-        }
+        let stmts = self.scoped(|p| {
+            let mut stmts = Vec::new();
+            // per statement alternative what was declared before it
+            let mut before: HashMap<String, HashSet<String>> = HashMap::new();
+            while !p.accept("}") {
+                if p.at("__alt__", 0) {
+                    // `__alt__(group, boundary)`
+                    match before.get(&p.peek(2).text) {
+                        Some(names) => p.end_option(names)?,
+                        None => {
+                            let names = p.scopes.last().unwrap().keys().cloned().collect();
+                            before.insert(p.peek(2).text.clone(), names);
+                        }
+                    }
+                }
+                stmts.extend(p.statement()?);
+            }
+            Ok(stmts)
+        })?;
         Ok(self.m.add(Node::Block { stmts, comma: false }))
     }
 
@@ -417,7 +618,7 @@ impl<'a> Parser<'a> {
         if self.at("{", 0) {
             return self.block();
         }
-        let stmts = self.statement()?;
+        let stmts = self.scoped(|p| p.statement())?;
         if stmts.len() == 1 && matches!(self.m.node(stmts[0]), Node::Block { comma: true, .. }) {
             return Ok(stmts[0]);
         }
@@ -432,28 +633,7 @@ impl<'a> Parser<'a> {
             return Ok(vec![self.if_stmt()?]);
         }
         if self.accept("for") {
-            self.expect("(")?;
-            // nothing, an expression statement, or one declaration of any number of variables
-            let init = if self.at(";", 0) {
-                vec![]
-            } else if self.is_decl_start() {
-                self.declaration()?
-            } else {
-                let e = self.expr()?;
-                vec![self.stmt_of(e)?]
-            };
-            self.expect(";")?;
-            let cond = if self.at(";", 0) { None } else { Some(self.expr()?) };
-            self.expect(";")?;
-            let update = if self.at(")", 0) {
-                None
-            } else {
-                let e = self.expr()?;
-                Some(self.stmt_of(e)?)
-            };
-            self.expect(")")?;
-            let body = self.body()?;
-            return Ok(vec![self.m.add(Node::For { init, cond, update, body })]);
+            return Ok(vec![self.scoped(|p| p.for_stmt())?]);
         }
         if self.accept("do") {
             let body = self.body()?;
@@ -470,22 +650,7 @@ impl<'a> Parser<'a> {
             self.expect(")")?;
             // the body: statements and the case / default labels between them
             self.expect("{")?;
-            let mut stmts = Vec::new();
-            while !self.accept("}") {
-                if self.accept("case") {
-                    let value = self.expr()?;
-                    self.expect(":")?;
-                    stmts.push(self.m.add(Node::Case { value: Some(value) }));
-                } else if self.accept("default") {
-                    self.expect(":")?;
-                    stmts.push(self.m.add(Node::Case { value: None }));
-                } else {
-                    if stmts.is_empty() {
-                        return self.error("a switch body starts with a case or default label");
-                    }
-                    stmts.extend(self.statement()?);
-                }
-            }
+            let stmts = self.scoped(|p| p.switch_stmts())?;
             let body = self.m.add(Node::Block { stmts, comma: false });
             return Ok(vec![self.m.add(Node::Switch { expr, body })]);
         }
@@ -511,6 +676,9 @@ impl<'a> Parser<'a> {
             self.i += 1;
             return Ok(vec![]);
         }
+        if self.at("struct", 0) {
+            return self.struct_decl();
+        }
         if self.is_decl_start() {
             let d = self.declaration()?;
             self.expect(";")?;
@@ -527,6 +695,53 @@ impl<'a> Parser<'a> {
         }
         self.expect(";")?;
         Ok(vec![s])
+    }
+
+    /// A for statement after its `for`.
+    fn for_stmt(&mut self) -> Result<Id> {
+        self.expect("(")?;
+        // nothing, an expression statement, or one declaration of any number of variables
+        let init = if self.at(";", 0) {
+            vec![]
+        } else if self.is_decl_start() {
+            self.declaration()?
+        } else {
+            let e = self.expr()?;
+            vec![self.stmt_of(e)?]
+        };
+        self.expect(";")?;
+        let cond = if self.at(";", 0) { None } else { Some(self.expr()?) };
+        self.expect(";")?;
+        let update = if self.at(")", 0) {
+            None
+        } else {
+            let e = self.expr()?;
+            Some(self.stmt_of(e)?)
+        };
+        self.expect(")")?;
+        let body = self.body()?;
+        Ok(self.m.add(Node::For { init, cond, update, body }))
+    }
+
+    /// A switch body after its `{`.
+    fn switch_stmts(&mut self) -> Result<Vec<Id>> {
+        let mut stmts = Vec::new();
+        while !self.accept("}") {
+            if self.accept("case") {
+                let value = self.expr()?;
+                self.expect(":")?;
+                stmts.push(self.m.add(Node::Case { value: Some(value) }));
+            } else if self.accept("default") {
+                self.expect(":")?;
+                stmts.push(self.m.add(Node::Case { value: None }));
+            } else {
+                if stmts.is_empty() {
+                    return self.error("a switch body starts with a case or default label");
+                }
+                stmts.extend(self.statement()?);
+            }
+        }
+        Ok(stmts)
     }
 
     fn is_decl_start(&self) -> bool {
@@ -631,6 +846,7 @@ impl<'a> Parser<'a> {
                 let text = self.peek(0).text.clone();
                 let inner = &text[3..text.len() - 2];
                 let mut sub = Parser::new(inner)?;
+                sub.scopes = self.scopes.clone();
                 // the sub parser builds into its own arena: import the option
                 let o = sub.assign_expr()?;
                 if sub.peek(0).kind != Kind::Eof {
@@ -720,7 +936,12 @@ impl<'a> Parser<'a> {
             }
             self.i += 1;
             let mut name = name;
-            if is_builtin_type(&name) && self.at("[", 0) {
+            let after = self.after_brackets(0);
+            let array = after > 0 && (is_builtin_type(&name) || self.at("(", after));
+            if array || self.at("(", 0) {
+                name = self.struct_name(name);
+            }
+            if array {
                 // an array constructor, `float[3](...)` or `float[](...)`
                 let d = self.array_dims()?.unwrap();
                 name.push_str(&d);
@@ -749,5 +970,16 @@ impl<'a> Parser<'a> {
 }
 
 pub fn parse(source: &str) -> Result<Module> {
-    Parser::new(source)?.module()
+    let (mut m, _) = parse_part(source, 0, &Scope::new())?;
+    settle_local_structs(&mut m);
+    Ok(m)
+}
+
+/// A part of a program, its local structs not settled, and what it declares at module scope. common:
+/// what the common part does.
+pub fn parse_part(source: &str, part: usize, common: &Scope) -> Result<(Module, Scope)> {
+    let mut p = Parser::new(source)?;
+    p.part = part;
+    p.scopes = vec![common.clone()];
+    p.module()
 }

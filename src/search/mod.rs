@@ -3,7 +3,7 @@
 
 mod analysis;
 pub mod checkpoint;
-mod choices;
+pub(crate) mod choices;
 pub mod clones;
 pub mod coded;
 mod edits;
@@ -235,7 +235,7 @@ impl PageCost {
         let page = time(Step::Page, || {
             self.templates[state.alias].write(
                 |part, out| state.push_code(part, names, out),
-                |k| names[state.a.uniform_syms[k]],
+                |k| names[state.a.uniform_holes[k]],
                 var,
                 &state.page_choices,
             )

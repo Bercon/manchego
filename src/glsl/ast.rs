@@ -113,7 +113,8 @@ pub enum Node {
         right: Id,
     },
     // -- statements (Assign and IncDec are expressions too: `a=b=c`, `sin(s+=.7)`, `x[i++]`)
-    /// One declarator (statement or module scope). kind: "", "const", "uniform".
+    /// One declarator (statement or module scope). kind: "", "const", "uniform", ... (a uniform
+    /// block's member may have a layout in front of it, its instance is an INSTANCE).
     /// gone: not printed, as all its uses print its value (search::inlines)
     VarDecl {
         kind: &'static str,
@@ -212,6 +213,17 @@ pub enum Node {
         members: Vec<Id>,
         section: Option<Section>,
     },
+    /// GLSL ES 3.00 `layout(std140)uniform Name{members}instance;` layout: as printed, "" for
+    /// none. Without an instance the members are names of the module, VarDecls of a uniform kind;
+    /// with one they are its fields, Params, and the instance is a VarDecl whose type is the block.
+    /// Members keep their order, and blocks theirs (their buffers are laid out by it).
+    UniformBlock {
+        layout: &'static str,
+        name: String,
+        members: Vec<Id>,
+        instance: Option<Id>,
+        section: Option<Section>,
+    },
     /// attrs: WGSL attributes (`@compute@workgroup_size(8,8)`), "" in GLSL
     Function {
         ret: Id,
@@ -226,6 +238,19 @@ pub enum Node {
         ty: Id,
         section: Option<Section>,
     },
+}
+
+/// The kind of the VarDecl that is a uniform block's instance: the script doesn't see its name.
+pub const INSTANCE: &str = "instance";
+
+/// Whether a VarDecl's kind is a uniform's, a member of a block without an instance included.
+pub fn is_uniform(kind: &str) -> bool {
+    kind.ends_with("uniform")
+}
+
+/// A type name without its array size: `S[4]` -> `S`.
+pub fn element_name(name: &str) -> &str {
+    name.find('[').map_or(name, |k| &name[..k])
 }
 
 /// The arena: the nodes in chunks that the copies of a module share until one of them writes. A
@@ -333,20 +358,22 @@ impl Module {
     pub fn node_mut(&mut self, id: Id) -> &mut Node {
         &mut self.nodes[id as usize]
     }
-    /// The name of a named node (Type, Ident, VarDecl, Param, Struct, Function), else None.
-    /// In WGSL a template type's name is its one user word (`array<S,4>` -> S), else the whole
-    /// text.
+    /// The name of a named node (Type, Ident, VarDecl, Param, Struct, UniformBlock, Function), else
+    /// None. An array type's is its element's (`S[4]` -> S); in WGSL a template type's is its one
+    /// user word (`array<S,4>` -> S), else the whole text.
     pub fn name(&self, id: Id) -> Option<&str> {
         match self.node(id) {
             Node::Type { name, .. } if self.lang == Lang::Wgsl && name.contains('<') => Some(match crate::wgsl::names::user_word(name) {
                 Some((a, b)) => &name[a..b],
                 None => name,
             }),
+            Node::Type { name, .. } if self.lang == Lang::Glsl => Some(element_name(name)),
             Node::Type { name, .. }
             | Node::Ident { name }
             | Node::VarDecl { name, .. }
             | Node::Param { name, .. }
             | Node::Struct { name, .. }
+            | Node::UniformBlock { name, .. }
             | Node::Function { name, .. } => Some(name),
             _ => None,
         }
@@ -359,11 +386,16 @@ impl Module {
                     name.replace_range(a..b, new);
                 }
             }
+            Node::Type { name, .. } if !wgsl => {
+                let end = element_name(name).len();
+                name.replace_range(..end, new);
+            }
             Node::Type { name, .. }
             | Node::Ident { name }
             | Node::VarDecl { name, .. }
             | Node::Param { name, .. }
             | Node::Struct { name, .. }
+            | Node::UniformBlock { name, .. }
             | Node::Function { name, .. } => {
                 name.clear();
                 name.push_str(new)
@@ -375,18 +407,46 @@ impl Module {
         match self.node(id) {
             Node::VarDecl { section, .. }
             | Node::Struct { section, .. }
+            | Node::UniformBlock { section, .. }
             | Node::Function { section, .. }
             | Node::Precision { section, .. } => *section,
             _ => None,
         }
     }
     pub fn set_section(&mut self, id: Id, s: Section) {
+        for v in self.declared(id) {
+            if v != id {
+                self.set_section(v, s);
+            }
+        }
         match self.node_mut(id) {
             Node::VarDecl { section, .. }
             | Node::Struct { section, .. }
+            | Node::UniformBlock { section, .. }
             | Node::Function { section, .. }
             | Node::Precision { section, .. } => *section = Some(s),
             n => panic!("set_section on {n:?}"),
+        }
+    }
+    /// The nodes whose names a module declaration declares: itself, and a uniform block's instance
+    /// or else its members. None for a default precision.
+    pub fn declared(&self, id: Id) -> Vec<Id> {
+        match self.node(id) {
+            Node::Precision { .. } => vec![],
+            Node::UniformBlock { instance: Some(i), .. } => vec![id, *i],
+            Node::UniformBlock { members, .. } => std::iter::once(id).chain(members.iter().copied()).collect(),
+            _ => vec![id],
+        }
+    }
+    /// The nodes whose names the module's declarations declare.
+    pub fn module_names(&self) -> impl Iterator<Item = Id> + '_ {
+        self.decls.iter().flat_map(|&d| self.declared(d))
+    }
+    /// The members of a struct, or the fields of a uniform block's instance.
+    pub fn fields(&self, id: Id) -> Option<&[Id]> {
+        match self.node(id) {
+            Node::Struct { members, .. } | Node::UniformBlock { members, instance: Some(_), .. } => Some(members),
+            _ => None,
         }
     }
     /// The type name of a Type node.
@@ -580,6 +640,7 @@ fn for_each_child(n: &Node, mut f: impl FnMut(Id)) {
         Node::BreakIf { cond } => f(*cond),
         Node::Param { ty, .. } => f(*ty),
         Node::Struct { members, .. } => members.iter().for_each(|&a| f(a)),
+        Node::UniformBlock { members, instance, .. } => members.iter().chain(instance).for_each(|&a| f(a)),
         Node::Function { ret, params, body, .. } => {
             f(*ret);
             params.iter().for_each(|&a| f(a));
@@ -675,6 +736,7 @@ fn map_children(n: &mut Node, mut f: impl FnMut(Id) -> Id) {
         Node::BreakIf { cond } => *cond = f(*cond),
         Node::Param { ty, .. } => *ty = f(*ty),
         Node::Struct { members, .. } => members.iter_mut().for_each(|a| *a = f(*a)),
+        Node::UniformBlock { members, instance, .. } => members.iter_mut().chain(instance).for_each(|a| *a = f(*a)),
         Node::Function { ret, params, body, .. } => {
             *ret = f(*ret);
             params.iter_mut().for_each(|a| *a = f(*a));
@@ -761,6 +823,10 @@ fn same_head(na: &Node, nb: &Node) -> bool {
         (Node::Mark { group: g1, index: i1 }, Node::Mark { group: g2, index: i2 }) => g1 == g2 && i1 == i2,
         (Node::Param { qual: q1, name: n1, .. }, Node::Param { qual: q2, name: n2, .. }) => q1 == q2 && n1 == n2,
         (Node::Struct { name: x, members: m1, .. }, Node::Struct { name: y, members: m2, .. }) => x == y && m1.len() == m2.len(),
+        (
+            Node::UniformBlock { layout: l1, name: x, members: m1, instance: i1, .. },
+            Node::UniformBlock { layout: l2, name: y, members: m2, instance: i2, .. },
+        ) => l1 == l2 && x == y && m1.len() == m2.len() && i1.is_some() == i2.is_some(),
         (Node::Function { name: x, params: p1, attrs: a1, .. }, Node::Function { name: y, params: p2, attrs: a2, .. }) => {
             x == y && p1.len() == p2.len() && a1 == a2
         }
@@ -811,6 +877,7 @@ pub fn node_repr(m: &Module, id: Id) -> String {
             Node::Mark { group, index } => format!("Mk({group},{index}"),
             Node::Param { qual, name, .. } => format!("P({qual},{name}"),
             Node::Struct { name, .. } => format!("S({name}"),
+            Node::UniformBlock { layout, name, instance, .. } => format!("UB({layout},{name},{}", instance.is_some()),
             Node::Function { name, attrs, .. } => format!("Fn({name},{attrs}"),
             Node::Precision { precision, .. } => format!("Pr({precision}"),
         };

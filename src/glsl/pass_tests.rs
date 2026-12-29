@@ -400,3 +400,55 @@ fn probe_cases() {
         println!("PROBE (\"{c}\", \"{got}\"),");
     }
 }
+
+/// Uniform blocks, arrays of structs, sizes that were constants and structs of functions.
+#[test]
+fn blocks_and_struct_arrays() {
+    let all = ["dce", "inline", "simplify", "reuse"];
+    check(
+        &["dce"],
+        &[
+            (
+                "!const int N=2;void main(){float a[N];a[1]=T;gl_FragColor=vec4(a[1]);}",
+                "void main(){float a[2];a[1]=T;gl_FragColor=vec4(a[1]);}",
+            ),
+            (
+                "!void main(){struct S{float x;};struct Q{float y;};Q q=Q(T);gl_FragColor=vec4(q.y);}",
+                "struct Q{float y;};void main(){Q q=Q(T);gl_FragColor=vec4(q.y);}",
+            ),
+            (
+                "!struct S{float x;};struct Q{float x;};uniform B{S s;};uniform C{float c;}d;void main(){gl_FragColor=V;}",
+                "struct S{float x;};uniform B{S s;};uniform C{float c;}d;void main(){gl_FragColor=V;}",
+            ),
+            (
+                "!struct S{float x;};void main(){S a[2],b[2];a[0]=S(T);b[1]=S(2.);b[0].x=1.;gl_FragColor=vec4(a[0].x);}",
+                "struct S{float x;};void main(){S a[2],b[2];a[0]=S(T);b[1]=S(2.);b[0].x=1.;gl_FragColor=vec4(a[0].x);}",
+            ),
+        ],
+    );
+    check(
+        &all,
+        &[
+            (
+                "!uniform B{vec4 k;float w;}b[2];float f(float x){return x*b[1].w;}void main(){gl_FragColor=b[0].k*f(T);}",
+                "uniform B{vec4 k;float w;}b[2];void main(){gl_FragColor=b[0].k*(T*b[1].w);}",
+            ),
+            (
+                "!uniform B{vec4 k;float w;};float f(float w,float x){return x*w;}void main(){float a=w;gl_FragColor=k*f(T,a);}",
+                "uniform B{vec4 k;float w;};float f(float w,float x){return x*w;}void main(){gl_FragColor=k*f(T,w);}",
+            ),
+            (
+                "!uniform B{float w;};float f(float x){return x*w;}void main(){float w=T*3.;w+=f(w)*w;gl_FragColor=vec4(w,w,f(T),1);}",
+                "uniform B{float w;};float f(float x){return x*w;}void main(){float w=T*3.;w+=f(w)*w;gl_FragColor=vec4(w,w,f(T),1);}",
+            ),
+            (
+                "!struct S{float x;};float f(S s[2]){return s[0].x*s[1].x;}void main(){S a[2];a[0]=S(T);a[1]=S(V.x);gl_FragColor=vec4(f(a));}",
+                "struct S{float x;};void main(){S a[2];a[0]=S(T);a[1]=S(V.x);gl_FragColor=vec4(a[0].x*a[1].x);}",
+            ),
+            (
+                "!float f(float t){struct S{float x;};S s=S(t);s.x*=T;return s.x;}void main(){struct S{vec2 y;};S s=S(V.xy);gl_FragColor=vec4(s.y,f(3.),f(V.y));}",
+                "struct S{float x;};float f(float t){S s=S(t);s.x*=T;return s.x;}struct S2{vec2 y;};void main(){gl_FragColor=vec4(S2(V.xy).y,f(3.),f(V.y));}",
+            ),
+        ],
+    );
+}

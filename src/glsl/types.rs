@@ -354,20 +354,20 @@ impl ScopedTypes {
         let mut funcs = std::collections::HashMap::new();
         let mut structs = std::collections::HashMap::new();
         let mut globals = std::collections::HashMap::new();
-        for &d in decls {
+        for d in decls.iter().flat_map(|&d| m.declared(d)) {
+            if let (Some(name), Some(members)) = (m.name(d), m.fields(d)) {
+                let fields = members
+                    .iter()
+                    .map(|&mbr| match m.node(mbr) {
+                        Node::Param { name, ty, .. } => (name.clone(), canonical_name(m, m.type_name(*ty))),
+                        _ => unreachable!(),
+                    })
+                    .collect();
+                structs.insert(name.to_string(), fields);
+            }
             match m.node(d) {
                 Node::Function { name, ret, .. } => {
                     funcs.insert(name.clone(), canonical_name(m, m.type_name(*ret)));
-                }
-                Node::Struct { name, members, .. } => {
-                    let fields = members
-                        .iter()
-                        .map(|&mbr| match m.node(mbr) {
-                            Node::Param { name, ty, .. } => (name.clone(), canonical_name(m, m.type_name(*ty))),
-                            _ => unreachable!(),
-                        })
-                        .collect();
-                    structs.insert(name.clone(), fields);
                 }
                 Node::VarDecl { name, ty, init, kind, .. } => {
                     let none = ScopedTypes { scopes: vec![], funcs: Default::default(), structs: Default::default() };

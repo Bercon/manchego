@@ -3,7 +3,7 @@
 //! place of the call statement), and inline_function for the greedy inline-multi pass. Functions
 //! are known by name, the last declaration of a name winning.
 
-use crate::glsl::ast::{Id, Lang, Module, Node, is_stmt_choice};
+use crate::glsl::ast::{Id, Lang, Module, Node, is_stmt_choice, is_uniform};
 use crate::glsl::effects::{Effects, has_writes, walk};
 use crate::glsl::resolve::is_entry;
 use crate::glsl::tree::*;
@@ -163,7 +163,7 @@ fn literal_fits(m: &Module, a: Id, ptype: &str) -> bool {
 fn inline_one(m: &mut Module, counter: &mut u64, target: Option<&str>) -> Option<String> {
     let funcs_list = funcs_ordered(m);
     let funcs: HashMap<String, Id> = funcs_list.iter().cloned().collect();
-    let module_names: HashSet<String> = m.decls.iter().filter_map(|&d| m.name(d).map(String::from)).collect();
+    let module_names: HashSet<String> = m.module_names().map(|d| fname(m, d)).collect();
     let mut sites: HashMap<String, Vec<(Id, Id)>> = HashMap::new();
     for (_, caller) in &funcs_list {
         let (_, _, body) = fparts(m, *caller);
@@ -408,10 +408,9 @@ fn inline_out_call(m: &mut Module, f: Id, caller: Id, call: Id, counter: &mut u6
     let fstmts = stmts_of(m, fbody);
     let Some(stmts) = without_early_returns(m, &fstmts) else { return false };
     let read_only: HashSet<String> = m
-        .decls
-        .iter()
-        .filter_map(|&d| match m.node(d) {
-            Node::VarDecl { kind: "uniform" | "const", name, .. } => Some(name.clone()),
+        .module_names()
+        .filter_map(|d| match m.node(d) {
+            Node::VarDecl { kind, name, .. } if is_uniform(kind) || *kind == "const" => Some(name.clone()),
             _ => None,
         })
         .collect();

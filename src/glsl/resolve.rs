@@ -140,6 +140,19 @@ impl<'m> Resolver<'m> {
                     }
                     declare(&mut r, d)?;
                 }
+                Node::UniformBlock { members, instance, .. } => {
+                    for &mbr in members {
+                        if let Node::Param { ty, .. } | Node::VarDecl { ty, .. } = m.node(mbr) {
+                            r.ref_(*ty)?;
+                        }
+                    }
+                    for v in m.declared(d) {
+                        r.declare_module(v)?;
+                    }
+                    if let Some(Node::VarDecl { ty, .. }) = instance.map(|i| m.node(i)) {
+                        r.ref_(*ty)?;
+                    }
+                }
                 Node::VarDecl { ty, init, .. } => {
                     r.ref_(*ty)?;
                     if let Some(i) = init {
@@ -276,8 +289,7 @@ impl<'m> Resolver<'m> {
             self.same_part(s)?;
             self.module_syms[s].nodes.push(node);
             self.used.insert(s);
-        } else if !is_taken(name) && !name.contains('[') && !(name.len() == 1 && self.m.info.substituted_letters.contains(name)) {
-            // (an array uniform's type, `vec2[8]`: a builtin element type, nothing to resolve)
+        } else if !is_taken(name) && !(name.len() == 1 && self.m.info.substituted_letters.contains(name)) {
             return Err(format!("GLSL: '{name}' is not declared (before its use)"));
         }
         Ok(())
@@ -489,10 +501,11 @@ impl<'m> Resolver<'m> {
         out
     }
 
+    /// The struct, or the uniform block with an instance, of that name.
     fn struct_decl(&self, s: &str) -> Option<Id> {
         let &k = self.by_name.get(s)?;
         let d = self.module_syms[k].decl();
-        matches!(self.m.node(d), Node::Struct { .. }).then_some(d)
+        self.m.fields(d).map(|_| d)
     }
 }
 
@@ -518,7 +531,7 @@ impl TypeEnv for Resolver<'_> {
     }
     fn struct_field(&self, s: &str, field: &str) -> Option<Option<String>> {
         let d = self.struct_decl(s)?;
-        let Node::Struct { members, .. } = self.m.node(d) else { unreachable!() };
+        let members = self.m.fields(d)?;
         Some(members.iter().find(|&&mbr| self.m.name(mbr) == Some(field)).and_then(|&mbr| decl_type(self.m, mbr).map(String::from)))
     }
     fn is_struct(&self, s: &str) -> bool {

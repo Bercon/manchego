@@ -3,7 +3,7 @@
 //! declarations of one type merged) and pretty (one statement per line, indented). Both are
 //! checked by reparsing (round trip).
 
-use crate::glsl::ast::{Id, Lang, Literal, Module, Node, flat_stmts, is_stmt_choice, module_eq};
+use crate::glsl::ast::{Id, Lang, Literal, Module, Node, element_name, flat_stmts, is_stmt_choice, module_eq};
 use crate::glsl::parse::{ASSIGN, BUILTIN_VARIABLES, COMMA, PRIMARY, Result, TERNARY, UNARY, binary_level, parse, strip_comments};
 use std::collections::HashMap;
 
@@ -125,9 +125,12 @@ impl<'a> Tokens<'a> {
             return self.push(t);
         }
         self.space(t);
-        // a template type (`array<S,4>`) has the name inside
-        let template = m.lang == Lang::Wgsl && t.contains('<');
-        let (a, b) = if template { crate::wgsl::names::user_word(t).unwrap_or((t.len(), t.len())) } else { (0, t.len()) };
+        // a template type (`array<S,4>`) has the name inside, an array type (`S[4]`) in front
+        let (a, b) = match m.lang {
+            Lang::Wgsl if t.contains('<') => crate::wgsl::names::user_word(t).unwrap_or((t.len(), t.len())),
+            Lang::Wgsl => (0, t.len()),
+            Lang::Glsl => (0, element_name(t).len()),
+        };
         self.out.text.push_str(&t[..a]);
         if a < b {
             self.out.holes.push((self.out.text.len() as u32, hole));
@@ -245,33 +248,17 @@ impl<'a> Printer<'a> {
             Node::Struct { name, members, .. } => {
                 self.emit("struct");
                 self.out.push_name(m, d, name);
-                self.emit("{");
-                self.indent += 1;
-                let mut k = 0;
-                while k < members.len() {
-                    let ty_of = |id: Id| match m.node(id) {
-                        Node::Param { ty, .. } => *ty,
-                        _ => unreachable!(),
-                    };
-                    let first = members[k];
-                    let mut run = vec![first];
-                    while k + run.len() < members.len() && m.type_key(ty_of(members[k + run.len()])) == m.type_key(ty_of(first)) {
-                        run.push(members[k + run.len()]);
-                    }
-                    self.nl();
-                    self.ty(m, ty_of(first));
-                    for (j, &mbr) in run.iter().enumerate() {
-                        if j > 0 {
-                            self.comma();
-                        }
-                        self.out.push_name(m, mbr, m.name(mbr).unwrap());
-                    }
-                    self.emit(";");
-                    k += run.len();
+                self.members(m, members);
+                self.emit(";");
+            }
+            Node::UniformBlock { layout, name, members, instance, .. } => {
+                self.emit(layout);
+                self.emit("uniform");
+                self.out.push_name(m, d, name);
+                self.members(m, members);
+                if let Some(i) = instance {
+                    self.declarator(m, *i);
                 }
-                self.indent -= 1;
-                self.nl();
-                self.emit("}");
                 self.emit(";");
             }
             Node::Function { ret, name, params, body, .. } => {
@@ -296,6 +283,35 @@ impl<'a> Printer<'a> {
         }
     }
 
+    /// The members of a struct or a uniform block, in braces.
+    fn members(&mut self, m: &Module, members: &[Id]) {
+        // a member's own layout and its type
+        let head = |id: Id| match m.node(id) {
+            Node::Param { qual, ty, .. } => (*qual, *ty),
+            Node::VarDecl { kind, ty, .. } => (kind.strip_suffix("uniform").unwrap_or(kind), *ty),
+            _ => unreachable!(),
+        };
+        let key = |id: Id| (head(id).0, m.type_key(head(id).1));
+        self.emit("{");
+        self.indent += 1;
+        for run in members.chunk_by(|&a, &b| key(a) == key(b)) {
+            let (layout, ty) = head(run[0]);
+            self.nl();
+            self.emit(layout);
+            self.ty(m, ty);
+            for (j, &mbr) in run.iter().enumerate() {
+                if j > 0 {
+                    self.comma();
+                }
+                self.out.push_name(m, mbr, m.name(mbr).unwrap());
+            }
+            self.emit(";");
+        }
+        self.indent -= 1;
+        self.nl();
+        self.emit("}");
+    }
+
     /// Declarations of the same qualifiers and type as one statement (without ';').
     fn decl_run(&mut self, m: &Module, run: &[Id]) {
         self.decl_head(m, run[0]);
@@ -316,7 +332,7 @@ impl<'a> Printer<'a> {
         // an array's type is named `vec2[8]` and printed as `vec2 X[8]` (each declarator its own
         // size: `float a, b[2]`)
         let (tname, prec) = m.type_key(*ty);
-        let elem = tname.find('[').map_or(tname, |k| &tname[..k]);
+        let elem = element_name(tname);
         if !prec.is_empty() {
             self.emit(prec);
         }
@@ -327,7 +343,7 @@ impl<'a> Printer<'a> {
     pub fn declarator(&mut self, m: &Module, d: Id) {
         let Node::VarDecl { name, init, ty, .. } = m.node(d) else { unreachable!() };
         let tname = m.type_name(*ty);
-        let dims = tname.find('[').map_or("", |k| &tname[k..]);
+        let dims = &tname[element_name(tname).len()..];
         self.out.push_name(m, d, name);
         if !dims.is_empty() {
             self.emit(dims);

@@ -321,8 +321,15 @@ pub fn prepare(project: &Project, o: &Options) -> Result<Prepared> {
         script_names: project.script_names()?,
     };
     let mut tree = minify_program(&program, &sources, &passes, Some(&tree_cost), o.search.threads, o.log_passes)?;
-    if project.api == Api::WebGl1 && tree.decls.iter().any(|&d| matches!(tree.node(d), Node::VarDecl { kind, .. } if is_io(kind))) {
-        return Err("the shaders declare in / out variables, which are GLSL ES 3.00: set api: webgl2 in manchego.yaml".into());
+    if project.api == Api::WebGl1 {
+        for &d in &tree.decls {
+            let what = match tree.node(d) {
+                Node::VarDecl { kind, .. } if is_io(kind) => "in / out variables",
+                Node::UniformBlock { .. } => "uniform blocks",
+                _ => continue,
+            };
+            return Err(format!("the shaders declare {what}, which are GLSL ES 3.00: set api: webgl2 in manchego.yaml"));
+        }
     }
     tree.literal_spellings = project.literal_spellings;
     tree.glsl_es3 = project.api == Api::WebGl2;

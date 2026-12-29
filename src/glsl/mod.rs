@@ -16,6 +16,8 @@ pub mod parse;
 mod parse_tests;
 #[cfg(test)]
 mod pass_tests;
+#[cfg(test)]
+mod pixel_tests;
 pub mod print;
 pub mod program;
 pub mod resolve;

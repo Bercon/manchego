@@ -364,9 +364,9 @@ impl SearchState {
             Arc::new((0..depth).flat_map(|i| ranks.iter().enumerate().filter_map(move |(f, r)| r.get(i).map(|&k| vec![(f, k)]))).collect());
     }
 
-    /// (original uniform name, current name)
+    /// (a name as the script writes it, its current one): Analysis::uniform_original
     pub fn uniforms(&self) -> Vec<(String, String)> {
-        self.a.uniform_syms.iter().zip(&self.a.uniform_original).map(|(&k, orig)| (orig.clone(), self.name_in(k).to_string())).collect()
+        self.a.uniform_holes.iter().zip(&self.a.uniform_original).map(|(&k, orig)| (orig.clone(), self.name_in(k).to_string())).collect()
     }
 
     pub fn restore_names(&mut self) {

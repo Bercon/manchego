@@ -157,11 +157,11 @@ pub fn conflicts(
             }
         }
     }
-    // the fields of one struct
+    // the fields of one struct or uniform block
     let group_of: HashMap<Id, usize> = fields.iter().enumerate().flat_map(|(g, nodes)| nodes.iter().map(move |&n| (n, g))).collect();
     let mut pairs = std::collections::BTreeSet::new();
     for &d in &m.decls {
-        if let Node::Struct { members, .. } = m.node(d) {
+        if let Some(members) = m.fields(d) {
             let groups: Vec<usize> = members.iter().filter_map(|n| group_of.get(n).copied()).collect();
             pairs.extend(groups.iter().flat_map(|&x| groups.iter().filter(move |&&y| y < x).map(move |&y| (x, y))));
         }

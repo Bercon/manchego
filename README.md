@@ -117,7 +117,7 @@ Every example is built by GitHub Actions on each change and published at **[berc
 
 ## Limits
 
-- Fragment shaders only (GLSL ES 1.00 or 3.00), as an optional `common` part and one part per shader: no vertex shaders beyond the script's own one-liner. GLSL ES 3.00's `layout` takes only `location`. Not parsed: uniform blocks, arrays of structs, array sizes other than integer literals (`float a[N]` with a `const int N`; a `#define N` works), structs declared inside functions, `invariant`, `#extension`.
+- Fragment shaders only (GLSL ES 1.00 or 3.00), as an optional `common` part and one part per shader: no vertex shaders beyond the script's own one-liner. GLSL ES 3.00's `layout` takes only `location`, and on a uniform block `std140`, `row_major` and `column_major` (no default `layout(std140) uniform;`). An array's size is an integer expression of literals and `const int`s, not of `gl_MaxDrawBuffers` and the like. Not parsed: `invariant`, `#extension`.
 - With matrices in a shader, the search swaps the operands of `*` only where it knows both aren't matrices.
 - A `for` condition keeps its operand order (`i<8`, never `8>i`): GLSL ES 1.00 allows only `index op constant` there, and Firefox rejects the swapped form ("'for' : Invalid condition") while Chrome accepts it.
 - WebGPU: extension syntax isn't parsed (directives such as `enable f16;` are kept as written, and `f16` types and `1h` literals parse), no `entryPoint` names in the script (all entry points share one generated name), `var x = e;` without a type doesn't merge in `reuse`, no type-spelling choice (`vec3f` / `vec3<f32>` print as written). The build doesn't validate the WGSL; test the page in a browser with WebGPU.

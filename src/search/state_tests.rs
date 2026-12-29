@@ -693,3 +693,33 @@ fn wgsl_swizzles_skip_struct_fields() {
     assert_eq!(names, ["y", "zw"]);
     assert_eq!(s.a.field_sets, 2);
 }
+
+/// Uniform blocks in the search: they keep their order, their members are names of the module or, with
+/// an instance, fields, and the script gets the new names of both.
+#[test]
+fn uniform_blocks_in_the_search() {
+    use crate::glsl::parse::parse;
+    use crate::glsl::program::{PrintMode, split_program};
+    use crate::rng::Rng;
+    let common = "precision highp float;struct Lamp{vec3 at;float size;};uniform First{vec4 tint;};uniform float T;layout(std140)uniform Second{Lamp lamps[2];}second;uniform Third{float w;};";
+    let scene = "out vec4 A;void main(){vec4 c=tint*T;for(int i=0;i<2;i++)c+=second.lamps[i].at.x*second.lamps[i].size;A=c;}";
+    let start = SearchState::new(parse_program(&[("common", common), ("scene", scene)]).unwrap(), true, true).unwrap();
+    let mut rand = Rng::new(3);
+    let mut s = start;
+    let mut names = HashSet::new();
+    for _ in 0..200 {
+        s.mutate(&mut rand);
+        let mut now = s.clone();
+        now.apply_names();
+        now.verify().unwrap();
+        let of: std::collections::HashMap<String, String> = now.uniforms().into_iter().collect();
+        let code = split_program(&mut now.module, PrintMode::Checked, None).unwrap()[0].clone();
+        let m = parse(&code).unwrap();
+        let blocks: Vec<&str> =
+            m.decls.iter().filter(|&&d| matches!(m.node(d), Node::UniformBlock { .. })).map(|&d| m.name(d).unwrap()).collect();
+        assert_eq!(blocks, ["First", "Second", "Third"].map(|b| of[b].as_str()), "{code}");
+        assert!(code.contains(&format!("vec4 {};", of["tint"])) && code.contains(&format!("float {};", of[".size"])), "{code} {of:?}");
+        names.insert(blocks.join(" "));
+    }
+    assert!(names.len() > 5, "{names:?}");
+}

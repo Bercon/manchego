@@ -1,7 +1,7 @@
 //! What a search knows about its program from the start: the symbols, dependencies, runs and choices
 //! its moves work on.
 
-use crate::glsl::ast::{Id, Lang, Module, Node};
+use crate::glsl::ast::{Id, Lang, Module, Node, is_uniform};
 use crate::glsl::effects::walk;
 use crate::glsl::parse::Result;
 use crate::glsl::resolve::{Resolver, Symbol, is_entry, param_types};
@@ -47,9 +47,10 @@ pub struct Analysis {
     pub swizzle_text: Vec<String>,
     /// the module symbols the script names as `$name` (ModuleInfo::script_names), in its order
     pub script_syms: Vec<usize>,
-    /// the module symbols renamed in the script (its `$name`s, then GLSL's uniforms), and each
-    /// one's original as the script writes it (`$name` or the uniform's name)
-    pub uniform_syms: Vec<usize>,
+    /// the holes (Holes) of the names renamed in the script: the module symbols of its `$name`s,
+    /// then GLSL's uniforms and uniform blocks, and the fields; and each one's original as the
+    /// script writes it (`$name`, the uniform's name, `.field`)
+    pub uniform_holes: Vec<usize>,
     pub uniform_original: Vec<String>,
     pub original: Vec<(Id, String)>,
     pub labels: Vec<(Id, String)>,
@@ -90,7 +91,7 @@ impl Analysis {
         let in_links = in_links(m, &links);
         // (a name's uses for its rank: those in values that don't print yet aren't)
         let uses = |nodes: &[Id]| printed_uses(&in_links, nodes);
-        let (script_syms, uniform_syms, uniform_original) = script_names(m, &r)?;
+        let (script_syms, mut uniform_holes, mut uniform_original) = script_names(m, &r)?;
         let mut module_rank: Vec<usize> =
             (0..r.module_syms.len()).filter(|&k| !is_entry(&r.module_syms[k].name) && !script_syms.contains(&k)).collect();
         module_rank.sort_by_key(|&k| std::cmp::Reverse(uses(&r.module_syms[k].nodes)));
@@ -167,6 +168,12 @@ impl Analysis {
         let operands: Vec<Id> = operands.into_iter().filter(|n| !terms.iter().any(|g| g.contains(n))).collect();
 
         let holes = Holes::new(m, &r.module_syms, &r.locals, &field_groups, &signature);
+        if !wgsl {
+            for (g, nodes) in field_groups.iter().enumerate() {
+                uniform_holes.push(holes.field(g));
+                uniform_original.push(format!(".{}", any_name(m, nodes[0])));
+            }
+        }
         let conflicts = if search {
             let all: Vec<(Id, &[usize], bool)> =
                 functions.iter().zip(&func_refs).map(|(&f, refs)| (f, &refs[..], uses_substituted(f))).collect();
@@ -203,7 +210,7 @@ impl Analysis {
             swizzles,
             swizzle_text,
             script_syms,
-            uniform_syms,
+            uniform_holes,
             uniform_original,
             original,
             labels,
@@ -217,24 +224,33 @@ impl Analysis {
 }
 
 /// The module symbols the script names, those renamed in it, and these ones' originals (Analysis::script_syms,
-/// uniform_syms, uniform_original).
+/// uniform_holes, uniform_original; the fields come later).
 fn script_names(m: &Module, r: &Resolver) -> Result<(Vec<usize>, Vec<usize>, Vec<String>)> {
     // the names the script uses: its `$name`s (named first, in apply_names, so they get one
-    // letter each), then GLSL's uniforms (`` `name` `` in the script)
+    // letter each), then GLSL's uniforms and blocks (`` `name` `` in the script)
     let mut script_syms: Vec<usize> = Vec::new();
     for n in &m.info.script_names {
         let k = r.module_syms.iter().position(|s| s.name == *n).ok_or(format!("the script's ${n} is not a module-scope shader name"))?;
         script_syms.push(k);
     }
     let mut uniform_original: Vec<String> = script_syms.iter().map(|&k| format!("${}", r.module_syms[k].name)).collect();
-    let mut uniform_syms = script_syms.clone();
+    let mut uniform_holes = script_syms.clone();
     if m.lang == Lang::Glsl {
-        for k in (0..r.module_syms.len()).filter(|&k| matches!(m.node(r.module_syms[k].decl()), Node::VarDecl { kind: "uniform", .. })) {
-            uniform_syms.push(k);
+        for k in (0..r.module_syms.len()).filter(|&k| in_script(m, r.module_syms[k].decl())) {
+            uniform_holes.push(k);
             uniform_original.push(r.module_syms[k].name.clone());
         }
     }
-    Ok((script_syms, uniform_syms, uniform_original))
+    Ok((script_syms, uniform_holes, uniform_original))
+}
+
+/// Whether the script may look a module declaration's name up: a uniform or a uniform block.
+fn in_script(m: &Module, d: Id) -> bool {
+    match m.node(d) {
+        Node::VarDecl { kind, .. } => is_uniform(kind),
+        Node::UniformBlock { .. } => true,
+        _ => false,
+    }
 }
 
 /// Per module symbol the number of its parameter types if it is a function (Analysis::signature).
@@ -284,7 +300,7 @@ fn fields_by_name(m: &Module, r: &Resolver, uses: impl Fn(&[Id]) -> usize) -> (H
     let mut field_names: Vec<String> = Vec::new();
     let mut field_nodes: HashMap<String, Vec<Id>> = HashMap::new();
     for &d in &m.decls {
-        if let Node::Struct { members, .. } = m.node(d) {
+        if let Some(members) = m.fields(d) {
             for &mbr in members {
                 let name = m.name(mbr).unwrap().to_string();
                 if !field_nodes.contains_key(&name) {
@@ -309,10 +325,11 @@ fn fields_by_name(m: &Module, r: &Resolver, uses: impl Fn(&[Id]) -> usize) -> (H
 
 /// Per declaration those that must come before it (Analysis::deps).
 fn dependencies(m: &Module, r: &Resolver) -> HashMap<Id, Vec<Id>> {
+    let owner: HashMap<Id, Id> = m.decls.iter().flat_map(|&d| m.declared(d).into_iter().map(move |v| (v, d))).collect();
     let mut node_decl: HashMap<Id, Id> = HashMap::new();
     for s in &r.module_syms {
         for &n in &s.nodes {
-            node_decl.insert(n, s.decl());
+            node_decl.insert(n, owner[&s.decl()]);
         }
     }
     let mut deps = HashMap::new();
@@ -332,7 +349,17 @@ fn dependencies(m: &Module, r: &Resolver) -> HashMap<Id, Vec<Id>> {
         deps.insert(d, refs);
     }
     keep_precisions(m, &mut deps);
+    keep_block_order(m, &mut deps);
     deps
+}
+
+/// The uniform blocks of a part stay in their order: their indices may go by it.
+fn keep_block_order(m: &Module, deps: &mut HashMap<Id, Vec<Id>>) {
+    let blocks: Vec<Id> = m.decls.iter().copied().filter(|&d| matches!(m.node(d), Node::UniformBlock { .. })).collect();
+    for (k, &d) in blocks.iter().enumerate() {
+        let before = blocks[..k].iter().rev().find(|&&b| m.section(b) == m.section(d));
+        deps.get_mut(&d).unwrap().extend(before);
+    }
 }
 
 /// A default precision (`precision highp sampler3D;`) holds from where it stands on: the declarations

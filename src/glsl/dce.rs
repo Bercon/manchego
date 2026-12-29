@@ -574,14 +574,17 @@ impl Pass {
             if matches!(m.node(d), Node::Precision { .. }) {
                 continue;
             }
+            // (a uniform block's members and instance go with it, and it is always kept)
             let n = m.name(d).unwrap().to_string();
             if names.insert(n.clone(), d).is_none() {
                 order.push(n);
             }
         }
         let mut reached: HashSet<String> = HashSet::new();
-        // roots: the entry points and the names the script uses (`$name`s)
-        let mut todo: Vec<Id> = order.iter().filter(|n| is_entry(n) || m.info.script_names.contains(n)).map(|n| names[n]).collect();
+        // roots: the entry points, the names the script uses (`$name`s) and the uniform blocks (active
+        // whether used or not, and numbered: without one the others would have other indices)
+        let root = |n: &String| is_entry(n) || m.info.script_names.contains(n) || matches!(m.node(names[n]), Node::UniformBlock { .. });
+        let mut todo: Vec<Id> = order.iter().filter(|n| root(n)).map(|n| names[n]).collect();
         while let Some(d) = todo.pop() {
             let name = m.name(d).unwrap().to_string();
             if reached.contains(&name) {

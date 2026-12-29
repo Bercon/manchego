@@ -68,7 +68,7 @@ pub fn add_links(m: &mut Module) -> Vec<Id> {
 /// local (WGSL's constant expressions are worked out exactly, a GLSL sampler's color or an int may
 /// have fewer bits than the float it is put into), and not asked of the neighbouring pixels, which
 /// may take another branch there.
-fn same_anywhere(m: &Module, decl: Id, init: Id, doubtful: &HashSet<String>) -> bool {
+fn same_anywhere(m: &Module, decl: Id, init: Id, doubtful: &Doubtful) -> bool {
     let wgsl = m.lang == Lang::Wgsl;
     let placed = |callee: &str| match wgsl {
         true => {
@@ -78,15 +78,26 @@ fn same_anywhere(m: &Module, decl: Id, init: Id, doubtful: &HashSet<String>) -> 
         false => ["texture", "texelFetch", "dFd", "fwidth"].iter().any(|d| callee.starts_with(d)),
     };
     wgsl_concrete(m, init)
-        && !walk(m, init).iter().any(|&n| matches!(m.node(n), Node::Call { callee, .. } if placed(m.type_name(*callee))))
-        && !m.name(decl).is_some_and(|n| doubtful.contains(n))
-        && names_in(m, init).is_disjoint(doubtful)
+        && !walk(m, init).iter().any(|&n| match m.node(n) {
+            Node::Call { callee, .. } => placed(m.type_name(*callee)),
+            Node::Member { name, .. } => doubtful.fields.contains(name),
+            _ => false,
+        })
+        && !m.name(decl).is_some_and(|n| doubtful.names.contains(n))
+        && names_in(m, init).is_disjoint(&doubtful.names)
 }
 
-/// The names of variables whose values are no links. GLSL: whose precision may not be the floats'
+/// The variables, and the fields of structs and uniform blocks, that a link's value may not read.
+#[derive(Default)]
+struct Doubtful {
+    names: HashSet<String>,
+    fields: HashSet<String>,
+}
+
+/// The names of variables and fields whose values are no links. GLSL: whose precision may not be the floats'
 /// default, with one of their own, and the ints. WGSL: that a pointer may write,
 /// and the textures stored to.
-fn doubtful_names(m: &Module) -> HashSet<String> {
+fn doubtful_names(m: &Module) -> Doubtful {
     let glsl = m.lang == Lang::Glsl;
     let own = |ty: Id| match m.node(ty) {
         Node::Type { precision, name } if glsl => {
@@ -105,7 +116,12 @@ fn doubtful_names(m: &Module) -> HashSet<String> {
             _ => {}
         }
     }
-    out
+    let members = m.decls.iter().filter_map(|&d| m.fields(d)).flatten();
+    let fields = members.filter_map(|&f| match m.node(f) {
+        Node::Param { ty, name, .. } if own(*ty) => Some(name.clone()),
+        _ => None,
+    });
+    Doubtful { fields: fields.collect(), names: out }
 }
 
 /// The links of the declarations `add_links` made them for, once the tree has all its nodes (other

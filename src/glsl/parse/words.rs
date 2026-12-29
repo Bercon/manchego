@@ -74,6 +74,10 @@ pub(super) fn qualified_io(kind: String) -> &'static str {
     k
 }
 
+/// The layouts of a uniform block (WebGL 2 has no others), and of its members.
+pub(super) const BLOCK_LAYOUTS: &[&str] = &["std140", "row_major", "column_major"];
+pub(super) const MATRIX_LAYOUTS: &[&str] = &["row_major", "column_major"];
+
 pub(super) const INTERPOLATION: &[&str] = &["flat", "smooth", "centroid"];
 
 /// A variable the program may write: a module or local variable, or an output (VarDecl kinds).

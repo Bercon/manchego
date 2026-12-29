@@ -2,7 +2,7 @@
 //! (split_program), and the short names the renaming hands out.
 
 use crate::glsl::ast::{Id, Lang, Module, ModuleInfo, Node, Section, tree_eq};
-use crate::glsl::parse::{Result, parse, preprocess};
+use crate::glsl::parse::{Result, Scope, parse_part, preprocess, settle_local_structs};
 use crate::glsl::print::{print_decls, print_module, print_module_pretty};
 use crate::glsl::resolve::is_taken;
 use std::collections::HashMap;
@@ -159,6 +159,7 @@ pub fn parse_program_lang(lang: Lang, sources: &[(&str, &str)], substituted_lett
     };
     let mut m = Module { info: Arc::new(info), lang, ..Module::default() };
     let mut groups = 0u32;
+    let mut common = Scope::new();
     for (k, &(part_name, text)) in sources.iter().enumerate() {
         let section = Section(k as u8);
         let (text, pins) = crate::annotations::block_annotations(text, part_name)?;
@@ -166,7 +167,13 @@ pub fn parse_program_lang(lang: Lang, sources: &[(&str, &str)], substituted_lett
         let text = crate::annotations::shader_marks(&text, part_name, &mut groups)?;
         let text = text.as_str();
         let mut part = match lang {
-            Lang::Glsl => parse(&preprocess(text)?)?,
+            Lang::Glsl => {
+                let (part, scope) = parse_part(&preprocess(text)?, k, &common)?;
+                if k == 0 {
+                    common = scope;
+                }
+                part
+            }
             Lang::Wgsl => crate::wgsl::parse::parse(text).map_err(|e| format!("{part_name}: {e}"))?,
         };
         if text.contains("__mark__(") {
@@ -196,11 +203,9 @@ pub fn parse_program_lang(lang: Lang, sources: &[(&str, &str)], substituted_lett
             m.decls.push(id);
         }
     }
+    settle_local_structs(&mut m);
     let mut seen: HashMap<String, Section> = HashMap::new();
-    for &d in &m.decls {
-        if matches!(m.node(d), Node::Precision { .. }) {
-            continue;
-        }
+    for d in m.module_names() {
         let name = m.name(d).unwrap().to_string();
         let s = m.section(d).unwrap();
         if let Some(prev) = seen.get(&name) {
@@ -451,7 +456,7 @@ mod tests {
         let env = ScopedTypes::new(&m, &m.decls);
         let index = (0..m.nodes.len() as u32).find(|&n| matches!(m.node(n), Node::Index { .. })).unwrap();
         assert_eq!(type_of(&env, &m, index).as_deref(), Some("vec2"));
-        for bad in ["struct S{float x;};uniform S a[2];void main(){}", "uniform float a[N];void main(){}"] {
+        for bad in ["uniform S a[2];void main(){}", "uniform float a[N];void main(){}"] {
             assert!(parse_program(&[("common", ""), ("scene", bad)]).is_err(), "{bad}");
         }
     }

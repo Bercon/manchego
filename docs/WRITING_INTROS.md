@@ -45,7 +45,8 @@ Comments such as `/*@REORDER*/`, `/*@ALTERNATIVE*/`, `/*@NAME x*/`, `/*@INCLUDE 
 Fragment shaders in GLSL ES 1.00 (WebGL 1) or GLSL ES 3.00 ([WebGL 2](#webgl-2)); for WGSL see [WebGPU](#webgpu).
 
 - **Names.** A module-scope name may exist only once across the parts. Any part may declare uniforms; a uniform in `common` is shared by every shader. Each shader has its own `main` (all but the first are renamed internally).
-- **Arrays.** Any variable, parameter, struct member or return type may be an array of a built-in type, with the size an integer literal.
+- **Arrays.** Any variable, parameter, struct member or return type may be an array of a built-in type or a struct. The size is a constant integer expression: literals, `const int`s and `const uint`s (those of `common` too), operators, `int()` and `uint()`. It is printed as its value (`float a[N * 2]` as `float a[8]`), so the constant goes when nothing else uses it. A constant whose value is an alternative can't be in a size.
+- **Structs** may be declared in functions. They are printed in front of the function, with a name of their own.
 - **The preprocessor** handles `#define` (with parameters too), `#undef`, `#if` / `#ifdef` / `#ifndef` / `#elif` / `#else` / `#endif` with `defined`, and `\` line continuations; `GL_ES` is defined, `#pragma` and `#line` are dropped.
 - **Prototypes** are dropped, and the functions put in an order that needs none.
 - **Expressions** are full GLSL ES 1.00: assignments, compound assignments, `++` / `--` and the comma operator work inside expressions too (`a = b = c`, `sin(s += .7)`, `x * (t = t.zxyw)`, `v[i++]`). The passes treat them as writes: they never reorder, duplicate, inline or drop them in a way that changes the order of evaluation.
@@ -60,8 +61,9 @@ GLSL ES 3.00 goes through the same parser, passes and search as GLSL ES 1.00 (it
 in vec4 p;void main(){gl_Position=p;}` ``.
 - The WebGL aliases are checked against the WebGL 2 context's names, which are more (232 in Chrome against 144), so a key may go to another method than with WebGL 1: with WebGL 2, Chrome's `j[0]+j[6]` gives `ge` to `getInternalformatParameter`, not `getExtension`.
 - The rest of GLSL ES 3.00's syntax: arrays (`float a[3]`, `float[3] a`, `vec2 c[] = vec2[](...)`, `float[3](...)`, `a.length()`), `uint` literals (`7u`, `0x1Fu`, printed as written and never folded), `do ... while`, `switch` with `case` / `default` (dead code after a `break` is dropped up to the next label), a `for` declaring several variables (`for (float t = 0., i = 0.; ...)`), and `flat` / `smooth` / `centroid` on `in` / `out`. A float's `f` suffix is dropped and an octal literal is printed in decimal.
+- Uniform blocks, `layout(std140) uniform Name { ... };`, with or without an instance name (which may be an array). The layouts are `std140`, `row_major` and `column_major`, the last two on members too; a default layout, `layout(std140) uniform;`, isn't parsed. A block stays with all its members even if no shader reads it, the members keep their order, and so do the blocks of a part: the buffers and the block indices don't change. [Below](#uniforms) is how the script names them.
 - `in` variables (from a vertex shader) parse, but the script's vertex shader has none to give.
-- A `webgl1` project whose shaders declare `in` / `out` variables stops with an error that says to set `api: webgl2`.
+- A `webgl1` project whose shaders declare `in` / `out` variables or uniform blocks stops with an error that says to set `api: webgl2`.
 
 ### WebGPU
 
@@ -97,6 +99,8 @@ The script is stripped token by token, without a parser: comments and whitespace
 #### Uniforms
 
 Uniforms keep working after renaming because the script names them in template literals, `` g.getUniformLocation(p, `u_time`) ``. The build replaces `` `u_time` `` with the new name, so every uniform the shader uses must be written like that. A uniform the script never looks up, such as a sampler left on texture unit 0, needs nothing: it is renamed too, and nothing depends on its name.
+
+The longer names of struct members, array elements and uniform blocks work the same, each name in them replaced: `` `lights[1].colour` ``, `` g.getUniformBlockIndex(p, `Scene`) ``, `` g.getUniformIndices(p, [`Scene.tint`]) `` (the block's name, not its instance's; without an instance the member alone, `` `tint` ``). The template literal must be the whole name, with its indices as numbers: `` `lights[${i}].colour` `` isn't replaced. A block that the script binds by number (blocks have the indices 0, 1, ...) needs no name.
 
 #### `$name`
 

@@ -79,5 +79,4 @@ Not about size or speed, in no order:
   split needs minifying, the name search and the aliases across the parts, then splitting again,
   which Oxc's sequences and joined declarations make unreliable.
 - **WebGPU:** extension syntax, `entryPoint` names in the script, `reuse` of untyped `var`s.
-- **GLSL:** uniform blocks, arrays of structs, non-literal array sizes, structs inside functions.
 - **A smaller bootstrap:** the cuts and ideas are in [BOOTSTRAP.md](BOOTSTRAP.md#can-we-make-it-even-smaller).

@@ -16,7 +16,9 @@ pub use template::PageTemplate;
 pub use webgl_calls::*;
 
 use crate::api::Api;
+use crate::glsl::ast::Lang;
 use crate::glsl::parse::Result;
+use crate::search::choices::is_swizzle_name;
 
 // ---------------------------------------------------------------- DEBUG and DROP blocks
 
@@ -531,8 +533,51 @@ pub fn build_page_with(
     Ok((js, page))
 }
 
-/// The shader names renamed in the script: a GLSL uniform as a whole template literal
-/// (`` `u` ``), a `$name` (old starts with `$`) wherever the name is whole (all in one pass:
+/// A template literal's text that names a uniform or a uniform block, with the new names: `u`, or the
+/// longer names of the members of blocks, structs and arrays (`Block.member`, `lights[1].color`).
+fn renamed_literal(text: &str, uniforms: &[(String, String)]) -> Option<String> {
+    let new = |old: &str| uniforms.iter().find(|(o, _)| o == old).map(|(_, new)| new.as_str());
+    if text.starts_with(['$', '.']) {
+        return None;
+    }
+    if let Some(n) = new(text) {
+        return Some(n.to_string());
+    }
+    let (name, mut rest) = text.split_at(text.find(['.', '['])?);
+    let mut out = new(name)?.to_string();
+    while !rest.is_empty() {
+        let word = |s: &str, ok: fn(char) -> bool| s.find(|c| !ok(c)).unwrap_or(s.len());
+        let (step, after) = if let Some(index) = rest.strip_prefix('[') {
+            let n = word(index, |c| c.is_ascii_digit());
+            if n == 0 || !index[n..].starts_with(']') {
+                return None;
+            }
+            rest.split_at(n + 2)
+        } else {
+            let n = word(rest.strip_prefix('.')?, |c| c.is_ascii_alphanumeric() || c == '_');
+            if n == 0 {
+                return None;
+            }
+            rest.split_at(n + 1)
+        };
+        match new(step) {
+            Some(field) => {
+                out.push('.');
+                out.push_str(field.strip_prefix('.').unwrap_or(field));
+            }
+            // an index, or a field that keeps its name
+            None if step.starts_with('[') || is_swizzle_name(&step[1..], Lang::Glsl) => out.push_str(step),
+            // (another text that starts like one, `t.width`)
+            None => return None,
+        }
+        rest = after;
+    }
+    Some(out)
+}
+
+/// The shader names renamed in the script (`uniforms`: (as the script writes it, its new name)): a
+/// GLSL uniform or uniform block as a whole template literal (`` `u` ``), with the fields after it
+/// (`.field` in the list), a `$name` (old starts with `$`) wherever the name is whole (all in one pass:
 /// `$a$b` renamed one by one would run the first new name into the second old one).
 pub fn rename_uniforms(js: &str, uniforms: &[(String, String)]) -> String {
     let dollar: Vec<(&str, &str)> = uniforms.iter().filter_map(|(old, new)| Some((old.strip_prefix('$')?, new.as_str()))).collect();
@@ -542,13 +587,11 @@ pub fn rename_uniforms(js: &str, uniforms: &[(String, String)]) -> String {
     let mut rest = js;
     while let Some(at) = rest.find('`') {
         let name = &rest[at + 1..];
-        let new = name
-            .find('`')
-            .and_then(|n| uniforms.iter().find(|(old, _)| !old.starts_with('$') && *old == name[..n]).map(|(_, new)| (n, new)));
+        let new = name.find('`').and_then(|n| renamed_literal(&name[..n], uniforms).map(|new| (n, new)));
         out.push_str(&rest[..=at]);
         rest = name;
         if let Some((n, new)) = new {
-            out.push_str(new);
+            out.push_str(&new);
             out.push('`');
             rest = &name[n + 1..];
         }
@@ -630,6 +673,13 @@ mod tests {
     fn uniforms_are_renamed_at_once() {
         let to = |names: &[(&str, &str)]| names.iter().map(|&(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
         assert_eq!(super::rename_uniforms("f(`e`,g(`r`),`x`,`e`)", &to(&[("e", "r"), ("r", "a")])), "f(`r`,g(`a`),`x`,`r`)");
+        // members of blocks, structs and arrays
+        let names = to(&[("B", "a"), ("l", "B"), (".pos", "l"), (".b", "c")]);
+        assert_eq!(
+            super::rename_uniforms("`B``B[0]``B.pos``l[1].pos[2].b.x``pos``B.``B[i]``B[]``B b``B.width`", &names),
+            "`a``a[0]``a.l``B[1].l[2].c.x``pos``B.``B[i]``B[]``B b``B.width`"
+        );
+        assert_eq!(super::rename_uniforms("`B.pos`", &to(&[("B", "B"), (".pos", ".pos")])), "`B.pos`");
         assert_eq!(super::rename_uniforms("`r``e``$e$r`[i]", &to(&[("e", "r"), ("r", "e"), ("$e", "r"), ("$r", "e")])), "`e``r``re`[i]");
     }
 
