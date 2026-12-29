@@ -24,21 +24,9 @@ it](EXPERIMENTS.md#twenty-experiments-on-the-coded-pages-december-2026) say abou
 - **Steps are the bar.** 36k steps take 1.66 times the time of 20k and save about 7 bytes on a 4 KB page. What costs time has to beat that, in
   the same builds: several ideas looked better than steps until they were compared so.
 - **Fixed starts promise too much.** Walks from one start, and the final stage from the encoder's stream, showed three times and more what whole builds gave.
+- **Another guess, crossover, a better final stage and freer sharing of names** gave nothing over steps in [the last round](EXPERIMENTS.md#what-was-left-on-the-list-29-december-2026). Its write-ups say what each left untried.
 
-## Next steps
-
-What the last round of experiments left open, the most promising first. The gains are guesses, and leads from finished pages have promised three times and more what whole builds gave.
-
-| # | Step | Expected gain |
-|---:|---|---|
-| 1 | [Walks that share what they found](#walks-that-share-what-they-found) | a few bytes a page at 100k steps |
-
-### Walks that share what they found
-
-All walks of a round start from the best ends of the one before, whole. Names and declarations of one end put into another (crossover) are unresolved at the default 20k steps: 3.4 ±1.7 bytes smaller on some seeds, 1.0 ±2.0
-on another. Not tried: more seeds, and builds of 100k steps and more. Merging walks part by part lost on the older search, where the children started 17–40 bytes behind. Turns of the final stage and cool walks lost too, so steps are what it has to beat.
-
-## Smaller or less certain
+## What is left
 
 - **The guess for PPMd,** and the new moves in the ZIP's walks. They share the freer names: in short searches 23 bytes a
   page smaller, but feenikslintu and incendium 10–32 bigger.

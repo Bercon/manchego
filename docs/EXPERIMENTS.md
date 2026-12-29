@@ -498,7 +498,7 @@ core_critical −37.5, virgo_1302 −23.8, highway_4k −20.3, kornell_box −20
   seeds, three of which chose it. Not measured: two passes skipped, one close call decided otherwise, long builds.
 - **Turns in builds of 100k steps** (three times the final stage on the best 8 ends, then a cool round of 12.5k steps): +3.6 ±2.3 against 130k steps on three 4 KB intros and three seeds, though
   they take 1.15× its time. Steps still pay there: 130k gave −9.7 ±2.3 against 100k on seed 0. The short final stages between the rounds, which builds have from 200k steps, are level with 130k steps
-  (0.0 ±1.7) for 1.20× the time, so their limit stays. Crossover wasn't tried at this length.
+  (0.0 ±1.7) for 1.20× the time, so their limit stays. Crossover at this length is [further down](#what-was-left-on-the-list-29-december-2026).
 - **Walks from codings of other shapes** (eight, with half to twice the literal trees or one to three command types): −2.1 ±1.6 on four 4 KB intros at about 1.11×, no more than steps give for the time. Of the
   best 96 ends of the first round 69 have the page's own number of trees, 25 fewer, 2 more, and none more command types.
 - **Short final stages between the rounds of a 1 KB page from 100k steps on,** as builds have from 200k: −0.9 ±0.5 on twelve fresh seeds against 199k steps, which take as much time. It looked like −1.6 ±0.7 before the
@@ -622,6 +622,20 @@ is 5–7% smaller. Eight starts gain up to about 1 KB, are level from there to 2
 - **The other defaults hold.** A screen on eight of the pages, two seeds, one start in every arm: 16 walks at queue 2 with 40k steps +0.2 ±0.9 at 1.32×, 64 walks of 10k steps +1.4 ±1.2 at 0.90×, no last polish +3.2 ±0.7
   at 0.89× (none of 16 smaller), no sharing of names between script variables that are never live together +1.4 ±1.6, and 22k steps, for scale, +1.1 ±1.2 at 1.06×.
 - **Not tried:** other numbers of starts, more WebGPU pages (the one, of 1.5 KB, got −4.7 ±0.9, but −2.0 ±1.4 against 22k steps), and the other defaults at 100k steps.
+
+**Walks that take from each other's ends, crossover (lost).** From the second round on, a fifth of the steps took something from another of the ends the round started from: in two of three such steps 1–16 names that lie
+next to each other in the shaders and the script, each by a chain, else the order of some declarations. Bytes a page against the default:
+
+| Steps | Pages and seeds | Builds | Bytes a page | Smaller / same / bigger | Processor time |
+|---|---|---:|---:|---|---:|
+| 20k | nine examples, the choosing seeds | 27 | +0.5 ±0.9 | 12 / 1 / 14 | 0.98× |
+| 20k | nine examples, the confirming seeds | 27 | +1.9 ±1.2 | 9 / 5 / 13 | 1.00× |
+| 100k | the seven 4 KB intros, the choosing seeds | 21 | −1.1 ±1.6 | 12 / 2 / 7 | 1.03× |
+| 100k | the seven 4 KB intros, the confirming seeds | 21 | 0.0 ±1.4 | 7 / 2 / 12 | 1.03× |
+
+- **At 20k steps** the −3.4 ±1.7 and −1.0 ±2.0 measured first, on older code and with another version of the move, didn't show again.
+- **At 100k steps** it is −0.5 ±1.1 over all 42, and −1.0 ±1.1 against 103k steps, which take the same time. A gain of up to about 2.5 bytes a page isn't ruled out.
+- **Not tried:** other shares than a fifth, names or declarations alone, the names to take picked by the guess, statements and choices taken too, 200k steps and more.
 
 ## Search algorithms
 
