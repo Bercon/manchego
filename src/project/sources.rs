@@ -2,6 +2,7 @@
 //! (page::PageSources) and the shader parts.
 
 use super::Project;
+use crate::api::Api;
 use crate::glsl::parse::Result;
 use crate::page::{PageSources, resolve_blocks};
 use std::path::{Path, PathBuf};
@@ -61,7 +62,7 @@ impl Project {
         let block = |path: &Path, script: bool| -> Result<(String, Vec<crate::annotations::Pin>)> {
             let file = path.display().to_string();
             // the script's includes put in place (the markup has none)
-            let text = if script { include_file(path, false, &mut Vec::new(), &mut Vec::new())? } else { read_text(path)? };
+            let text = if script { self.script(path)? } else { read_text(path)? };
             if !script && crate::page::has_blocks(&text) {
                 return Err(format!("{file}: /*@DEBUG*/ and /*@DROP*/ blocks go in the script and the shader files, not the markup"));
             }
@@ -151,8 +152,18 @@ impl Project {
 
     /// The shader names the script refers to as `$name` inside its template literals.
     pub fn script_names(&self) -> Result<Vec<String>> {
-        let read = |(_, file): &(String, PathBuf)| include_file(file, false, &mut Vec::new(), &mut Vec::new());
-        Ok(dollar_names(&self.js.iter().map(read).collect::<Result<Vec<String>>>()?.join("\n")))
+        let scripts: Vec<String> = self.js.iter().map(|(_, file)| self.script(file)).collect::<Result<_>>()?;
+        Ok(dollar_names(&scripts.join("\n")))
+    }
+
+    /// A script part, its includes put in place and the shaders' entry points named as `$name`.
+    fn script(&self, file: &Path) -> Result<String> {
+        let js = include_file(file, false, &mut Vec::new(), &mut Vec::new())?;
+        if self.api != Api::WebGpu {
+            return Ok(js);
+        }
+        let entries: Vec<String> = self.shader_texts()?.iter().flat_map(|t| crate::wgsl::parse::entry_points(t)).collect();
+        Ok(crate::page::name_entry_points(&js, &entries))
     }
 
     /// Every file the build reads, each once, with what it is to the build: manchego.yaml,

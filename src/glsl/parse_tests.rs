@@ -76,11 +76,12 @@ fn resolve_errors() {
         ("|fn f(){}fn f(){}", "error: 'f' is declared twice in scene (one declaration per name: no overloads or prototypes)"),
         ("|fn f(){a=1;}", "error: WGSL: 'a' is not declared"),
         ("|fn f(){let a=1;let b=a;}", "fn f(){let a=1;let b=a;}"),
-        ("@compute @workgroup_size(1) fn c(){}|", "error: common: WGSL entry point 'c': one per part, none in common"),
+        ("@compute @workgroup_size(1) fn c(){}|", "error: common: WGSL entry point 'c': entry points go in the other parts"),
         (
             "|@compute @workgroup_size(1) fn c(){}@compute @workgroup_size(1) fn d(){}",
-            "error: scene: WGSL entry point 'd': one per part, none in common",
+            "@compute@workgroup_size(1)fn main(){}@compute@workgroup_size(1)fn main__2_scene(){}",
         ),
+        ("|@compute @workgroup_size(1) fn c(){}@compute @workgroup_size(1) fn c(){}", "error: 'c' is declared twice in scene"),
         (
             "|const k=1;@compute @workgroup_size(1) fn c(){}|@compute @workgroup_size(1) fn d(){let x=k;}",
             "error: 'k' is declared in scene but used in post: a part sees only common's declarations and its own",

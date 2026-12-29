@@ -429,6 +429,75 @@ fn extensions() {
     }
 }
 
+/// Entry points: one name for all where each module has one; those of a module apart; those the script
+/// gives one name alike. The script's `$name`s get them, through the search's renaming.
+#[test]
+fn entry_points() {
+    use crate::glsl::minify::{Program, minify_program};
+    use crate::glsl::program::{PrintMode, split_program};
+    use crate::search::state::SearchState;
+    let entry = |stage: &str, name: &str| match stage {
+        "v" => format!("@vertex fn {name}()->@builtin(position)vec4f{{return vec4f(k);}}"),
+        "f" => format!("@fragment fn {name}()->@location(0)vec4f{{return vec4f(k);}}"),
+        _ => format!("@compute @workgroup_size(1) fn {name}(){{_=k;}}"),
+    };
+    // (the parts' entry points, the script's names, the entry points as printed: a is the constant's)
+    let cases = [
+        ("c.main|c.main|c.other", "", "b|b|b"),
+        ("v.vs f.fs|c.main", "", "b c|b"),
+        ("c.one c.two|c.one|c.three", "one two", "b c|b|b"),
+        ("c.two c.one|c.one c.three|c.two", "one two three", "b c|c b|b"),
+    ];
+    let state = |parts: &str, names: &str| {
+        let mut sources = vec![("common".to_string(), "override k=1.;".to_string())];
+        for (n, part) in parts.split('|').enumerate() {
+            let code = part.split(' ').map(|e| e.split_once('.').unwrap()).map(|(s, name)| entry(s, name)).collect();
+            sources.push((format!("p{n}"), code));
+        }
+        let script_names = names.split_whitespace().map(String::from).collect();
+        let program = Program { lang: crate::glsl::ast::Lang::Wgsl, script_names, ..Program::default() };
+        minify_program(&program, &sources, &["dce", "inline", "simplify", "reuse"], None, 1, false)
+            .and_then(|m| SearchState::new(m, true, true))
+    };
+    let mut rand = crate::rng::Rng::new(3);
+    for (parts, names, want) in cases {
+        let mut s = state(parts, names).unwrap();
+        for moves in [0, 200] {
+            for _ in 0..moves {
+                s.mutate(&mut rand);
+            }
+            s.apply_names();
+            s.verify().unwrap();
+            let uniforms = s.uniforms();
+            let code = split_program(&mut s.module, PrintMode::Checked, None).unwrap();
+            code[1..].iter().for_each(|part| naga_ok(&(code[0].clone() + part)).unwrap());
+            // the stages' declarations move: each entry point by the name it was written with
+            let printed = |part: usize| -> Vec<&str> { code[part].split("fn ").skip(1).map(|f| f.split('(').next().unwrap()).collect() };
+            if moves == 0 {
+                let all: Vec<String> = (1..code.len()).map(|p| printed(p).join(" ")).collect();
+                assert_eq!(all.join("|"), want, "{parts}");
+            }
+            for (n, part) in parts.split('|').enumerate() {
+                let own: Vec<&str> = part.split(' ').map(|e| e.split_once('.').unwrap().1).collect();
+                let distinct: std::collections::HashSet<&str> = printed(n + 1).into_iter().collect();
+                assert_eq!(distinct.len(), own.len());
+                for (old, new) in &uniforms {
+                    assert!(!own.contains(&&old[1..]) || distinct.contains(new.as_str()), "{parts}: {uniforms:?} {code:?}");
+                }
+            }
+            assert_eq!(uniforms.len(), names.split_whitespace().count());
+        }
+    }
+    for (parts, names, err) in [
+        ("c.one c.two", "one", "p0: 'one' and 'two' are both @compute, and the script names no 'two'"),
+        ("c.k", "k", "'k' is an entry point and another declaration"),
+        ("c.one", "gone", "$gone is not a module-scope shader name"),
+    ] {
+        let e = state(parts, names).err().unwrap();
+        assert!(e.contains(err), "{e}");
+    }
+}
+
 #[test]
 fn passes_keep_loops_and_switches() {
     passes(&format!(

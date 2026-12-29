@@ -69,7 +69,7 @@ in vec4 p;void main(){gl_Position=p;}` ``.
 
 With `api: webgpu` the shaders are WGSL. `src/wgsl/` parses and prints it into the same tree as GLSL, so the passes, the search, the page and the compression serve both. The differences:
 
-- **Parts** are shader modules: `common` (no entry point) and one part per module, each with exactly one `@compute`, `@vertex` or `@fragment` function. Every entry point is printed under the same short name, which no module-scope declaration uses, so the script must create its pipelines without an `entryPoint` (WebGPU then takes the module's only one). Names starting with `main` are kept for the entry points. Module-scope declarations may come in any order, and the search moves them freely.
+- **Parts** are shader modules: `common` (no entry point) and one part per module, with its `@compute`, `@vertex` and `@fragment` functions ([their names](#entry-points)). Other declarations' names can't start with `main`. Module-scope declarations may come in any order, and the search moves them freely.
 - **The language**: all of WGSL: structs, `const` / `override` / `var<space, access>` / `alias`, attributes, `let` / `var` / `const`, `loop` / `continuing` / `break if`, `switch`, pointers (`&x`, `*p`, `p[i]` through a pointer), templated types and calls (`array<f32, 4>(...)`, `bitcast<u32>(x)`). `enable` / `requires` / `diagnostic` directives are kept as written, `const_assert` and `@must_use` are dropped. There is no preprocessor (the `/*@DEBUG*/` and `/*@DROP*/` blocks still work). Literals are printed shortest with their suffix kept (`1u`, `2i`). An attribute's arguments are literals (`@workgroup_size(8)`), a template's sizes literals or a constant's name, not expressions.
 - **Extensions**: what `f16`, `clip_distances`, `dual_source_blending` (`@blend_src`), `primitive_index`, `subgroups` and `subgroup_size_control` add, and the language features `requires` can name: storage textures that are read, `buffer_view`, `immediate_address_space`, `linear_indexing`, `packed_4x8_integer_dot_product`, `pointer_composite_access`, `subgroup_id`, `swizzle_assignment`, `texture_and_sampler_let`, `texture_formats_tier1`, `unrestricted_pointer_parameters`. A name an extension adds after these is an error, `'x' is not declared`. The script asks for the feature (`requiredFeatures: ['subgroups']`). A `@diagnostic` filter on a statement or a block that silences its rule moves to the function's attributes, and one that makes it an error is dropped: neither changes what the shader does.
 - **Names** avoid WGSL's keywords, its many reserved words, the predeclared types and builtins, `_`, `__` prefixes and the substituted letters.
@@ -110,6 +110,12 @@ The longer names of struct members, array elements and uniform blocks work the s
 Each one counts as used (dce keeps it), gets a one-letter name before all other names, so a string of them can be indexed by character, and is replaced with its new name in the script (with `rename` skipped, with its name as written).
 
 A GLSL uniform may also be named as a whole template literal, `` `u_time` `` (for `getUniformLocation`); WebGPU binds its resources by number, so WGSL has only the `$name` form.
+
+#### Entry points
+
+A WebGPU pipeline without an `entryPoint` takes its module's only function of the stage. That is the smallest: the build then prints every entry point under one short name, which no module-scope declaration has.
+
+A module with several of one stage needs them named. `entryPoint: 'march'` (also `d.entryPoint = 'march'`, and either side of a `?:`) becomes the name the shader's `march` gets. Where the script puts the name together or keeps it elsewhere, write it as `` `$march` ``, as for any other declaration. Entry points in different modules may have one name, and then print alike. One the script doesn't name, beside another of its stage, is an error.
 
 ### Substituted letters
 

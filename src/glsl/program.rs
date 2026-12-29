@@ -1,7 +1,7 @@
 //! The shader parts (common, then the programs) as one module (parse_program) and back
 //! (split_program), and the short names the renaming hands out.
 
-use crate::glsl::ast::{Id, Lang, Module, ModuleInfo, Node, Section, tree_eq};
+use crate::glsl::ast::{EntryPoint, Id, Lang, Module, ModuleInfo, Node, Section, tree_eq};
 use crate::glsl::parse::{Result, Scope, parse_part, preprocess, settle_local_structs};
 use crate::glsl::print::{print_decls, print_module, print_module_pretty};
 use crate::glsl::resolve::is_taken;
@@ -16,9 +16,66 @@ pub fn parse_program(sources: &[(&str, &str)]) -> Result<Module> {
     parse_program_lang(Lang::Glsl, sources, "")
 }
 
-/// A WGSL function with a shader stage attribute: its part's entry point.
+/// The shader stage attribute of a WGSL entry point.
+fn wgsl_stage(m: &Module, d: Id) -> Option<&'static str> {
+    let Node::Function { attrs, .. } = m.node(d) else { return None };
+    ["@compute", "@vertex", "@fragment"].into_iter().find(|a| attrs.contains(a))
+}
+
+/// A WGSL function with a shader stage attribute: an entry point of its part.
 pub fn is_wgsl_entry(m: &Module, d: Id) -> bool {
-    matches!(m.node(d), Node::Function { attrs, .. } if ["@compute", "@vertex", "@fragment"].iter().any(|a| attrs.contains(a)))
+    wgsl_stage(m, d).is_some()
+}
+
+/// The short names the entry points print with, by number: per entry point (ModuleInfo::entries) the
+/// number of its name. Those the script gives one name share it, those of one module don't, and
+/// otherwise there are as few as can be: one, if every module has one entry point.
+pub fn entry_numbers(m: &Module) -> Vec<usize> {
+    let entries = &m.info.entries;
+    let named = |k: usize| m.info.script_names.contains(&entries[k].written);
+    // the entry points printed alike, by the first of them
+    let first = |k: usize| if named(k) { entries.iter().position(|e| e.written == entries[k].written).unwrap() } else { k };
+    let mut parts: Vec<Vec<Section>> = Vec::new();
+    let mut numbers: Vec<usize> = Vec::with_capacity(entries.len());
+    for k in 0..entries.len() {
+        let number = if first(k) < k {
+            numbers[first(k)]
+        } else {
+            let own: Vec<Section> = (k..entries.len()).filter(|&j| first(j) == k).map(|j| entries[j].section).collect();
+            let free = parts.iter().position(|taken| own.iter().all(|s| !taken.contains(s))).unwrap_or(parts.len());
+            parts.resize(parts.len().max(free + 1), Vec::new());
+            parts[free].extend(own);
+            free
+        };
+        numbers.push(number);
+    }
+    numbers
+}
+
+/// The number of an entry point's name (entry_numbers) by its name in the module.
+pub fn entry_number(m: &Module, name: &str) -> usize {
+    m.info.entries.iter().position(|e| e.name == name).map_or(0, |k| entry_numbers(m)[k])
+}
+
+/// The entry points against the script's names (ModuleInfo::script_names): a pipeline without an
+/// `entryPoint` takes its module's only one of the stage.
+pub fn check_entry_points(m: &Module) -> Result<()> {
+    let named = |e: &EntryPoint| m.info.script_names.contains(&e.written);
+    for (k, e) in m.info.entries.iter().enumerate() {
+        if named(e) && m.decls.iter().any(|&d| m.name(d) == Some(&e.written)) {
+            return Err(format!("the script's '{}' is an entry point and another declaration: give each a name of its own", e.written));
+        }
+        let stage = |e: &EntryPoint| m.decls.iter().find(|&&d| m.name(d) == Some(&e.name)).and_then(|&d| wgsl_stage(m, d));
+        let other = m.info.entries.iter().enumerate().find(|(j, o)| *j != k && o.section == e.section && stage(o) == stage(e));
+        if let (false, Some((_, o))) = (named(e), other) {
+            let (part, other, name) = (part_name(m, e.section), &o.written, &e.written);
+            let stage = stage(e).unwrap();
+            return Err(format!(
+                "{part}: '{other}' and '{name}' are both {stage}, and the script names no '{name}' (entryPoint: '{name}', elsewhere `${name}`)"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// A marker's argument: a small integer literal.
@@ -148,9 +205,9 @@ fn one_statement_choice(m: &mut Module, options: &[Id]) -> Option<Id> {
     Some(first)
 }
 
-/// parse_program in either language. WGSL: each program part has one entry point (a function
-/// with @compute, @vertex or @fragment), called main / `main_<part>` inside the module like GLSL's
-/// main; substituted_letters: ModuleInfo::substituted_letters.
+/// parse_program in either language. WGSL: a program part's entry points (its functions with
+/// @compute, @vertex or @fragment) are called main / `main_<part>` inside the module like GLSL's
+/// main, those after a part's first `main__<number>_<part>` (ModuleInfo::entries); substituted_letters: ModuleInfo::substituted_letters.
 pub fn parse_program_lang(lang: Lang, sources: &[(&str, &str)], substituted_letters: &str) -> Result<Module> {
     let info = ModuleInfo {
         parts: sources.iter().map(|s| s.0.to_string()).collect(),
@@ -183,16 +240,24 @@ pub fn parse_program_lang(lang: Lang, sources: &[(&str, &str)], substituted_lett
             convert_alts(&mut part, part_name)?;
         }
         Arc::make_mut(&mut m.info).directives.extend(part.info.directives.iter().map(|(_, d)| (section, d.clone())));
-        let mut entries = 0;
         for &d in &part.decls {
             let id = m.import(&part, d);
             if lang == Lang::Wgsl && is_wgsl_entry(&m, id) {
-                entries += 1;
-                if k == 0 || entries > 1 {
-                    return Err(format!("{part_name}: WGSL entry point '{}': one per part, none in common", m.name(id).unwrap()));
+                let written = m.name(id).unwrap().to_string();
+                if k == 0 {
+                    return Err(format!("{part_name}: WGSL entry point '{written}': entry points go in the other parts"));
                 }
-                let name = if k == 1 { "main".to_string() } else { format!("main_{part_name}") };
+                let before: Vec<&EntryPoint> = m.info.entries.iter().filter(|e| e.section == section).collect();
+                if before.iter().any(|e| e.written == written) {
+                    return Err(format!("'{written}' is declared twice in {part_name}"));
+                }
+                let name = match before.len() {
+                    0 if k == 1 => "main".to_string(),
+                    0 => format!("main_{part_name}"),
+                    n => format!("main__{}_{part_name}", n + 1),
+                };
                 m.set_name(id, &name);
+                Arc::make_mut(&mut m.info).entries.push(EntryPoint { section, name, written });
             } else if lang == Lang::Wgsl && m.name(id).is_some_and(|n| n.starts_with("main")) {
                 return Err(format!("{part_name}: WGSL names starting with main are kept for the entry points"));
             }
@@ -305,16 +370,16 @@ pub enum PrintMode {
 /// The printed code of each part of a module from parse_program, in part order. comments: for
 /// the pretty print.
 pub fn split_program(m: &mut Module, mode: PrintMode, comments: Option<&HashMap<Id, String>>) -> Result<Vec<String>> {
-    split_program_entry(m, mode, comments, None)
+    split_program_entry(m, mode, comments, false)
 }
 
-/// split_program with every entry point printed as `entry` (the report's print with the source's
-/// names calls WGSL's `main`); None: as the page has it.
+/// split_program; `as_written`: with WGSL's entry points named as in the source (the report's print),
+/// not as the page has them.
 pub fn split_program_entry(
     m: &mut Module,
     mode: PrintMode,
     comments: Option<&HashMap<Id, String>>,
-    entry_as: Option<&str>,
+    as_written: bool,
 ) -> Result<Vec<String>> {
     let n = part_count(m);
     let mut out = Vec::with_capacity(n);
@@ -329,19 +394,25 @@ pub fn split_program_entry(
                 _ => {}
             }
         }
-        let entry = if m.lang == Lang::Wgsl {
-            decls.iter().copied().find(|&d| is_wgsl_entry(m, d))
-        } else {
-            decls.iter().copied().find(|&d| k >= 2 && matches!(m.node(d), Node::Function { name, .. } if *name == entry_name))
-        };
-        let original = entry.map(|e| m.name(e).unwrap().to_string());
-        if let Some(e) = entry {
-            let name = match entry_as {
-                Some(name) => name,
-                None if m.lang == Lang::Wgsl => wgsl_entry_name(m),
-                None => "main",
-            };
-            m.set_name(e, name);
+        let entries: Vec<(Id, String)> = decls
+            .iter()
+            .copied()
+            .filter(|&d| match m.lang {
+                Lang::Wgsl => is_wgsl_entry(m, d),
+                Lang::Glsl => k >= 2 && matches!(m.node(d), Node::Function { name, .. } if *name == entry_name),
+            })
+            .map(|d| (d, m.name(d).unwrap().to_string()))
+            .collect();
+        let names: Vec<String> = entries
+            .iter()
+            .map(|(_, name)| match m.lang {
+                Lang::Wgsl if as_written => m.info.entries.iter().find(|e| e.name == *name).map_or(name, |e| &e.written).clone(),
+                Lang::Wgsl => wgsl_entry_name(m, entry_number(m, name)).to_string(),
+                Lang::Glsl => "main".to_string(),
+            })
+            .collect();
+        for ((d, _), name) in entries.iter().zip(&names) {
+            m.set_name(*d, name);
         }
         let section_arg = Some(section);
         let text = match (m.lang, mode) {
@@ -354,8 +425,8 @@ pub fn split_program_entry(
             }
             (Lang::Wgsl, PrintMode::Pretty) => crate::wgsl::print::print_module_pretty(m, &decls, section_arg),
         };
-        if let (Some(e), Some(o)) = (entry, original) {
-            m.set_name(e, &o);
+        for (d, name) in &entries {
+            m.set_name(*d, name);
         }
         let text = text?;
         if mode != PrintMode::Pretty && (text.contains('`') || text.contains("${")) {
@@ -366,11 +437,11 @@ pub fn split_program_entry(
     Ok(out)
 }
 
-/// The name every WGSL entry point is printed with (the script leaves the entry point out of its
-/// pipelines, so one name serves all): the first short name no module-scope declaration has.
-fn wgsl_entry_name(m: &Module) -> &'static str {
+/// The name a WGSL entry point is printed with, by its number (entry_numbers): that one of the short
+/// names no module-scope declaration has.
+fn wgsl_entry_name(m: &Module, number: usize) -> &'static str {
     let used: std::collections::HashSet<&str> = m.decls.iter().filter_map(|&d| m.name(d)).collect();
-    names_for(m).iter().find(|n| !used.contains(n.as_str())).unwrap()
+    names_for(m).iter().filter(|n| !used.contains(n.as_str())).nth(number).unwrap()
 }
 
 /// A substituted letter appears in the printed shader only as a name of its own (the script replaces

@@ -337,14 +337,25 @@ pub struct ModuleInfo {
     /// each is a name of unknown type no declaration has, and no generated name contains them.
     pub substituted_letters: String,
     /// Module-scope names the script refers to as `$name` (kept by dce, renamed with the
-    /// script).
+    /// script), entry points as written.
     pub script_names: Vec<String>,
+    /// WGSL's entry points, in source order.
+    pub entries: Vec<EntryPoint>,
     /// annotated `REORDER` groups of terms (`a + b - c`, from annotations::shader_marks): per group the
     /// Binary nodes of a left-leaning chain, innermost first; each member is its node's operator
     /// and right operand, and the search swaps them
     pub term_groups: Vec<Vec<Id>>,
     /// the shaders' name annotations (`x /*@keep*/`, `x /*@name q*/`)
     pub pins: Vec<crate::annotations::Pin>,
+}
+
+/// A WGSL entry point: its part, its name in the module (`main`, `main_<part>`, ...; is_entry) and in
+/// the source.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EntryPoint {
+    pub section: Section,
+    pub name: String,
+    pub written: String,
 }
 
 impl Module {

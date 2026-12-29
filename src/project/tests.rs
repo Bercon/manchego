@@ -146,6 +146,20 @@ fn constants_from_wgsl() {
     assert_eq!(p.shader_tokens, vec![("P_N".to_string(), "16776".to_string())]);
 }
 
+/// The script's `entryPoint` strings count as `$name`s, where they name an entry point of the shaders.
+#[test]
+fn entry_points_of_the_script() {
+    let dir = folder("wgsl_entries");
+    std::fs::write(dir.join("s.wgsl"), "@compute @workgroup_size(1) fn /* */ go(){}\nfn f(){}@fragment fn fs(){}").unwrap();
+    std::fs::write(dir.join("e.js"), "g({entryPoint:'go'},{entryPoint:\"f\"},`CODE_SCENE`,`$fs`)").unwrap();
+    let p = load("wgsl_entries", "api: webgpu\nhtml: i.html\njs: {main: e.js}\nshaders:\n  scene: s.wgsl\n").unwrap();
+    assert_eq!(p.script_names().unwrap(), ["go", "fs"]);
+    // in each script part
+    std::fs::write(dir.join("a.js"), "g({entryPoint:'fs'})").unwrap();
+    let p = load("wgsl_entries", "api: webgpu\nhtml: i.html\njs: {start: a.js, main: e.js}\nshaders:\n  scene: s.wgsl\n").unwrap();
+    assert_eq!(p.script_names().unwrap(), ["fs", "go"]);
+}
+
 #[test]
 fn loads() {
     let p = load_with(

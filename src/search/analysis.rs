@@ -4,6 +4,7 @@
 use crate::glsl::ast::{Id, Lang, Module, Node, is_uniform};
 use crate::glsl::effects::walk;
 use crate::glsl::parse::Result;
+use crate::glsl::program::entry_numbers;
 use crate::glsl::resolve::{Resolver, Symbol, is_entry, param_types};
 use crate::search::choices::{FIELD_SETS, add_print_choices, field_set_count, is_swizzle_name, swappable_binaries};
 use crate::search::edits::any_name;
@@ -174,6 +175,13 @@ impl Analysis {
                 uniform_original.push(format!(".{}", any_name(m, nodes[0])));
             }
         }
+        for (e, number) in m.info.entries.iter().zip(entry_numbers(m)) {
+            let name = format!("${}", e.written);
+            if m.info.script_names.contains(&e.written) && !uniform_original.contains(&name) {
+                uniform_holes.push(holes.entry + number);
+                uniform_original.push(name);
+            }
+        }
         let conflicts = if search {
             let all: Vec<(Id, &[usize], bool)> =
                 functions.iter().zip(&func_refs).map(|(&f, refs)| (f, &refs[..], uses_substituted(f))).collect();
@@ -229,7 +237,7 @@ fn script_names(m: &Module, r: &Resolver) -> Result<(Vec<usize>, Vec<usize>, Vec
     // the names the script uses: its `$name`s (named first, in apply_names, so they get one
     // letter each), then GLSL's uniforms and blocks (`` `name` `` in the script)
     let mut script_syms: Vec<usize> = Vec::new();
-    for n in &m.info.script_names {
+    for n in m.info.script_names.iter().filter(|n| !m.info.entries.iter().any(|e| e.written == **n)) {
         let k = r.module_syms.iter().position(|s| s.name == *n).ok_or(format!("the script's ${n} is not a module-scope shader name"))?;
         script_syms.push(k);
     }

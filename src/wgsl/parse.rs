@@ -875,6 +875,22 @@ impl<'a> Parser<'a> {
     }
 }
 
+/// The names of a source's entry points, as far as it can be read.
+pub fn entry_points(source: &str) -> Vec<String> {
+    let toks = tokenize(source).unwrap_or_default();
+    let mut out = Vec::new();
+    let mut stage = false;
+    for (k, t) in toks.iter().enumerate() {
+        if k > 0 && toks[k - 1].text == "@" {
+            stage |= matches!(t.text.as_str(), "compute" | "vertex" | "fragment");
+        } else if stage && t.text == "fn" {
+            stage = false;
+            out.extend(toks.get(k + 1).map(|n| n.text.clone()));
+        }
+    }
+    out
+}
+
 pub fn parse(source: &str) -> Result<Module> {
     Parser::new(source)?.module()
 }

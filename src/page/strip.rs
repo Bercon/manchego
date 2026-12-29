@@ -265,6 +265,48 @@ fn tokens(source: &str) -> Result<Vec<Tok<'_>>> {
     Ok(out)
 }
 
+/// A WebGPU script with the `entryPoint`s that are strings, alone or a `?:`'s, as the script names
+/// the shaders' declarations: `entryPoint: 'march'` becomes `` entryPoint: `$march` ``, for the names in
+/// `entries`. A script that can't be read here stays as it is.
+pub fn name_entry_points(js: &str, entries: &[String]) -> String {
+    let Ok(toks) = tokens(js) else { return js.to_string() };
+    let inner = |t: &Tok| {
+        let quoted = matches!(t.kind, Kind::Str | Kind::Template) && t.text.len() > 2 && !t.text.starts_with('/');
+        quoted.then(|| t.text[1..t.text.len() - 1].to_string())
+    };
+    let mut found: Vec<(usize, usize, String)> = Vec::new();
+    for (k, t) in toks.iter().enumerate() {
+        let key = t.text == "entryPoint" || inner(t).is_some_and(|s| s == "entryPoint");
+        if !key || !toks.get(k + 1).is_some_and(|n| matches!(n.text, ":" | "=")) {
+            continue;
+        }
+        let mut depth = 0;
+        for j in k + 2..toks.len() {
+            let (t, before) = (&toks[j], &toks[j - 1]);
+            match t.text {
+                "(" | "[" | "{" => depth += 1,
+                ")" | "]" | "}" => depth -= 1,
+                _ => {}
+            }
+            let over = depth == 0 && matches!(t.text, "," | ";") || t.newline && ends_statement(before) && may_start_statement(t);
+            if depth < 0 || over && j > k + 2 {
+                break;
+            }
+            let whole = (j == k + 2 || matches!(before.text, "?" | ":"))
+                && !toks.get(j + 1).is_some_and(|n| matches!(n.text, "+" | "." | "?." | "[" | "==" | "===" | "!=" | "!=="));
+            if let Some(name) = inner(t).filter(|n| depth == 0 && whole && entries.contains(n)) {
+                let at = t.text.as_ptr() as usize - js.as_ptr() as usize;
+                found.push((at, at + t.text.len(), name));
+            }
+        }
+    }
+    let mut out = js.to_string();
+    for (from, to, name) in found.into_iter().rev() {
+        out.replace_range(from..to, &format!("`${name}`"));
+    }
+    out
+}
+
 fn ends_statement(t: &Tok) -> bool {
     matches!(t.kind, Kind::Word | Kind::Number | Kind::Str | Kind::Template) || matches!(t.text, ")" | "]" | "}" | "++" | "--")
 }
@@ -445,7 +487,27 @@ pub fn strip_page(html: &str, html_minify: bool) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{strip, strip_page};
+    use super::{name_entry_points, strip, strip_page};
+
+    #[test]
+    fn entry_points_are_named() {
+        let entries = ["vs", "fs", "vs2"].map(String::from);
+        for (js, want) in [
+            ("{module, entryPoint: 'vs'}", "{module, entryPoint: `$vs`}"),
+            ("{\"entryPoint\":`fs`,a:'fs'}", "{\"entryPoint\":`$fs`,a:'fs'}"),
+            ("d.entryPoint = \"vs2\"\nx='vs'", "d.entryPoint = `$vs2`\nx='vs'"),
+            ("{entryPoint:k=='vs'?'vs':i?'fs':'vs2',b:'vs'}", "{entryPoint:k=='vs'?`$vs`:i?`$fs`:`$vs2`,b:'vs'}"),
+            // put together, another's, already named, in a comment, compared
+            ("{entryPoint:'vs'+i}", "{entryPoint:'vs'+i}"),
+            ("{entryPoint:f('vs')}", "{entryPoint:f('vs')}"),
+            ("{entryPoint:'main'}", "{entryPoint:'main'}"),
+            ("{entryPoint:`$vs`}", "{entryPoint:`$vs`}"),
+            ("a//entryPoint:'vs'\n", "a//entryPoint:'vs'\n"),
+            ("a.entryPoint=='vs'", "a.entryPoint=='vs'"),
+        ] {
+            assert_eq!(name_entry_points(js, &entries), want);
+        }
+    }
 
     #[test]
     fn strips() {

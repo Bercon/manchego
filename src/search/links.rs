@@ -51,9 +51,10 @@ impl Spots {
         if names.len() > MOST || state.js_names.len() > MOST {
             return None;
         }
-        // (the entry points' name is nobody's to give)
+        // (the entry points' names are nobody's to give)
         let mut marks: Vec<&str> = holes[..names.len()].iter().map(|s| s.as_str()).collect();
-        *marks.last_mut()? = names.last()?;
+        let entry = state.a.holes.entry;
+        marks[entry..].copy_from_slice(&names[entry..]);
         let page = String::from_utf8(cost.write_page(state, &marks, |v| &vars[v])).ok()?;
         let mut at = Vec::with_capacity(4096);
         let mut from = 0;

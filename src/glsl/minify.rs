@@ -197,6 +197,7 @@ pub fn minify_program(
     let parts: Vec<(&str, &str)> = sources.iter().map(|(n, t)| (n.as_str(), t.as_str())).collect();
     let mut tree = parse_program_lang(program.lang, &parts, &program.substituted_letters)?;
     std::sync::Arc::make_mut(&mut tree.info).script_names = program.script_names.clone();
+    crate::glsl::program::check_entry_points(&tree)?;
     let on = |p: &str| passes.contains(&p);
     if on("dce") {
         dce::remove_dead_code(&mut tree);

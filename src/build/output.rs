@@ -102,7 +102,7 @@ pub(super) fn finish_build(project: &Project, o: &Options, p: Prepared, searched
     let readable = if rename {
         let mut named = state.clone();
         named.restore_names();
-        Some(crate::glsl::program::split_program_entry(&mut named.module, PrintMode::Fast, None, Some("main"))?)
+        Some(crate::glsl::program::split_program_entry(&mut named.module, PrintMode::Fast, None, true)?)
     } else {
         None
     };

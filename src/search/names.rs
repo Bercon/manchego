@@ -6,7 +6,7 @@
 
 use crate::glsl::ast::{Id, Lang, Module, Node, Section};
 use crate::glsl::print::NO_HOLE;
-use crate::glsl::program::{is_wgsl_entry, names_for};
+use crate::glsl::program::{entry_number, entry_numbers, is_wgsl_entry, names_for};
 use crate::glsl::resolve::Symbol;
 use crate::search::edits::{any_name, set_any_name};
 use crate::search::state::SearchState;
@@ -24,17 +24,19 @@ pub fn single_names(names: &[String]) -> Vec<usize> {
 }
 
 /// The names of a program as holes in its print: the module symbols, then the locals, the field
-/// groups and the entry points (which all print with one name).
+/// groups and the entry points' names (GLSL: one, `main`; WGSL: glsl::program::entry_numbers).
 #[derive(Debug)]
 pub struct Holes {
     /// per node: the hole its name goes in (NO_HOLE: none)
     pub of: Vec<u32>,
     /// per hole: its name as written (but the entry points')
     pub written: Vec<String>,
-    /// the first local's hole, the first field group's, the entry points'
+    /// the first local's hole, the first field group's, the entry points' first
     locals: usize,
     fields: usize,
     pub entry: usize,
+    /// how many names the entry points have
+    entries: usize,
     /// the names given out (names_for)
     short: &'static [String],
     /// the places of the one-letter names among them (single_names), and per name up to the last
@@ -80,7 +82,7 @@ impl Holes {
         }
         for &d in &m.decls {
             if is_entry_point(m, d) {
-                of[d as usize] = entry as u32;
+                of[d as usize] = (entry + entry_number(m, m.name(d).unwrap())) as u32;
             }
         }
         let mut written: Vec<String> = module_syms.iter().chain(locals).map(|s| s.name.clone()).collect();
@@ -91,6 +93,7 @@ impl Holes {
             locals: first_local,
             fields: first_field,
             entry,
+            entries: entry_numbers(m).into_iter().max().map_or(1, |n| n + 1),
             short,
             singles,
             single_rank,
@@ -132,7 +135,7 @@ impl Holes {
     }
 }
 
-/// Whether a function prints with the entry points' name (split_program): GLSL's main_<part>,
+/// Whether a function prints with one of the entry points' names (split_program): GLSL's main_<part>,
 /// WGSL's stage functions.
 fn is_entry_point(m: &Module, d: Id) -> bool {
     match (m.lang, m.node(d)) {
@@ -409,21 +412,21 @@ impl SearchState {
         }
     }
 
-    /// Every hole's name, the entry points' last: `main`, in WGSL the first short name no
+    /// Every hole's name, the entry points' last: `main`, in WGSL the first short names no
     /// module-scope declaration has.
     pub fn hole_names(&self) -> Vec<&str> {
         let h = &self.a.holes;
-        let mut names: Vec<&str> = Vec::with_capacity(h.entry + 1);
+        let mut names: Vec<&str> = Vec::with_capacity(h.entry + h.entries);
         names.extend((0..h.entry).map(|k| self.name_in(k)));
-        names.push(match self.module.lang {
-            Lang::Glsl => "main",
+        match self.module.lang {
+            Lang::Glsl => names.push("main"),
             Lang::Wgsl => {
                 let given = &self.names[..h.locals];
                 let written = given.iter().zip(&h.written).filter(|(n, _)| **n == AS_WRITTEN);
                 let free = |k: &usize| !given.contains(&(*k as u32)) && written.clone().all(|(_, w)| *w != h.short[*k]);
-                &h.short[(0..h.short.len()).find(free).unwrap()]
+                names.extend((0..h.short.len()).filter(free).take(h.entries).map(|k| h.short[k].as_str()));
             }
-        });
+        }
         names
     }
 
