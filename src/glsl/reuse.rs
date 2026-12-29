@@ -71,7 +71,9 @@ fn merge_one(m: &mut Module) -> bool {
             let p_at = index[&pd];
             let p_anc = ancestors(pd);
             let p_block = p_anc[0];
-            let p_scope_end = span(p_block).1;
+            // (a loop's continuing block sees the body's declarations)
+            let p_scope = parent.get(&p_block).copied().filter(|&l| matches!(m.node(l), Node::Loop { .. })).unwrap_or(p_block);
+            let p_scope_end = span(p_scope).1;
             let init_span = span(pinit);
             for mm in params.iter().chain(vars.iter()) {
                 let md = mm.decl();

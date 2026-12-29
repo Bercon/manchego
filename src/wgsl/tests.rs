@@ -429,6 +429,16 @@ fn extensions() {
     }
 }
 
+/// A loop's continuing block sees the body's locals: b doesn't become a, whose name is another's there.
+#[test]
+fn reuse_and_the_continuing_block() {
+    let out = passes(&format!(
+        "{BUF}@compute @workgroup_size(1) fn main(){{var a:f32=A[0];a*=a;A[1]=a;\
+         loop{{var b:f32=A[2];b*=b;if b>9{{break;}}continuing{{var a:f32=A[1];a*=a;A[2]+=b+a+1;}}}}}}"
+    ));
+    assert!(out.contains("var b:f32=") && out.contains("continuing{var d:f32="), "{out}");
+}
+
 /// Entry points: one name for all where each module has one; those of a module apart; those the script
 /// gives one name alike. The script's `$name`s get them, through the search's renaming.
 #[test]
