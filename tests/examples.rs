@@ -34,6 +34,7 @@ fn check_with(example: &str, snapshot: &str, o: &Options, overrides: &[(&str, &s
     let (bytes, mapped) = out.coverage.iter().fold((0, 0), |a, c| (a.0 + c.1, a.1 + c.2));
     let regions: Vec<String> = out.coverage.iter().map(|c| format!("{} {:.0}%", c.0, 100.0 * c.2 as f64 / c.1 as f64)).collect();
     assert!(mapped as f64 >= 0.9 * bytes as f64, "{example}: {mapped} of {bytes} code bytes link to a source file: {regions:?}");
+    check_lines(example, &out);
     let mut got = format!("cmd {}\n", out.entry.len()).into_bytes();
     got.extend_from_slice(&out.page);
     let path = root().join("tests/snapshots").join(format!("{snapshot}.html"));
@@ -48,6 +49,34 @@ fn check_with(example: &str, snapshot: &str, o: &Options, overrides: &[(&str, &s
         let show = |v: &[u8]| String::from_utf8_lossy(&v[i.saturating_sub(60)..(i + 60).min(v.len())]).into_owned();
         panic!("{snapshot}: differs at byte {i}\n--- got\n{}\n--- want\n{}", show(&got), show(&want));
     }
+}
+
+/// data/: the source lines and what comes from none add up to the packed page, and their page bytes to the
+/// page.
+fn check_lines(example: &str, out: &manchego::build::Output) {
+    let file = |name: &str| &out.data.iter().find(|d| d.0 == name).unwrap().1;
+    let number = |s: &str| s.trim().parse::<f64>().unwrap_or_else(|e| panic!("{example}: {s:?}: {e}"));
+    let mut lines = (0.0, 0.0);
+    for l in file("lines.tsv").lines().skip(1) {
+        let c: Vec<&str> = l.split('\t').collect();
+        assert!((number(c[2]) - number(c[3]) - number(c[4])).abs() < 0.011, "{example}: {l}");
+        lines = (lines.0 + number(c[2]), lines.1 + number(c[5]));
+    }
+    // the table's rows: the files, the regions' tokens without a line, the packing's own, all
+    let table = file("heat.md").split("## By source file").nth(1).unwrap().split("## ").next().unwrap();
+    let rows: Vec<Vec<&str>> =
+        table.lines().filter(|l| l.starts_with("| ")).skip(1).map(|l| l.split('|').map(str::trim).collect()).collect();
+    let sum = |of: &dyn Fn(&str) -> bool, column: usize| {
+        rows.iter().filter(|r| of(r[1])).map(|r| if r[column].is_empty() { 0.0 } else { number(r[column]) }).sum::<f64>()
+    };
+    let (all, file_row) = (|f: &str| f == "**all**", |f: &str| !f.starts_with(['(', '*']));
+    let rounding = 0.05 * rows.len() as f64;
+    assert!((sum(&file_row, 4) - lines.0).abs() < rounding + 0.005 * file("lines.tsv").lines().count() as f64, "{example}: {table}");
+    assert!((sum(&|f| !all(f), 4) - sum(&all, 4)).abs() < rounding, "{example}: {table}");
+    // (the header's size of the packed page, which the table's last row has)
+    assert!(file("heat.md").contains(&format!(", {} B bootstrap", out.entry.len() as f64 - sum(&all, 4))), "{example}: {table}");
+    assert_eq!(sum(&file_row, 7), lines.1, "{example}: {table}");
+    assert_eq!(sum(&|f| !all(f), 7), out.page.len() as f64, "{example}: {table}");
 }
 
 fn no_search() -> Options {

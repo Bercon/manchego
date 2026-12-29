@@ -80,6 +80,4 @@ Not about size or speed, in no order:
   which Oxc's sequences and joined declarations make unreliable.
 - **WebGPU:** extension syntax, `entryPoint` names in the script, `reuse` of untyped `var`s.
 - **GLSL:** uniform blocks, arrays of structs, non-literal array sizes, structs inside functions.
-- **The costliest source lines:** use the heat map to tell the author which parts of the source cost
-  the most.
 - **A smaller bootstrap:** the cuts and ideas are in [BOOTSTRAP.md](BOOTSTRAP.md#can-we-make-it-even-smaller).

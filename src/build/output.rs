@@ -235,6 +235,7 @@ fn add_stats(rep: &mut Report, project: &Project, packed: &Packed, page_bytes: u
         "bad"
     });
     let entry_name = format!("{}{entry_ext}", project.name);
+    rep.packed_bytes = if project.bootstrap { cmd.len() - header } else { entry.len() };
     if project.bootstrap {
         let what = if zip { "PPMd data" } else { "Brotli stream" };
         rep.stat_box(
@@ -243,7 +244,7 @@ fn add_stats(rep: &mut Report, project: &Project, packed: &Packed, page_bytes: u
         );
         let info = bootstrap_info(project.server, cmd, header);
         rep.stat_box(
-            vec![StatItem::new(format!("{} B", cmd.len() - header), rep.packer.name()), StatItem::new(format!("{header} B"), "bootstrap").info(info)],
+            vec![StatItem::new(format!("{} B", rep.packed_bytes), rep.packer.name()), StatItem::new(format!("{header} B"), "bootstrap").info(info)],
             &match order {
                 Some(order) => format!("the .cmd's two parts: the page packed with PPMd, which predicts each byte from the up to {order} before it (order {order}, the best of 2 to 16), and the command line with the ZIP's header"),
                 None => "the .cmd's two parts: the compressed page and the command line that serves it to the browser".to_string(),

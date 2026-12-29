@@ -48,7 +48,8 @@ for the backup, which is a Brotli page.
   that comes after it in the page, how often, and what it costs there.
 
 `data/heat.md` has the context lengths as a table, and `names.tsv` the share of each name's bytes that
-weren't the likeliest guess (`missed_pct`).
+weren't the likeliest guess (`missed_pct`). The costliest source lines, there and in the side panel, have
+their bytes in two parts: missed and guessed.
 
 A short search of INCENDIUM (12,809 bytes packed to 3768) shows where the bytes go: 63% of the page was
 guessed right and takes 439 bytes. The 3359 bytes that were new after their context take 2667.

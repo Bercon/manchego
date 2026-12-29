@@ -25,6 +25,7 @@ pub mod intro;
 mod layers;
 pub mod layout;
 pub mod lex;
+mod lines;
 mod links;
 pub mod map;
 #[cfg(test)]
@@ -263,6 +264,8 @@ pub struct ProjectInfo {
 pub struct Report {
     pub title: String,
     pub packer: Packer,
+    /// the packed page's size in the written file, without the bootstrap
+    pub packed_bytes: usize,
     pub page: String,
     pub tokens: Vec<Token>,
     pub regions: Vec<Region>,
@@ -302,6 +305,7 @@ impl Report {
         Report {
             title: title.into(),
             packer: Packer::Brotli,
+            packed_bytes: 0,
             page: page.into(),
             tokens,
             regions,
@@ -442,7 +446,7 @@ impl Report {
         let project =
             self.project.as_ref().map(|p| json!({"config": p.config, "command": p.command, "commit": p.commit, "packer": p.packer}));
         json!({
-            "version": 5,
+            "version": 6,
             "packer": self.packer.name(),
             "dictionary": (self.packer == Packer::Brotli).then(dictionary),
             "project": project,
@@ -456,6 +460,7 @@ impl Report {
             "stats": stats,
             "notes": self.notes,
             "layers": layers,
+            "lines": lines::LineCosts::new(self).map(|c| c.json(self)),
         })
     }
 

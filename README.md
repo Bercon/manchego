@@ -65,7 +65,7 @@ With `output.server: zip` the `.cmd` is a ZIP file as well: Windows' own `tar` u
 
 Optionally you can skip the bootstrapping and just get the `.html.br` file that can be served via web server or bundled launcher.
 
-The `<name>_report.html` is an interactive view into how the compression works. You can see how many **bits** each character takes after compression, pretty print the minified output, map everything back to original source code, search the Brotli dictionary or what PPMd has seen follow a text, and more! This is your number one tool when trying to find out what is eating all the bytes.
+The `<name>_report.html` is an interactive view into how the compression works. You can see how many **bits** each character takes after compression, pretty print the minified output, map everything back to original source code, list the source lines that cost the most, search the Brotli dictionary or what PPMd has seen follow a text, and more! This is your number one tool when trying to find out what is eating all the bytes.
 
 To configure how Manchego builds your intro, you'll need a `manchego.yaml` configuration file. [manchego.template.yaml](manchego.template.yaml) has most options explained. The `minimal` example has a simpler one that's enough to get started: [examples/minimal/manchego.yaml](examples/minimal/manchego.yaml).
 

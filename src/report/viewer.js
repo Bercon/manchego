@@ -985,21 +985,68 @@ function regionPanel() {
   $('files').innerHTML = DOCS.filter((d) => !d.page).map((d) => `<div class="file" data-doc="${esc(d.id)}" title="${esc(d.role)}"><span class="lang">${esc(d.lang)}</span><span>${esc(d.label)}</span><span class="role">${esc(d.role)}</span></div>`).join('') || '<p class="hint">None in this report.</p>';
   $('files').onclick = (e) => {
     const f = e.target.closest('[data-doc]');
-    if (!f) return;
-    // the active pane, unless it shows the page and another doesn't
-    const shown = PANES.slice(0, COUNT());
-    let p = shown[Math.min(ACTIVE, COUNT() - 1)];
-    if (p.doc.page) p = shown.find((q) => !q.doc.page) || p;
-    if (p.st.doc === FOLLOW) p.followed = f.dataset.doc;
-    else p.st.doc = f.dataset.doc;
-    p.bar();
-    save();
-    p.render();
+    if (f) showDoc(f.dataset.doc);
   };
   if (D.notes.length) {
     $('notes-box').hidden = false;
     $('notes').innerHTML = D.notes.map((n) => `<li>${esc(n)}</li>`).join('');
   }
+}
+
+// Shows a file in the active pane, unless that shows the page and another doesn't; the pane.
+function showDoc(id) {
+  const shown = PANES.slice(0, COUNT());
+  let p = shown[Math.min(ACTIVE, COUNT() - 1)];
+  if (p.doc.page) p = shown.find((q) => !q.doc.page) || p;
+  if (p.st.doc === FOLLOW) p.followed = id;
+  else p.st.doc = id;
+  p.bar();
+  save();
+  p.render();
+  return p;
+}
+
+// The source lines by what they cost in the packed page (report/lines.rs: each token of the page counts
+// on one line or on none), and under them the rest, down to the packed page's size. A click selects
+// what a line became, in its file and in the page.
+function linesPanel() {
+  const L = D.lines;
+  if (!L) { $('lines-box').hidden = true; return; }
+  const ppmd = D.packer === 'PPMd', size = (bits) => (bits / 8).toFixed(1);
+  const [fresh, had] = ppmd ? ['missed', 'guessed'] : ['literals', 'copied'];
+  const groups = (list, n) => Array.from({ length: list.length / n }, (_, i) => list.slice(i * n, i * n + n));
+  const lines = groups(L.lines, 5).map(([n, line, bits, news, bytes]) => {
+    const doc = DOCS[n + 1];
+    const text = doc.text.slice(doc.b2c[doc.lines[line - 1]], doc.b2c[doc.lines[line]] ?? doc.text.length).trim();
+    return { doc, line, bits, news, bytes, text, at: `${doc.label}:${line}` };
+  });
+  const rest = groups(L.rest, 4).map(([region, bits, news, bytes]) => ({ region, bits, news, bytes, at: `no source line: ${REGIONS[region].label}` }));
+  const most = lines[0]?.bits || 1;
+  const row = (x, more = '') => `<div class="cost"><span class="at">${esc(x.at)}</span><span class="n">${size(x.bits)} B</span>${more}</div>`;
+  const width = (bits) => `<i style="width:${(100 * bits / most).toFixed(1)}%"></i>`;
+  $('lines').innerHTML = lines.map((x) => row(x, `<span class="src">${esc(x.text.slice(0, 120))}</span><span class="bar">${width(x.news)}${width(x.bits - x.news)}</span>`)).join('');
+  const total = (list) => list.reduce((n, x) => n + x.bits, 0);
+  const sum = (label, bits, cls = '') => `<div class="cost sum${cls}"><span class="at">${label}</span><span class="n">${size(bits)} B</span></div>`;
+  $('lines-rest').innerHTML = sum(`${lines.length} source line${lines.length === 1 ? '' : 's'}`, total(lines)) + rest.map((x) => row(x)).join('')
+    + sum(ppmd ? 'parameters and end' : 'headers and codes', L.packed * 8 - total(lines) - total(rest))
+    + sum(ppmd ? 'the PPMd data' : 'the Brotli stream', L.packed * 8, ' all');
+  hoverTip($('lines-info'), () => `<div class="t-head"><span class="t-kind">Costliest source lines</span></div>`
+    + `<div class="t-row">What each line's code takes in the packed page. The bar's bright part is ${ppmd ? 'bytes PPMd didn’t guess' : 'literals, bytes Brotli spells out'}; the faded part is ${ppmd ? 'bytes it guessed right' : 'copies of earlier bytes and dictionary words'}.</div>`
+    + `<div class="t-row">Each token of the page counts once, on the line it comes from; a value from parameters.yaml counts where the code uses it. What comes from no line is under the list, so all adds up to the packed page.</div>`);
+  const tip = (x) => () => `<div class="t-head"><span class="t-kind">${esc(x.at)}</span></div>${x.text ? `<div class="t-text">${esc(x.text.slice(0, 400))}</div>` : ''}`
+    + `<div class="t-row t-cost">${costLines(x.bytes, x.bits).map((c) => `<div>${c}</div>`).join('')}<div><b>${size(x.news)}</b> ${fresh}, <b>${size(x.bits - x.news)}</b> ${had}</div></div>`;
+  [...$('lines').children].forEach((el, i) => {
+    const { doc, line } = lines[i];
+    hoverTip(el, tip(lines[i]));
+    el.onclick = () => {
+      select(doc.links.filter((l) => lineOf(doc, l.s) === line).map((l) => [l.ps, l.pe]), -1);
+      if (!PANES.slice(0, COUNT()).some((p) => p.doc === doc)) showDoc(doc.id).mark();
+    };
+  });
+  [...$('lines-rest').querySelectorAll('.cost:not(.sum)')].forEach((el, i) => {
+    hoverTip(el, tip(rest[i]));
+    el.onclick = () => select(TOKENS.filter((t) => t.r === rest[i].region && !PAGE_LINKS.has(t.s)).map((t) => [t.s, t.e]), -1);
+  });
 }
 
 // Find: every match marked; Enter / Shift+Enter (or the arrows) go to the next or previous one,
@@ -1266,7 +1313,7 @@ $('export').onclick = () => {
 
 // The menu button: on a wide screen it shows or hides the side panel (saved with the view), on a
 // narrow one it opens the side panel as a drawer, which a tap outside it, Esc or a pick in it
-// (a region, a file) closes.
+// (a region, a file, a source line) closes.
 const app = document.querySelector('.app');
 const drawer = (open) => { app.classList.toggle('drawer', open); $('menu').setAttribute('aria-expanded', String(open)); };
 function sidePanel() {
@@ -1283,7 +1330,7 @@ $('scrim').onclick = () => drawer(false);
 const clearSelection = () => { for (const q of PANES) q.local = null; select([], -1); tipEl.hidden = true; };
 $('sel').onclick = clearSelection;
 document.querySelector('.side').addEventListener('click', (e) => {
-  if (MOBILE.matches && e.target.closest('.region, .file')) drawer(false);
+  if (MOBILE.matches && e.target.closest('.region, .file, .cost:not(.sum)')) drawer(false);
 });
 // the header's numbers and buttons: in the header, or on a narrow screen at the top of the drawer
 function placeBuild() {
@@ -1325,6 +1372,7 @@ regionPanel();
 projectPanel();
 findInput();
 dictPanel();
+linesPanel();
 placeBuild();
 sidePanel();
 layout();

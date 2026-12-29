@@ -140,7 +140,7 @@ In the project's `output.dir` (`--clean` empties it first, and refuses when it h
 | `<name>_uncompressed.html` | the minified page, byte for byte what is compressed and the `.cmd` unpacks to: one line, plus the line break after `<html>` (`<html>` and a line break is a word in Brotli's built-in dictionary; a ZIP's page has no `<html>`) |
 | `<name>_report.html` | the packed page to read and explore, in one offline file: pretty printed (the viewer's own line breaks and indents, apart from the page's own whitespace, which is marked) or raw, syntax coloured per region (markup, script, each shader part), each short name with the name it had in the source (shader names, the script's variables, uniforms, WebGL methods behind their aliases; show the short ones, the source's or both), a find box, the sizes, and a tooltip on every byte. See below |
 | `data/` | everything else, rewritten whole by each build (the rows below); the build and `--clean` empty the folder rather than delete it, so an Explorer window open on it stays open |
-| `data/heat.md`, `lines.tsv`, `names.tsv` | the report's heat map and source map as text, for grep or for an AI asked what takes the space: `heat.md` has the totals, the stream bytes per region and per source file, and the 50 costliest source lines and names; `lines.tsv` every source line with its bytes (file, line, bytes, text); `names.tsv` the page's tokens grouped by text and original name, costliest first (uses, stream bytes, bits per use, the share Brotli codes as literals, the file:lines they come from) |
+| `data/heat.md`, `lines.tsv`, `names.tsv` | the report's heat map and source map as text, for grep or for an AI asked what takes the space: `heat.md` has the totals, the packed bytes per region and per source file (with what comes from no source line and the stream's own headers and codes, so they add up to the packed page), and the 50 costliest source lines and names; `lines.tsv` every source line with its bytes (file, line, bytes, its two parts: in literals and copied, or with PPMd missed and guessed; the page bytes, the text); `names.tsv` the page's tokens grouped by text and original name, costliest first (uses, stream bytes, bits per use, the share Brotli codes as literals, the file:lines they come from) |
 | `data/debug.html` | the page with the script's `/*@DEBUG*/` blocks kept |
 | `data/ref_debug.html` | the debug page with the shaders only parsed and printed (no passes): a reference for checking that the passes keep every pixel |
 | `data/<part>.glsl` … | per shader part the assembled source (`<part>.glsl`), the final code readable with original names in comments (`<part>.pretty.glsl`) and as in the page (`<part>.min.glsl`); `.wgsl` for WebGPU; the templated script |
@@ -183,6 +183,14 @@ The links (`map.rs`) come from matching tokens, not from tracking them through t
 4. What's left between two matches in the same file is spread over the source tokens between them (approximate).
 
 So reordered declarations and statements and inlined functions keep their links. Numbers compare by value and strings by their contents. A value put in for a token (`1920` for `P_W`, the music string) also links to its entry in `parameters.yaml` and to the constants it names. The examples' tests check that at least 90% of every page's code links to a file (they have 93% to 100%).
+
+### The costliest source lines
+
+The side panel lists the source lines by what they cost in the packed page (`lines.rs`): the bytes, the line's text, and a bar whose bright part is literals and whose faded part is copies and dictionary words (with PPMd, the bytes it missed and those it guessed). A click selects what the line became and shows the line in its file. `data/heat.md` has the same list.
+
+Each token of the page counts once: on the line its link leads to, or on none. A token of several bytes counts whole on that line, and a value from `parameters.yaml` counts where the code uses it, not on its entry. Under the list is what comes from no line, per region (whitespace, generated code such as the alias loop, tokens without a match; a click selects them in the page), and the stream's headers and codes. All of it adds up to the packed page's size in the header.
+
+A cheap line may have paid for others: the first use of a text is spelled out, and later ones copy it.
 
 ### The source's names
 
@@ -235,7 +243,7 @@ The data is written compactly: tokens as lengths (they cover the text in order),
 | `src/zip.rs` | the ZIP `.cmd`: its two headers, the CRC, and the cost of a page in one |
 | `src/heat.rs` | the bits the written stream spends on each byte of the page, read from the stream |
 | `src/plot.rs` | `data/search.svg` |
-| `src/report/` | `<name>_report.html`: the page cut into tokens per region (`lex`), the pretty print's soft whitespace (`layout`), the source's names by aligning the page with a print that keeps them (`align`), which source token each page token came from (`map`: seed and extend, `links`), the heat's layers (`layers`), the bootstrap explained (`bootstrap`), the build's report (`intro`), its heat and links as text for `data/` (`data`); the viewer is `viewer.html` / `.css` / `.js`, put in the file with the data |
+| `src/report/` | `<name>_report.html`: the page cut into tokens per region (`lex`), the pretty print's soft whitespace (`layout`), the source's names by aligning the page with a print that keeps them (`align`), which source token each page token came from (`map`: seed and extend, `links`), what each source line costs (`lines`), the heat's layers (`layers`), the bootstrap explained (`bootstrap`), the build's report (`intro`), its heat and links as text for `data/` (`data`); the viewer is `viewer.html` / `.css` / `.js`, put in the file with the data |
 | `src/export/` | `--export` / `--video`: the clock script put in front of the page (`shim.js`), Chrome DevTools over a WebSocket (`cdp`), the browser, a local server for the page and the audio, ffmpeg |
 | `tests/examples.rs` | every example built end to end (below) |
 | `tests/zip.rs` | the same for `output.server: zip`: every example's `.cmd` unpacked by Windows' `tar.exe` to exactly its page |

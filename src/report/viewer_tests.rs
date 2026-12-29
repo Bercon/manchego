@@ -29,6 +29,23 @@ fn minimal() -> crate::build::Output {
     build(&project, &Options { no_search: true, log_passes: false, ..Options::default() }).unwrap()
 }
 
+/// The panel of source lines adds up to the packed page, by the numbers it shows (each rounded to a
+/// tenth of a byte) and by the tokens they are of: the page's bytes.
+fn check_lines(tab: &mut Tab) {
+    let sums = tab.eval(
+        "(() => {
+            const shown = [...document.querySelectorAll('#lines .cost, #lines-rest .cost')].map(x => [x.className, parseFloat(x.querySelector('.n').textContent)]);
+            const lines = shown.slice(0, data.lines.lines.length / 5), rest = shown.slice(lines.length + 1, -1);
+            const add = list => list.reduce((n, x) => n + x[1], 0), every = (list, n, k) => list.filter((_, i) => i % n === k).reduce((a, b) => a + b, 0);
+            return [shown.length, add(lines) - shown[lines.length][1], add(lines) + add(rest) - data.lines.packed, shown.at(-1)[1] - data.lines.packed,
+                every(data.lines.lines, 5, 4) + every(data.lines.rest, 4, 3), new TextEncoder().encode(data.page).length];
+        })()",
+    );
+    let v: Vec<f64> = sums.as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect();
+    let rounding = 0.05 * v[0];
+    assert!(v[1].abs() <= rounding && v[2].abs() <= rounding && v[3] == 0.0 && v[4] == v[5], "{sums}");
+}
+
 fn text(v: &Value) -> &str {
     v.as_str().unwrap_or_else(|| panic!("{v}"))
 }
@@ -81,6 +98,27 @@ fn a_brotli_report() {
     let found = tab.eval("type('dict', 'time').then(() => id('dict-out').textContent)");
     assert!(text(&found).contains("One reference codes it") && text(&found).contains("words contain it"), "{found}");
 
+    // the costliest source lines: a click shows the line in its file, and what it became
+    check_lines(&mut tab);
+    let line = tab.eval(
+        "(() => {
+            const row = [...id('lines').children].find(x => x.querySelector('.src').textContent.includes('fract'));
+            mouse(row, 'mousemove');
+            const at = row.querySelector('.at').textContent, tip = id('tip').textContent;
+            row.click();
+            const lines = new Set([...pane(2).querySelectorAll('.sel, .sel-near')].map(x => x.closest('.sl').querySelector('.lno').textContent));
+            return [at, `${pane(2).querySelector('.pane-role b').textContent}:${[...lines]}`, tip, marked(0).join('')];
+        })()",
+    );
+    assert!(line[0] == line[1] && text(&line[0]).contains("scene.glsl:"), "{line}");
+    assert!(text(&line[2]).contains("literals") && text(&line[3]).contains("fract"), "{line}");
+    // and what comes from no line, in the page
+    let rest = tab.eval("document.querySelector('#lines-rest .cost:not(.sum)').click(), [marked(0).length > 0, marked(2)]");
+    assert_eq!(rest, json!([true, []]));
+    // with one pane, the file takes the page's place
+    assert_eq!(tab.eval("key('1'), id('lines').children[0].click(), !!pane(0).querySelector('.sl .sel, .sl .sel-near')"), json!(true));
+    tab.eval("pane(0).querySelector('.doc').value = 'page', pane(0).querySelector('.doc').onchange(), key('3'), key('Escape')");
+
     // the keys: one pane, the heat in it
     assert_eq!(tab.eval("key('1'), key('h'), [panes(), pane(0).querySelector('[data-name=colour] .on').textContent]"), json!([1, "Heat"]));
     assert_eq!(tab.eval("key('3'), panes()"), json!(3));
@@ -116,10 +154,13 @@ fn a_ppmd_report() {
     let mut report = Report::new("ppmd", &page, &[]);
     report.packer = Packer::Ppmd;
     let order = crate::ppmd::best_order(page.as_bytes());
-    layers::trace_layers(&mut report, &crate::heat::trace(page.as_bytes(), &crate::ppmd::encode(page.as_bytes(), order, |_| true)));
+    let data = crate::ppmd::encode(page.as_bytes(), order, |_| true);
+    report.packed_bytes = data.len();
+    layers::trace_layers(&mut report, &crate::heat::trace(page.as_bytes(), &data));
     let Some(mut tab) = Tab::open(&report.to_html()) else { return };
     tab.eval(TOOLS);
     assert_eq!(tab.eval("bare(pane(0).querySelector('.code').textContent) === bare(data.page)"), json!(true));
+    check_lines(&mut tab);
     // per context length, all the page's bytes
     let bytes = tab
         .eval("[...document.querySelectorAll('.ctx tr')].slice(1).reduce((n, r) => n + +r.children[2].textContent.replace(/\\D/g, ''), 0)");

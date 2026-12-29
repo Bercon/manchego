@@ -3,14 +3,13 @@
 //!
 //! - `heat.md`: totals, the cost per region and per source file, the costliest source lines
 //!   and names.
-//! - `lines.tsv`: every line of every source file with the stream bytes it costs.
+//! - `lines.tsv`: every line of every source file with the packed bytes it costs.
 //! - `names.tsv`: the page's tokens grouped by text and original name: uses, cost, the share
 //!   Brotli codes as literals, or PPMd didn't guess, and the source lines.
 //!
-//! The costs are those of the viewer: the heat layer's bits per page byte; a source token gets
-//! the bits of the page bytes linked to it (shared evenly when a link covers several tokens), a
-//! line the bits of the tokens starting on it.
+//! The costs are the heat layer's bits per page byte, by token; the lines' are the viewer's (lines.rs).
 
+use super::lines::{Cost, LineCosts, heat, known};
 use super::{Kind, LayerData, Packer, Report};
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -19,13 +18,10 @@ const TOP: usize = 50;
 
 /// (file name, contents) for data/; nothing without a heat layer.
 pub fn files(r: &Report) -> Vec<(String, String)> {
-    let Some(heat) = r.layers.iter().find_map(|l| match (&l.id[..], &l.data) {
-        ("heat", LayerData::Bytes { values, .. }) => Some(&values[..]),
-        _ => None,
-    }) else {
+    let (Some(heat), Some(lines)) = (heat(r), LineCosts::new(r)) else {
         return Vec::new();
     };
-    let costs = Costs::new(r, heat);
+    let costs = Costs::new(r, heat, lines);
     let names = costs.names();
     vec![("heat.md".into(), heat_md(&costs, &names)), ("lines.tsv".into(), lines_tsv(&costs)), ("names.tsv".into(), names_tsv(r, &names))]
 }
@@ -35,26 +31,9 @@ struct Costs<'a> {
     r: &'a Report,
     /// bits per page byte
     heat: &'a [f32],
-    /// per file
-    docs: Vec<DocCost>,
+    lines: LineCosts,
     /// page token start -> (file, its byte, exact): the first link
     source: HashMap<usize, (usize, usize, bool)>,
-    /// the page bytes linked to some file
-    linked: Vec<bool>,
-}
-
-struct DocCost {
-    /// where each line starts
-    starts: Vec<usize>,
-    /// the stream bytes of each line's tokens, by line number (from 1)
-    lines: Vec<f64>,
-}
-
-impl DocCost {
-    /// The number of the line a byte is on.
-    fn line_of(&self, b: usize) -> usize {
-        self.starts.partition_point(|&s| s <= b)
-    }
 }
 
 /// The page's tokens of one text and original name.
@@ -89,39 +68,15 @@ impl Name<'_> {
 }
 
 impl<'a> Costs<'a> {
-    fn new(r: &'a Report, heat: &'a [f32]) -> Costs<'a> {
-        let mut costs = Costs { r, heat, docs: Vec::new(), source: HashMap::new(), linked: vec![false; r.page.len()] };
-        let mut token_bits: Vec<Vec<f64>> = r.docs.iter().map(|d| vec![0.0; d.tokens.len()]).collect();
+    fn new(r: &'a Report, heat: &'a [f32], lines: LineCosts) -> Costs<'a> {
+        let mut source = HashMap::new();
         for l in &r.links {
-            let d = &r.docs[l.doc];
-            let lo = d.tokens.partition_point(|t| t.1 <= l.at.0);
-            let toks: Vec<usize> = (lo..d.tokens.len())
-                .take_while(|&t| d.tokens[t].0 < l.at.1)
-                .filter(|&t| !matches!(d.tokens[t].2, Kind::Ws | Kind::Comment))
-                .collect();
-            if !toks.is_empty() {
-                let share = costs.bits(l.page.0, l.page.1) / toks.len() as f64;
-                for t in toks {
-                    token_bits[l.doc][t] += share;
-                }
-            }
-            costs.linked[l.page.0..l.page.1.min(r.page.len())].fill(true);
-            let e = costs.source.entry(l.page.0).or_insert((l.doc, l.at.0, l.exact));
+            let e = source.entry(l.page.0).or_insert((l.doc, l.at.0, l.exact));
             if l.exact && !e.2 {
                 *e = (l.doc, l.at.0, true);
             }
         }
-        for (d, bits) in r.docs.iter().zip(&token_bits) {
-            let mut starts = vec![0];
-            starts.extend(d.text.bytes().enumerate().filter(|&(_, c)| c == b'\n').map(|(i, _)| i + 1));
-            let mut cost = DocCost { lines: vec![0.0; starts.len() + 1], starts };
-            for (&(s, _, _), bits) in d.tokens.iter().zip(bits) {
-                let line = cost.line_of(s);
-                cost.lines[line] += bits / 8.0;
-            }
-            costs.docs.push(cost);
-        }
-        costs
+        Costs { r, heat, lines, source }
     }
 
     /// The bits of the page bytes from `s` to `e`.
@@ -129,31 +84,14 @@ impl<'a> Costs<'a> {
         self.heat.get(s..e.min(self.heat.len())).unwrap_or(&[]).iter().filter(|v| v.is_finite()).map(|&v| v as f64).sum()
     }
 
-    /// Every line of every file: (its cost, the file, its number).
-    fn lines(&self) -> impl Iterator<Item = (f64, usize, usize)> {
-        self.docs.iter().enumerate().flat_map(|(n, c)| c.lines.iter().enumerate().skip(1).map(move |(line, &cost)| (cost, n, line)))
-    }
-
-    fn line_text(&self, n: usize, line: usize) -> &str {
-        let (text, starts) = (&self.r.docs[n].text, &self.docs[n].starts);
-        let e = starts.get(line).map_or(text.len(), |&e| e - 1);
-        text[starts[line - 1]..e].trim_end_matches('\r')
-    }
-
     /// The page's tokens grouped by text and original name, costliest first.
     fn names(&self) -> Vec<Name<'a>> {
         let r = self.r;
-        // what the packer has from before: Brotli's copies and dictionary words, PPMd's right guesses
-        let mut known = vec![false; r.page.len()];
-        for id in [if r.packer == Packer::Ppmd { "guessed" } else { "copies" }, "dict"] {
-            for (s, e, _) in spans(r, id) {
-                known[s.min(r.page.len())..e.min(r.page.len())].fill(true);
-            }
-        }
+        let known = known(r);
         // (the first name at a place counts)
         let mut originals: HashMap<usize, String> = HashMap::new();
-        for (s, _, original) in spans(r, "names") {
-            originals.entry(s).or_insert(original);
+        for s in r.layers.iter().filter_map(|l| if let LayerData::Names(spans) = &l.data { Some(spans) } else { None }).flatten() {
+            originals.entry(s.start).or_insert_with(|| s.original.clone());
         }
         let mut groups: Vec<Name> = Vec::new();
         let mut index: HashMap<(&str, &str), usize> = HashMap::new();
@@ -179,7 +117,7 @@ impl<'a> Costs<'a> {
             g.bytes += t.end - t.start;
             g.literal += known[t.start..t.end].iter().filter(|&&b| !b).count();
             if let Some(&(d, at, _)) = self.source.get(&t.start) {
-                let place = format!("{}:{}", r.docs[d].label, self.docs[d].line_of(at));
+                let place = format!("{}:{}", r.docs[d].label, self.lines.line_of(d, at));
                 if !g.sources.contains(&place) {
                     g.sources.push(place);
                 }
@@ -190,15 +128,6 @@ impl<'a> Costs<'a> {
     }
 }
 
-/// A layer's spans: start, end, and the label or original name.
-fn spans(r: &Report, id: &str) -> Vec<(usize, usize, String)> {
-    r.layers.iter().find(|l| l.id == id).map_or_else(Vec::new, |l| match &l.data {
-        LayerData::Spans { spans, .. } => spans.iter().map(|s| (s.start, s.end, s.label.clone())).collect(),
-        LayerData::Names(spans) => spans.iter().map(|s| (s.start, s.end, s.original.clone())).collect(),
-        LayerData::Bytes { .. } | LayerData::Contexts(_) => Vec::new(),
-    })
-}
-
 /// What a name's literal bytes are called, and what they are.
 fn literal_share(packer: Packer) -> (&'static str, &'static str) {
     match packer {
@@ -207,10 +136,21 @@ fn literal_share(packer: Packer) -> (&'static str, &'static str) {
     }
 }
 
+/// What the bytes are called that the packer didn't have from before, and those it had (known).
+fn new_and_known(packer: Packer) -> [&'static str; 2] {
+    match packer {
+        Packer::Ppmd => ["missed", "guessed"],
+        Packer::Brotli => ["literals", "copied"],
+    }
+}
+
 fn lines_tsv(costs: &Costs) -> String {
-    let mut tsv = String::from("file\tline\tbytes\ttext\n");
-    for (cost, n, line) in costs.lines() {
-        writeln!(tsv, "{}\t{line}\t{cost:.2}\t{}", costs.r.docs[n].label, cell(costs.line_text(n, line))).unwrap();
+    let [new, known] = new_and_known(costs.r.packer);
+    let mut tsv = format!("file\tline\tbytes\t{new}\t{known}\tpage_bytes\ttext\n");
+    for (n, line, c) in costs.lines.all() {
+        let [all, new, known] = c.split();
+        let text = cell(costs.lines.text(costs.r, n, line));
+        writeln!(tsv, "{}\t{line}\t{all:.2}\t{new:.2}\t{known:.2}\t{}\t{text}", costs.r.docs[n].label, c.bytes).unwrap();
     }
     tsv
 }
@@ -238,6 +178,7 @@ fn names_tsv(r: &Report, names: &[Name]) -> String {
 fn heat_md(costs: &Costs, names: &[Name]) -> String {
     let r = costs.r;
     let (share, share_of) = literal_share(r.packer);
+    let [new, known] = new_and_known(r.packer);
     let total = costs.bits(0, r.page.len()) / 8.0;
     let mut md = format!("# {}: where the bytes go\n\n", r.title);
     md.push_str(match r.packer {
@@ -253,9 +194,11 @@ fn heat_md(costs: &Costs, names: &[Name]) -> String {
     write!(
         md,
         "\
-         A source line costs what the page bytes linked to its tokens cost; the links come from matching \
-         the page's tokens to the files' (approximate where marked). Files here:\n\n\
-         - `lines.tsv`: file, line, bytes, text: every line of every source file.\n\
+         A source line costs what the page's tokens that link to it cost; the links come from matching \
+         the page's tokens to the files' (some are approximate). Each token counts once, on one line or on none; \
+         a value from parameters.yaml counts where the code uses it. Files here:\n\n\
+         - `lines.tsv`: file, line, bytes, {new} and {known} (their two parts), page_bytes (before packing), text: \
+         every line of every source file.\n\
          - `names.tsv`: the page's tokens grouped by text and original name, costliest first: text, original, \
          kind, count, bytes (stream bytes in all), avg_bits (per use), {share}_pct ({share_of}), sources (file:line).\n\
          - `debug.html`: the page before minification; `ref_debug.html`: the shaders only parsed and printed.\n\n"
@@ -294,20 +237,49 @@ fn heat_md(costs: &Costs, names: &[Name]) -> String {
         writeln!(md, "| {} | {n} | {:.0} | {:.2} |", g.label, b / 8.0, b / n.max(1) as f64).unwrap();
     }
 
-    md.push_str("\n## By source file\n\n| file | role | stream bytes | lines |\n|---|---|---:|---:|\n");
-    let mut by_file: Vec<(f64, usize)> = costs.docs.iter().enumerate().map(|(n, c)| (c.lines.iter().sum(), n)).collect();
-    by_file.sort_by(|a, b| b.0.total_cmp(&a.0));
-    for &(cost, n) in &by_file {
-        writeln!(md, "| {} | {} | {cost:.0} | {} |", r.docs[n].label, r.docs[n].role, costs.docs[n].starts.len()).unwrap();
+    let known_as = match r.packer {
+        Packer::Brotli => "literals: in bytes Brotli spells out; copied: in copies of earlier bytes and dictionary words",
+        Packer::Ppmd => "missed: in bytes that weren't PPMd's likeliest guess; guessed: in those that were",
+    };
+    let row = |c: &Cost| {
+        let [all, new, known] = c.split();
+        format!("{all:.1} | {new:.1} | {known:.1} | {}", c.bytes)
+    };
+    write!(
+        md,
+        "\n## By source file\n\nThe stream bytes in two parts ({known_as}). All of the packed page is here.\n\n\
+         | file | role | lines | stream bytes | {new} | {known} | page bytes |\n|---|---|---:|---:|---:|---:|---:|\n"
+    )
+    .unwrap();
+    let sum = |costs: &[Cost]| {
+        costs.iter().fold(Cost::default(), |mut a, &c| {
+            a.add(c);
+            a
+        })
+    };
+    let mut by_file: Vec<(Cost, usize)> = costs.lines.docs.iter().enumerate().map(|(n, d)| (sum(d), n)).collect();
+    by_file.sort_by(|a, b| b.0.bits.total_cmp(&a.0.bits));
+    for (c, n) in &by_file {
+        writeln!(md, "| {} | {} | {} | {} |", r.docs[*n].label, r.docs[*n].role, costs.lines.docs[*n].len(), row(c)).unwrap();
     }
-    let unlinked: f64 = (0..r.page.len()).filter(|&b| !costs.linked[b]).map(|b| costs.bits(b, b + 1)).sum::<f64>() / 8.0;
-    writeln!(md, "\nPage bytes linked to no file (markup, whitespace, generated code): {unlinked:.0} B.").unwrap();
+    for (g, c) in r.regions.iter().zip(&costs.lines.rest).filter(|(_, c)| c.bytes > 0) {
+        writeln!(md, "| (no source line) | {}: whitespace, generated code, what didn't match | | {} |", g.label, row(c)).unwrap();
+    }
+    let what = match r.packer {
+        Packer::Brotli => "the stream's headers and codes",
+        Packer::Ppmd => "PPMd's parameters and end",
+    };
+    writeln!(md, "| (no page byte) | {what} | | {:.1} | | | |", r.packed_bytes as f64 - total).unwrap();
+    writeln!(md, "| **all** | the packed page, without the bootstrap | | {:.1} | | | {} |", r.packed_bytes as f64, r.page.len()).unwrap();
 
-    let mut lines: Vec<(f64, usize, usize)> = costs.lines().filter(|l| l.0 > 0.0).collect();
-    lines.sort_by(|a, b| b.0.total_cmp(&a.0));
-    writeln!(md, "\n## Costliest source lines (top {TOP})\n\n| file:line | bytes | text |\n|---|---:|---|").unwrap();
-    for &(cost, n, line) in lines.iter().take(TOP) {
-        writeln!(md, "| {}:{line} | {cost:.1} | `{}` |", r.docs[n].label, clip(costs.line_text(n, line).trim(), 100)).unwrap();
+    writeln!(
+        md,
+        "\n## Costliest source lines (top {TOP})\n\n| file:line | bytes | {new} | {known} | page bytes | text |\n|---|---:|---:|---:|---:|---|"
+    )
+    .unwrap();
+    for (n, line, c) in costs.lines.costliest().iter().take(TOP) {
+        let text = clip(costs.lines.text(r, *n, *line).trim(), 100);
+        writeln!(md, "| {}:{line} | {} | `{text}` |", r.docs[*n].label, row(c)).unwrap();
     }
 
     let punct: f64 = names.iter().filter(|g| g.kind == Kind::Punct).map(|g| g.bits).sum::<f64>() / 8.0;

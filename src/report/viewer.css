@@ -93,6 +93,21 @@ kbd { font: 11px var(--mono); border: 1px solid var(--line); border-bottom-width
 .region .bar { grid-column: 1 / -1; height: 3px; background: var(--panel2); border-radius: 2px; overflow: hidden; }
 .region .bar i { display: block; height: 100%; background: var(--accent); opacity: .7; }
 .region.depth1 { margin-left: 6px; } .region.depth2 { margin-left: 18px; } .region.depth3 { margin-left: 30px; }
+/* the costliest source lines, and what adds up with them to the packed page */
+#lines { max-height: 320px; overflow: auto; margin-right: -6px; padding-right: 6px; }
+.cost { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; padding: 4px 6px; margin: 0 -6px 0 0; border-radius: 6px; cursor: pointer; font: 12px var(--mono); font-variant-ligatures: none; }
+.cost:hover { background: var(--panel2); }
+.cost > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cost .at { color: var(--muted); }
+.cost .n { font-variant-numeric: tabular-nums; }
+.cost .src { grid-column: 1 / -1; }
+.cost .bar { grid-column: 1 / -1; display: flex; height: 3px; background: var(--panel2); border-radius: 2px; }
+.cost .bar i { background: var(--accent); opacity: .8; } .cost .bar i + i { opacity: .3; }
+#lines-rest { margin-top: 6px; padding-top: 4px; border-top: 1px dashed var(--line); }
+#lines-rest .cost { padding: 2px 6px; margin: 0; }
+#lines-rest .sum { cursor: default; } #lines-rest .sum:hover { background: none; }
+#lines-rest .all { font-weight: 600; } #lines-rest .all .at { color: inherit; }
+
 #notes { margin: 0; padding-left: 18px; color: var(--muted); }
 
 .main { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; overflow: hidden; }
@@ -263,7 +278,8 @@ body.dragging, body.dragging * { cursor: col-resize !important; user-select: non
   .check { margin: 8px 0; }
   .check input { width: 18px; height: 18px; }
   #find, #dict { font-size: 16px; padding: 7px 10px; }
-  .region, .file { padding: 7px 6px; }
+  .region, .file, .cost { padding: 7px 6px; }
+  #lines { max-height: 50vh; }
   .pane-bar { padding: 5px 8px; }
   .pane-bar select { max-width: 100%; }
   .code { padding: 10px 10px 40vh; font-size: 12px; }
