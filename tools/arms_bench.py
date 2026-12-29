@@ -175,7 +175,7 @@ def main():
     ap.add_argument("--steps", default="20k", help="a walk's steps (fresh), or the steps after the resume")
     ap.add_argument("--resume-dir", help="resumed builds: checkpoints in DIR/SEED/EXAMPLE/step_AT.json")
     ap.add_argument("--at", default="50k", help="with --resume-dir: the checkpoint's step")
-    ap.add_argument("--examples", default="4k", help="4k (the seven 4K intros), all, or a comma-separated list")
+    ap.add_argument("--examples", default="4k", help="4k (the seven 4K intros), all, or a comma-separated list of examples and other projects' folders (absolute paths)")
     ap.add_argument("--seed-offset", action="append", default=[], help="NAME=K: arm NAME builds on seed SEED+K (an A/A arm of the same code on other seeds)")
     ap.add_argument("--summary", action="store_true", help="only print the summary of OUT/results.csv")
     ap.add_argument("--jobs", type=int, default=1, help="builds at once (default 1; more make the wall times meaningless)")
@@ -201,8 +201,11 @@ def main():
     exe = executable(a.exe)
     examples = {"4k": EXAMPLES_4K, "all": EXAMPLES}.get(a.examples, a.examples.split(","))
     for e in examples:
+        # (an absolute path stands for itself)
         if not (ROOT / "examples" / e).is_dir():
             sys.exit(f"--examples: no example {e}")
+    if len({Path(e).name for e in examples}) != len(examples):
+        sys.exit("--examples: two folders of one name")
     common = shlex.split(a.common, posix=True)
     done = {(r["arm"], int(r["seed"]), r["example"]) for r in rows}
     results.open()
@@ -211,7 +214,8 @@ def main():
     exes = {n: Path(p) for n, p in (o.split("=", 1) for o in a.arm_exe)}
     todo = []
     for seed in (int(s) for s in a.seeds.split(",")):
-        for ex in examples:
+        for folder in examples:
+            ex = Path(folder).name
             base = ["--steps", a.steps]
             if a.resume_dir:
                 ck = Path(a.resume_dir) / str(seed) / ex / f"step_{count(a.at)}.json"
@@ -223,14 +227,14 @@ def main():
                 base += ["--resume", str(ck)]
             for arm, args in arms:
                 if (arm, seed, ex) not in done:
-                    todo.append((arm, args, seed, ex, base))
+                    todo.append((arm, args, seed, ex, folder, base))
 
     def one(task):
-        arm, args, seed, ex, base = task
+        arm, args, seed, ex, folder, base = task
         # an arm's own --steps (an equal-time arm) replaces the benchmark's
         own = base if "--steps" not in args else [x for i, x in enumerate(base) if x != "--steps" and (i == 0 or base[i - 1] != "--steps")]
         seeded = ["--seed", str(seed + offsets.get(arm, 0))] + own
-        size, wall, costs, steps, notes, cpu = build_arm(exes.get(arm, exe), ex, out / "runs" / arm / str(seed) / ex, seeded + common + args)
+        size, wall, costs, steps, notes, cpu = build_arm(exes.get(arm, exe), folder, out / "runs" / arm / str(seed) / ex, seeded + common + args)
         results.add({"arm": arm, "seed": seed, "example": ex, "size": size, "wall": f"{wall:.1f}",
                      "walk_costs": " ".join(costs), "walk_steps": " ".join(steps), "notes": notes, "cpu": f"{cpu:.1f}"})
         best = min(int(c) for c in costs) / 8
