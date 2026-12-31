@@ -739,6 +739,20 @@ Fresh builds, paired by seed, at 20k steps; chosen on seeds 0, 100 and 200, conf
 - Only fluid_dynamics_101 gains, −1.5 ±0.6 with eight on six confirming seeds. kornell_box, which gains most with Brotli, gets +0.2 ±0.3. The two of 2.6 KB got 5 and 6 bytes bigger with 16.
 - Not tried: seven unlike starts given the greedy polish that the first one gets.
 
+**WGSL locals that share a place, as the search likes (lost).** [Merged always](#what-was-left-on-the-list-29-december-2026), two locals of one type of which the first is dead made pages bigger. Now the search could give both one name, and the second then
+printed as `a=e;` instead of `var a=e;`. A walk through the function in its printed order turned down every state where the first was still in use. Feenikslintu has four such pairs, incendium one; the start shares none. Bytes a page on seeds 0 to 500:
+
+| | Page | Builds | Bytes a page | Smaller / same / bigger | Processor time |
+|---|---|---:|---:|---|---:|
+| ZIP | feenikslintu | 6 | +2.2 ±0.9 | 1 / 0 / 5 | 1.12× |
+| ZIP | incendium | 6 | +1.3 ±1.0 | 1 / 2 / 3 | 1.10× |
+| Brotli | feenikslintu | 6 | +5.2 ±1.8 | 0 / 0 / 6 | 1.00× |
+| Brotli | incendium | 6 | +0.5 ±5.6 | 4 / 0 / 2 | 1.05× |
+
+- By their count of `var `, incendium ends with a pair shared in all 6 ZIP builds and 5 of 6 with Brotli, feenikslintu in 5 of 6 as a ZIP and in none with Brotli. So a `var ` less is taken where it is cheaper, but it saves
+  next to nothing, and the walks seem to end elsewhere because of it. Why feenikslintu gets bigger with Brotli, where nothing is shared, wasn't looked into.
+- The seven WebGL pages can't change. None won on the choosing seeds, so nothing went on to confirming ones.
+
 ## Search algorithms
 
 Measured on the search at Brotli's cost (`search.cost: brotli`).
