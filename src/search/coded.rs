@@ -50,12 +50,14 @@ const POLISH_MOVES: (f64, f64) = (0.15, 0.15);
 /// The share of the walks' moves that are the best of a few renames by a guess (links::screened), where the
 /// search can change all the names.
 const SCREENED: f64 = 0.5;
+/// The same with PPMd's cost.
+const SCREENED_ZIP: f64 = 0.25;
 /// The share of them that rename a cluster of names (links::a_cluster).
 const CLUSTERS: f64 = 0.15;
 /// The share of the other moves that are drawn by what they cost at the start of the round (search::odds).
 const BY_ODDS: f64 = 0.5;
 /// The guess, in bits, above which the polish leaves a rename out.
-const HOPELESS: i32 = 32;
+const HOPELESS: f64 = 32.0;
 /// The windows of the page parsed again by a move that left the page as it was.
 const REFINE: usize = 10;
 
@@ -93,24 +95,33 @@ fn follow_cost(state: &mut SearchState, data: Vec<u8>, key: PageKey) -> usize {
     compress::cost_of_bits(bits as usize)
 }
 
+/// A move by what is known of the page the state was last costed as (CostFn::propose).
+pub fn propose(page: &PageCost, state: &mut SearchState, rand: &mut Rng) -> Option<MoveKind> {
+    if state.given && state.enabled(MoveKind::Clusters) && rand.f64() < CLUSTERS {
+        let spots = links::spots(page, state)?;
+        return links::a_cluster(state, &spots, rand).then_some(MoveKind::Clusters);
+    }
+    let share = if state.packed.is_some() { SCREENED_ZIP } else { SCREENED };
+    if !state.given || rand.f64() >= share * state.free_names() {
+        let odds = state.odds.clone().filter(|_| rand.f64() < BY_ODDS)?;
+        return odds.draw(state, rand);
+    }
+    let by = links::guess(page, state)?;
+    links::screened(state, by.as_ref(), rand)
+}
+
+/// Whether a move is a rename guessed to cost too much (CostFn::hopeless).
+pub fn hopeless(page: &PageCost, parent: &SearchState, child: &SearchState) -> bool {
+    (parent.names != child.names || parent.js_names != child.js_names)
+        && links::guess(page, parent).and_then(|by| by.guess((&parent.names, &parent.js_names), child)).is_some_and(|g| g > HOPELESS)
+}
+
 impl CostFn for CodedCost {
     fn propose(&self, state: &mut SearchState, rand: &mut Rng) -> Option<MoveKind> {
-        if state.given && state.enabled(MoveKind::Clusters) && rand.f64() < CLUSTERS {
-            let spots = links::spots(&self.page, state)?;
-            return links::a_cluster(state, &spots, rand).then_some(MoveKind::Clusters);
-        }
-        if !state.given || rand.f64() >= SCREENED * state.free_names() {
-            let odds = state.odds.clone().filter(|_| rand.f64() < BY_ODDS)?;
-            return odds.draw(state, rand);
-        }
-        let ties = links::ties(&self.page, state)?;
-        links::screened(state, &ties, rand)
+        propose(&self.page, state, rand)
     }
     fn hopeless(&self, parent: &SearchState, child: &SearchState) -> bool {
-        (parent.names != child.names || parent.js_names != child.js_names)
-            && links::ties(&self.page, parent)
-                .and_then(|t| t.guess((&parent.names, &parent.js_names), child))
-                .is_some_and(|g| g > HOPELESS * 16)
+        hopeless(&self.page, parent, child)
     }
     fn cost(&self, state: &mut SearchState) -> usize {
         let data = self.page.page(state);
@@ -267,9 +278,9 @@ pub fn search(start: SearchState, page: Arc<PageCost>, o: &Options, polish_only:
         found.checkpoints.push(checkpoint(&found, &state, &page, began));
     }
     if o.stats
-        && let (Some(coded), Some(spots)) = (&state.coded, links::spots(&page, &state))
+        && let (Some(costed), Some(spots)) = (links::Costed::of(&state), links::spots(&page, &state))
     {
-        let (copies, ends, renames) = links::at_names(coded, &spots);
+        let (copies, ends, renames) = links::at_names(&costed, &spots);
         eprintln!(
             "Copies: {copies} from the page; {ends} of their {} ends are at two words that differ, {renames} at a name to give",
             2 * copies
@@ -304,12 +315,13 @@ fn other_starts(start: &SearchState, page: &PageCost, o: &Options, effort: Effor
     })
 }
 
-/// The smallest page near `state`'s that gets a ZIP .cmd's short header (zip::cmd): 1 page in 256 has
-/// the CRC for it, so a move or a few are tried until some do. `state` itself if none does.
+/// The page near `state`'s with the smallest ZIP .cmd (zip::cmd): 1 page in 256 has the CRC for the
+/// short header, so a move or a few are tried until some do. `state` itself if its .cmd is as small as
+/// its cost says, or none is smaller.
 fn end_line(state: SearchState, cost: usize, page: &PageCost, o: &Options) -> (SearchState, usize) {
     const TRIES: u64 = 1 << 16;
-    let short = |s: &SearchState| crate::zip::cmd(&page.page(&mut s.clone())).is_ok_and(|c| c.1 == crate::zip::HEADER);
-    if short(&state) {
+    let size = crate::zip::cmd(&page.page(&mut state.clone())).map_or(usize::MAX, |c| c.0.len());
+    if crate::zip::fits_cost(size, cost) {
         return (state, cost);
     }
     let seeds: Vec<u64> = (0..TRIES).collect();
@@ -319,17 +331,18 @@ fn end_line(state: SearchState, cost: usize, page: &PageCost, o: &Options) -> (S
         for _ in 0..=i % 4 {
             s.mutate(&mut rand);
         }
-        crate::zip::ends_line(&page.page(&mut s)).then(|| (page.cost(&mut s), s))
+        let data = page.page(&mut s);
+        crate::zip::ends_line(&data).then(|| (page.cost(&mut s), s, data))
     });
-    let mut tried: Vec<(usize, SearchState)> = tried.into_iter().flatten().collect();
+    let mut tried: Vec<(usize, SearchState, Vec<u8>)> = tried.into_iter().flatten().collect();
     tried.sort_by_key(|t| t.0);
     let n = tried.len();
-    let found = tried.into_iter().find(|t| short(&t.1));
+    let found = crate::zip::smallest(tried.iter().map(|t| (t.0, &t.2[..])), size).map(|(i, _)| tried.swap_remove(i));
     crate::note!(
         "ZIP: {n} pages near the best end cmd's line, {}",
         found.as_ref().map_or("none fit".into(), |f| format!("the smallest {:+} bits", f.0 as isize - cost as isize))
     );
-    found.map_or((state, cost), |(c, s)| (s, c))
+    found.map_or((state, cost), |(c, s, _)| (s, c))
 }
 
 fn median(runs: &[Run]) -> usize {

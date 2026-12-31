@@ -515,7 +515,7 @@ It makes about a page in three a few bytes smaller, for about 6% more build time
 
 ### `search.early_stop`
 
-*brotli only*, and with [`output.server: zip`](#outputserver), whose PPMd coding of a candidate stops once it has passed the last change and is this many bits above the limit. Default `8`; `0` turns it off. A candidate's Brotli call stops after the first of its three parse passes when the cost it predicts is this many bits above what the walk would accept (in the polish, above the best so far). The prediction is the parent's cost plus the difference of the two pages' pass-1 estimates. A stopped candidate is rejected, as it almost always would be anyway, and the walk goes on to the next.
+*brotli only*, and with [`output.server: zip`](#outputserver), whose PPMd coding of a candidate stops once it has passed the last change and is this many bits above the limit, and isn't begun when [a guess](PPMD.md#the-guess) says it will be. Default `8`; `0` turns it off. A candidate's Brotli call stops after the first of its three parse passes when the cost it predicts is this many bits above what the walk would accept (in the polish, above the best so far). The prediction is the parent's cost plus the difference of the two pages' pass-1 estimates. A stopped candidate is rejected, as it almost always would be anyway, and the walk goes on to the next.
 
 It changes the result, slightly: a few accepted moves are lost, about 1 in 100 early in a build and under 1 in 1000 later. At `8` a build at Brotli's cost takes about 28% less time, and its pages are as small as without it. The polish and the mildest ascent stop candidates too. Command line: `--search.early_stop N`.
 

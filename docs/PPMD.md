@@ -34,6 +34,23 @@ same around its page. `search.cost`, `search.polish`, `search.mildest_ascent` an
 here, and the build warns when one is set. With `output.bootstrap: cmd_safe`, `brotli` is still read
 for the backup, which is a Brotli page.
 
+### The guess
+
+What a change costs can be told well without coding the page (`src/ppmd/guess.rs`). For the page the
+candidates are made from, each thread counts what followed every context of up to 3 bytes: how often each
+byte, and how many different ones. What a context's bytes cost by such counts doesn't depend on their order.
+So a change costs by the counts it takes away and adds, wherever in the page they are. Over random
+renames the correlation with PPMd's own size is 0.94 to 0.96, for 2 to 9 µs each where the coding takes
+several hundred. It is used three times:
+
+- **A candidate guessed to be past the limit isn't coded** (the limit of
+  [search.early_stop](SETTINGS.md#searchearly_stop)). That is a fifth to three fifths of them.
+- **A quarter of the steps are renames picked by it:** 32 are drawn and the one guessed best is costed. Fewer
+  where the author fixed names, by their share.
+- **The polish leaves out renames** guessed to cost over 32 bits.
+
+Another 15% of the steps rename together the names that stand at the same place in stretches alike in the page.
+
 ## In the report
 
 `<name>_report.html` shows PPMd's coding in place of Brotli's:

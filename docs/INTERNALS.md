@@ -79,7 +79,7 @@ A candidate costs the bits of its final coding (`search.cost: coded`, `src/searc
 - **Carried over.** Each state keeps its page's coding. A candidate's page differs from its parent's in a few places: the copies outside them stay, the edited stretches are parsed again by what each symbol costs in the parent, and the exact size of the new stream is the cost. That takes under a millisecond.
 - **Better codings on the way.** A move that leaves the page as it was parses a few random stretches again instead, so the coding improves while the page does.
 
-With `output.server: zip` the cost is the page's bits packed with [PPMd](PPMD.md), which has one coding of a page per order and so nothing to carry over. `src/ppmd/` counts them from the candidate's first change on.
+With `output.server: zip` the cost is the page's bits packed with [PPMd](PPMD.md), which has one coding of a page per order and so nothing to carry over. `src/ppmd/` counts them from the candidate's first change on, and not at all for a candidate [guessed](PPMD.md#the-guess) to be too big.
 
 #### The search, step by step
 
@@ -99,8 +99,8 @@ A seed and a number of walks give the same page on any number of threads.
 #### The walks' moves
 
 - **Orders.** A move in an order (the declarations, the statements of a run, the module names' ranking, the fields, a script reorder group) makes two places trade, or half the time moves one to the other's place and shifts the ones between. Some of the moves are drawn from the polish's.
-- **Renames the page asks for** (`search::links`). The coding says where each copy ends, and often it ends at two names that differ. Half the steps draw 32 renames, guess from the parent's coding what each costs (its literals, the copies it breaks and joins), and cost the one guessed best. Another 15% rename names that are copied from each other together. The ZIP's walks have no such guess yet.
-- **Moves by what they cost** (`search::odds`). Each round of walks starts with every change that is no rename (orders, operands, choices, commas, locals given way: up to a few thousand) costed on each state the round starts from. Half of the steps that aren't such renames draw from these, a move that costs 8 bits more a third as often. What a move costs changes little over a round. The ZIP's walks don't do this.
+- **Renames the page asks for** (`search::links`). The coding says where each copy ends, and often it ends at two names that differ. Half the steps draw 32 renames, guess from the parent's coding what each costs (its literals, the copies it breaks and joins), and cost the one guessed best. Another 15% rename names that are copied from each other together. The ZIP's walks do the same with a guess of their own ([PPMD.md](PPMD.md#the-guess)), for a quarter of the steps, and stretches alike in the page in place of copies.
+- **Moves by what they cost** (`search::odds`). Each round of walks starts with every change that is no rename (orders, operands, choices, commas, locals given way: up to a few thousand) costed on each state the round starts from. Half of the steps that aren't such renames draw from these, a move that costs 8 bits more a third as often. What a move costs changes little over a round. The ZIP's walks don't: it makes their WebGPU pages bigger.
 - **A local or its value** (`search::inlines`). Each use of a shader local used twice or more prints its name or its value, where the two are the same to the bit. The declaration goes when no use prints the name.
 
 #### The search at Brotli's cost
@@ -240,7 +240,7 @@ The data is written compactly: tokens as lengths (they cover the text in order),
 | `src/spare.rs` | the spaces and zeros put into the found page |
 | `src/ending.rs` | the found page's end as a word of the dictionary |
 | `vendor/brotli` | rust-brotli 9.1.5 with more encoder parameters, and faster for the same streams (`vendor/brotli/MANCHEGO.md`) |
-| `src/ppmd/` | PPMd variant I, the compressor of `output.server: zip`: the model (`model`), a page's size at an order or its stream (`coder`), the size of a variant of a page from its first change on (`packer`), and how each byte was coded, for the report (`trace`) |
+| `src/ppmd/` | PPMd variant I, the compressor of `output.server: zip`: the model (`model`), a page's size at an order or its stream (`coder`), the size of a variant of a page from its first change on (`packer`), a guess of it from counts alone (`guess`), and how each byte was coded, for the report (`trace`) |
 | `src/zip.rs` | the ZIP `.cmd`: its two headers, the CRC, and the cost of a page in one |
 | `src/heat.rs` | the bits the written stream spends on each byte of the page, read from the stream |
 | `src/plot.rs` | `data/search.svg` |

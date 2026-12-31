@@ -39,6 +39,7 @@ mod ways;
 mod whole;
 
 pub use codes::Care;
+pub(crate) use follow::shared;
 pub use follow::{Coded, Follower};
 pub use meter::Meter;
 pub use read::read;

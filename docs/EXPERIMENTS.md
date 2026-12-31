@@ -637,6 +637,36 @@ next to each other in the shaders and the script, each by a chain, else the orde
 - **At 100k steps** it is −0.5 ±1.1 over all 42, and −1.0 ±1.1 against 103k steps, which take the same time. A gain of up to about 2.5 bytes a page isn't ruled out.
 - **Not tried:** other shares than a fifth, names or declarations alone, the names to take picked by the guess, statements and choices taken too, 200k steps and more.
 
+### The guess for PPMd (31 December 2026)
+
+The ZIP's walks costed every candidate and drew their renames blindly. Now a guess from the page's counts ([PPMD.md](PPMD.md#the-guess)) picks renames
+and leaves out candidates that are too big. Fresh builds of the nine examples, paired by seed: bytes a page with the standard error, smaller / same / bigger, and the processor time.
+
+| | Seeds | Builds | Bytes a page | S / s / b | Processor time |
+|---|---|---:|---:|---|---:|
+| **The guess, 20k steps** | confirming (1000, 1100, 1200) | 27 | **−6.8 ±1.6** | 20 / 3 / 4 | 0.81× |
+| 30k steps without it | confirming | 27 | −2.7 ±1.2 | 16 / 3 / 8 | 1.41× |
+| The guess, 30k steps, by the search's cost | confirming | 27 | −10.0 ±1.7 | | 1.13× |
+| The guess, 20k steps | choosing (0, 100, 200) | 27 | −8.1 ±1.9 | 17 / 5 / 5 | 0.81× |
+| 30k steps without it | choosing | 27 | −4.5 ±1.2 | 19 / 7 / 1 | 1.41× |
+| The guess, 100k steps, against 100k without | 1000, 1100 | 18 | −5.1 ±1.2 | 13 / 3 / 2 | 0.80× |
+
+- **By page,** over the confirming seeds: newton_protocol −19, highway_4k −14, virgo_1302 −11, knits_n_sips −11, feenikslintu −5, core_critical −3, and
+  incendium, kornell_box and fluid_dynamics_101 within 1 byte or so.
+- **It tells far more than Brotli's guess does:** correlation with the cost 0.94–0.97 on random renames, where that one's is 0.72–0.80. Contexts of up to 4 bytes instead of 3
+  are a little better (0.95–0.97), no better in builds and slower.
+- **Leaving out by it** is where the time comes from: 18–63% of random moves are guessed past the limit, and up to 5% of those a walk would take are among them. On the two
+  WebGPU pages −1.3 ±5.9 with it and −4.3 ±5.0 without at 1.3 times the time.
+- **A quarter of the steps as picked renames, not half as with Brotli:** level over all pages by the search's cost (−8.2 and −7.4), but on the two WebGPU pages −9.7 ±6.1 against −1.3 ±5.9, and faster.
+- **Moves by their odds** (`search::odds`), as Brotli's walks draw them, lost: on the WebGPU pages +9.0 ±2.7 with them, −1.3 ±5.9 without (6 builds each). **Clusters** stay: without them 5 bytes more there with the odds, 3 without.
+- **The best of 3 or 4 moves of any kind, by the guess of their printed pages:** on seed 0 −2.6 ±7.0 and −3.2 ±6.4 at 1.39× and 1.74×, where the same without was −6.7 ±5.0 at 1.11×.
+- The shares were chosen mostly on the two WebGPU pages at 20k steps. Not tried: 100 draws on all pages, other limits in the polish, and searches of 900k steps and more.
+- **Found on the way and fixed:** in 3 of about 400 builds, with and without the guess, the file was about 250 bytes bigger than the search's cost (core_critical each time). The best PPMd orders' files
+  had a line break pair or an ending that the short header can't take, and `zip::cmd` then took any order that fits: order 3 in the one looked at. Now it takes the smallest file over both headers, and the
+  search looks for another page near it when its own file is bigger than its cost. The build of seed 1200 at 30k steps went from 3767 to 3536 bytes. On seed 1000 at 5k steps three of the nine pages are 1 byte
+  smaller and none bigger, as the last pages are now compared by their files. The row of 30k steps with the guess is from before, so its bytes are the search's.
+
+
 ## Search algorithms
 
 Measured on the search at Brotli's cost (`search.cost: brotli`).

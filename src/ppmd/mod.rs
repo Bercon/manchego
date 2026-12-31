@@ -12,13 +12,16 @@
 //!   model   the model
 //!   coder   what takes its intervals: a size, or the stream
 //!   packer  the sizes of a page's variants, each from where it first differs on
+//!   guess   about what a change to a page costs, from what it counts alone
 //!   trace   how each byte was coded, for the report
 
 mod coder;
+mod guess;
 mod model;
 mod packer;
 mod trace;
 
+pub use guess::{guess, guess_page};
 pub use packer::{Packed, Packer};
 pub use trace::{Step, trace};
 

@@ -62,13 +62,32 @@ fn any(page: &[u8], order: usize) -> Vec<u8> {
     file
 }
 
-/// The `.cmd` for the page, the smallest over the orders, and how many of its bytes are the header.
+/// The `.cmd` for the page, the smallest over the orders and both headers, and how many of its bytes
+/// are the header. The orders that fit the short header may all pack the page badly.
 pub fn cmd(page: &[u8]) -> Result<(Vec<u8>, usize)> {
-    let least = |files: Vec<Vec<u8>>| files.into_iter().min_by_key(|f| f.len());
-    if let Some(f) = least(ppmd::ORDERS.filter_map(|o| short(page, o)).collect()) {
-        return Ok((f, HEADER));
+    let shorts = ppmd::ORDERS.filter_map(|o| short(page, o)).map(|f| (f, HEADER));
+    let anys = ppmd::ORDERS.map(|o| (any(page, o), HEADER_ANY));
+    // (the short header's on a tie)
+    shorts.chain(anys).min_by_key(|(f, _)| f.len()).ok_or_else(|| "zip: no order".into())
+}
+
+/// The page with the smallest `.cmd`, if that is under `size` bytes: its index and the `.cmd`'s size.
+/// `pages` are with their costs, the cheapest first: past a cost of the smallest size so far, the
+/// rest is left out.
+pub fn smallest<'a>(pages: impl IntoIterator<Item = (usize, &'a [u8])>, mut size: usize) -> Option<(usize, usize)> {
+    let mut found = None;
+    for (i, (cost, page)) in pages.into_iter().enumerate() {
+        if cost.div_ceil(8) >= size {
+            break;
+        }
+        if let Ok((file, _)) = cmd(page)
+            && file.len() < size
+        {
+            size = file.len();
+            found = Some((i, size));
+        }
     }
-    Ok((least(ppmd::ORDERS.map(|o| any(page, o)).collect()).ok_or("zip: no order")?, HEADER_ANY))
+    found
 }
 
 /// The cost of a page in bits at its best order, its `.cmd`'s with the short header.
@@ -79,6 +98,12 @@ pub fn bits_cost(page: &[u8]) -> usize {
 /// The cost of a page of this many bits (ppmd::Packed).
 pub fn cost_of_bits(bits: f64) -> usize {
     (bits + FIXED) as usize
+}
+
+/// Whether a `.cmd` of `size` bytes is what a page of this cost gets: with the short header, at a good
+/// order.
+pub fn fits_cost(size: usize, cost: usize) -> bool {
+    size <= cost / 8 + 3
 }
 
 /// The bits of a cost besides the page's own.
@@ -118,5 +143,34 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// When none of the good orders fits the short header, a poor one that does isn't taken for it.
+    #[test]
+    fn a_poor_order_does_not_win() {
+        let mut rand = crate::rng::Rng::new(1);
+        let words: Vec<[u8; 12]> = (0..200).map(|_| std::array::from_fn(|_| b'0' + rand.below(42) as u8)).collect();
+        let page: Vec<u8> = (0..1200).flat_map(|_| words[rand.below(200)]).collect();
+        let pages = (0u32..100_000).map(|n| [&page[..], n.to_string().as_bytes()].concat()).filter(|p| ends_line(p));
+        let poor = |p: &Vec<u8>| {
+            let least = ppmd::ORDERS.filter_map(|o| short(p, o)).map(|f| f.len()).min();
+            least.is_some_and(|n| !fits_cost(n, bits_cost(p) + 8 * (HEADER_ANY - HEADER)))
+        };
+        let page = pages.into_iter().find(poor).expect("a page that only a poor order fits");
+        let (file, header) = cmd(&page).unwrap();
+        assert_eq!(header, HEADER_ANY);
+        assert!(fits_cost(file.len() - (HEADER_ANY - HEADER), bits_cost(&page)));
+    }
+
+    /// The smallest file of pages near each other in cost, and none if all are bigger.
+    #[test]
+    fn the_smallest_file() {
+        let mut pages: Vec<(usize, Vec<u8>)> = test_pages().into_iter().map(|p| (bits_cost(&p), p)).collect();
+        pages.sort();
+        let sizes: Vec<usize> = pages.iter().map(|p| cmd(&p.1).unwrap().0.len()).collect();
+        let least = *sizes.iter().min().unwrap();
+        let (i, size) = smallest(pages.iter().map(|p| (p.0, &p.1[..])), usize::MAX).unwrap();
+        assert_eq!((sizes[i], size), (least, least));
+        assert_eq!(smallest(pages.iter().map(|p| (p.0, &p.1[..])), least), None);
     }
 }

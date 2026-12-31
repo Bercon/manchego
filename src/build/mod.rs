@@ -216,7 +216,7 @@ pub fn build(project: &Project, o: &Options) -> Result<Output> {
     finish_build(project, o, Prepared { src, sources, program, rename, clone_names, state, aliases: None }, Some(searched))
 }
 
-/// Without a search: a page near the state's that gets a ZIP .cmd's short header, as
+/// Without a search: a page near the state's with a smaller ZIP .cmd, by its short header, as
 /// search::coded's end_line finds for a searched one: 1 page in 256 has the CRC for it, so a few
 /// random moves are tried until some do, and the smallest is taken if it is smaller.
 fn end_line(p: &mut Prepared, o: &Options) -> Result<()> {
@@ -229,8 +229,8 @@ fn end_line(p: &mut Prepared, o: &Options) -> Result<()> {
         Ok((compress::page_bytes(&page), aliases))
     };
     let (page, aliases) = page_of(&p.state, None)?;
-    let (file, header) = crate::zip::cmd(&page)?;
-    if header == crate::zip::HEADER {
+    let size = crate::zip::cmd(&page)?.0.len();
+    if crate::zip::fits_cost(size, crate::zip::bits_cost(&page)) {
         return Ok(());
     }
     let seeds: Vec<u64> = (0..TRIES).collect();
@@ -246,12 +246,9 @@ fn end_line(p: &mut Prepared, o: &Options) -> Result<()> {
     });
     let mut tried: Vec<_> = tried.into_iter().flatten().collect();
     tried.sort_by_key(|t| t.0);
-    let short = tried.into_iter().find_map(|(_, s, page)| {
-        crate::zip::cmd(&page).ok().filter(|c| c.1 == crate::zip::HEADER && c.0.len() < file.len()).map(|c| (s, c.0.len()))
-    });
-    if let Some((state, size)) = short {
-        crate::note!("ZIP: a page with the short header, {size} bytes instead of {}", file.len());
-        (p.state, p.aliases) = (state, Some(aliases));
+    if let Some((i, less)) = crate::zip::smallest(tried.iter().map(|t| (t.0, &t.2[..])), size) {
+        crate::note!("ZIP: a page near it takes {less} bytes instead of {size}");
+        (p.state, p.aliases) = (tried.swap_remove(i).1, Some(aliases));
     }
     Ok(())
 }

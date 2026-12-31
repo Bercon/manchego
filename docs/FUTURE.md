@@ -28,5 +28,6 @@ it](EXPERIMENTS.md#twenty-experiments-on-the-coded-pages-december-2026) say abou
 
 ## What is left
 
-- **The guess for PPMd,** and the new moves in the ZIP's walks. They share the freer names: in short searches 23 bytes a
-  page smaller, but feenikslintu and incendium 10–32 bigger.
+- **The ZIP's WebGPU pages.** In short searches the freer names made feenikslintu and incendium 10–32 bytes bigger, and
+  [the guess for PPMd](EXPERIMENTS.md#the-guess-for-ppmd-31-december-2026), which helps the WebGL intros most, leaves incendium where it was.
+- **Orders of statements and declarations picked by PPMd's guess** without printing the page. Picked by the printed page they cost more than they gave.

@@ -4,13 +4,15 @@
 //! rename costs next to nothing to find.
 
 use crate::js::js_short_names;
-use crate::recode::Coded;
+use crate::ppmd::{self, Packed};
+use crate::recode::{Coded, Copy};
 use crate::rng::Rng;
 use crate::search::PageCost;
 use crate::search::names::AS_WRITTEN;
 use crate::search::state::{MoveKind, SearchState};
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
 /// Whose name it is: a hole of the shaders, or a variable of the script.
@@ -137,18 +139,56 @@ impl SearchState {
 }
 
 std::thread_local! {
-    /// the last spots this thread found, and the coding of their page: a walk's next candidate is often made
-    /// from the same one
-    static LAST: RefCell<Option<(Arc<Coded>, Arc<Spots>)>> = const { RefCell::new(None) };
+    /// the last spots this thread found, and their page: a walk's next candidate is often made from the same one
+    static LAST: RefCell<Option<(Costed, Arc<Spots>)>> = const { RefCell::new(None) };
+}
+
+/// The page a state was last costed as, with what its cost knows of it.
+#[derive(Clone)]
+pub enum Costed {
+    Coded(Arc<Coded>),
+    Packed(Arc<Packed>),
+}
+
+impl Costed {
+    pub fn of(state: &SearchState) -> Option<Costed> {
+        let coded = state.coded.clone().map(Costed::Coded);
+        coded.or_else(|| state.packed.clone().map(Costed::Packed))
+    }
+
+    fn data(&self) -> &[u8] {
+        match self {
+            Costed::Coded(c) => &c.data,
+            Costed::Packed(p) => p.data(),
+        }
+    }
+
+    /// Its coding's copies, or for PPMd what is alike in it.
+    fn copies(&self) -> &[Copy] {
+        match self {
+            Costed::Coded(c) => &c.coding.copies,
+            Costed::Packed(p) => p.copies(),
+        }
+    }
+
+    /// Whether it is the same one, not only an equal one.
+    fn is(&self, state: &SearchState) -> bool {
+        match (self, &state.coded, &state.packed) {
+            (Costed::Coded(c), Some(now), _) => Arc::ptr_eq(c, now),
+            (Costed::Packed(p), None, Some(now)) => Arc::ptr_eq(p, now),
+            _ => false,
+        }
+    }
 }
 
 /// The spots of the page the state was last costed as.
 pub fn spots(cost: &PageCost, state: &SearchState) -> Option<Arc<Spots>> {
-    let coded = state.coded.as_ref()?;
     LAST.with_borrow_mut(|last| {
-        // (the coding kept here is no other's)
-        if last.as_ref().is_none_or(|l| !Arc::ptr_eq(&l.0, coded)) {
-            *last = Some((coded.clone(), Arc::new(Spots::new(cost, state, &coded.data)?)));
+        // (the page kept here is no other's)
+        if last.as_ref().is_none_or(|l| !l.0.is(state)) {
+            let page = Costed::of(state)?;
+            let spots = Arc::new(Spots::new(cost, state, page.data())?);
+            *last = Some((page, spots));
         }
         last.as_ref().map(|l| l.1.clone())
     })
@@ -175,9 +215,9 @@ fn pair(data: &[u8], spots: &Spots, (p, q): (usize, usize), ends: bool, rand: &m
 
 /// The names that are one because copies of at least `least` bytes have them: `who` and those it is copied
 /// from or to, and so on.
-fn cluster(coded: &Coded, spots: &Spots, who: Named, least: u32) -> Vec<Named> {
+fn cluster(page: &Costed, spots: &Spots, who: Named, least: u32) -> Vec<Named> {
     let mut links: HashMap<Named, Vec<Named>> = HashMap::new();
-    for c in coded.coding.copies.iter().filter(|c| c.distance != 0 && c.len >= least) {
+    for c in page.copies().iter().filter(|c| c.distance != 0 && c.len >= least) {
         let from = spots.at.partition_point(|s| s.0 < c.at);
         for &(at, len, x) in spots.at[from..].iter().take_while(|s| s.0 + s.1 <= c.end()) {
             if let Some((_, l, y)) = spots.starting((at - c.distance) as usize)
@@ -225,7 +265,7 @@ fn least_copy(rand: &mut Rng) -> u32 {
 
 /// A random name and those it is linked with by copies get another name: another one's of the same page.
 pub fn a_cluster(state: &mut SearchState, spots: &Spots, rand: &mut Rng) -> bool {
-    let Some(coded) = state.coded.clone() else { return false };
+    let Some(page) = Costed::of(state) else { return false };
     let any = |rand: &mut Rng| spots.at[rand.below(spots.at.len())];
     for _ in 0..8 {
         let who = any(rand).2;
@@ -233,7 +273,7 @@ pub fn a_cluster(state: &mut SearchState, spots: &Spots, rand: &mut Rng) -> bool
         if state.text_of(who) == name || !state.renames(MoveKind::Clusters, who) {
             continue;
         }
-        let mut c = cluster(&coded, spots, who, least_copy(rand));
+        let mut c = cluster(&page, spots, who, least_copy(rand));
         c.retain(|&x| state.renames(MoveKind::Clusters, x));
         if c.len() > 1 && state.give_all(&c, &name) {
             return true;
@@ -244,8 +284,8 @@ pub fn a_cluster(state: &mut SearchState, spots: &Spots, rand: &mut Rng) -> bool
 
 /// A rename that takes a random copy of the page's coding further, at its end or its start.
 pub fn past_a_copy(state: &mut SearchState, spots: &Spots, rand: &mut Rng) -> bool {
-    let Some(coded) = state.coded.clone() else { return false };
-    let (data, copies) = (&coded.data[..], &coded.coding.copies);
+    let Some(page) = Costed::of(state) else { return false };
+    let (data, copies) = (page.data(), page.copies());
     for _ in 0..32.min(copies.len()) {
         let c = copies[rand.below(copies.len())];
         if let Some((who, name)) = broken(data, spots, &c, rand.below(2) == 0, rand)
@@ -259,7 +299,7 @@ pub fn past_a_copy(state: &mut SearchState, spots: &Spots, rand: &mut Rng) -> bo
 }
 
 /// The rename that takes a copy further at its start or its end.
-fn broken(data: &[u8], spots: &Spots, c: &crate::recode::Copy, start: bool, rand: &mut Rng) -> Option<Pair> {
+fn broken(data: &[u8], spots: &Spots, c: &Copy, start: bool, rand: &mut Rng) -> Option<Pair> {
     if c.distance == 0 {
         return None;
     }
@@ -287,9 +327,66 @@ fn saved(more: u32, next: Option<(Option<u32>, u32)>) -> i32 {
 /// The names of a state: the holes', the script's.
 pub type Names<'n> = (&'n [u32], &'n [usize]);
 
-/// What a page's coding says of its names, to guess what a rename would cost by.
+/// What a page's cost says of its names, to guess what a rename would cost by.
+pub trait Guess {
+    fn spots(&self) -> &Spots;
+    /// What the page is guessed to cost more with the names of `child` in place of `parent`'s, in bits.
+    /// None where nothing it goes by changes.
+    fn guess(&self, parent: Names, child: &SearchState) -> Option<f64>;
+}
+
+/// The text of a name among these (the holes', the variables').
+fn text_in<'a>(state: &'a SearchState, who: Named, (names, js): Names) -> &'a str {
+    let h = &state.a.holes;
+    match who {
+        Named::Hole(i) if names[i] == AS_WRITTEN => h.written[i].as_str(),
+        Named::Hole(i) => h.short_name(names[i]),
+        Named::Var(v) => js_short_names()[js[v]].as_str(),
+    }
+}
+
+/// Of a page's names and what PPMd's counts say of them.
+pub struct Follows {
+    page: Arc<Packed>,
+    spots: Arc<Spots>,
+    /// per name (holes, then variables) its spots
+    uses: Lists,
+}
+
+impl Follows {
+    pub fn new(cost: &PageCost, state: &SearchState) -> Option<Follows> {
+        let page = state.packed.clone()?;
+        let spots = spots(cost, state)?;
+        let holes = state.names.len();
+        let uses = Lists::new(holes + state.js_names.len(), spots.at.iter().enumerate().map(|(k, s)| (s.2.index(holes), k as u32)));
+        Some(Follows { page, spots, uses })
+    }
+}
+
+impl Guess for Follows {
+    fn spots(&self) -> &Spots {
+        &self.spots
+    }
+
+    fn guess(&self, parent: Names, child: &SearchState) -> Option<f64> {
+        let of_holes = parent.0.iter().zip(&child.names).map(|(a, b)| a != b);
+        let changed = of_holes.chain(parent.1.iter().zip(&child.js_names).map(|(a, b)| a != b));
+        let mut at: Vec<u32> = changed.enumerate().filter(|c| c.1).flat_map(|(i, _)| self.uses.of(i).iter().copied()).collect();
+        at.sort_unstable();
+        let changes: Vec<(usize, usize, &[u8])> = at
+            .into_iter()
+            .map(|k| {
+                let (at, len, who) = self.spots.at[k as usize];
+                (at as usize, len as usize, text_in(child, who, (&child.names, &child.js_names)).as_bytes())
+            })
+            .filter(|&(at, len, new)| self.page.data()[at..at + len] != *new)
+            .collect();
+        if changes.is_empty() { None } else { ppmd::guess(&self.page, &changes) }
+    }
+}
+
+/// What a page's coding says of its names.
 pub struct Ties {
-    coded: Arc<Coded>,
     spots: Arc<Spots>,
     /// per name (holes, then variables) its spots
     uses: Lists,
@@ -337,7 +434,7 @@ const LITERAL: i32 = 5 * 16;
 impl Ties {
     pub fn new(cost: &PageCost, state: &SearchState, costs: Vec<[u32; 256]>) -> Option<Ties> {
         let coded = state.coded.clone()?;
-        let spots = Arc::new(Spots::new(cost, state, &coded.data)?);
+        let spots = spots(cost, state)?;
         let holes = state.names.len();
         let (at, n) = (&spots.at[..], spots.at.len());
         let data = &coded.data[..];
@@ -407,25 +504,24 @@ impl Ties {
         let trees = trees.into_iter().map(|k| k.and_then(tree)).collect();
         let uses = Lists::new(holes + state.js_names.len(), at.iter().enumerate().map(|(k, s)| (s.2.index(holes), k as u32)));
         let of = Lists::new(n, pairs.iter().enumerate().flat_map(|(k, p)| [(p.0 as usize, k as u32), (p.1 as usize, k as u32)]));
-        Some(Ties { coded, spots, uses, holes, trees, costs, pairs, of })
+        Some(Ties { spots, uses, holes, trees, costs, pairs, of })
+    }
+}
+
+impl Guess for Ties {
+    fn spots(&self) -> &Spots {
+        &self.spots
     }
 
-    /// What this page is guessed to cost more with the names of `child` in place of `parent`'s, in 1/16 bit: its
-    /// literals', and the copies' that break or no longer do. None where none of those change.
-    pub fn guess(&self, parent: Names, child: &SearchState) -> Option<i32> {
+    /// Its literals', and the copies' that break or no longer do.
+    fn guess(&self, parent: Names, child: &SearchState) -> Option<f64> {
         // (apart, as they may cancel out)
         let mut out = [0; 3];
         let changed = |i: usize| {
             if i < self.holes { parent.0[i] != child.names[i] } else { parent.1[i - self.holes] != child.js_names[i - self.holes] }
         };
-        let h = &child.a.holes;
-        let text = |who: Named, names: &[u32], js: &[usize]| match who {
-            Named::Hole(i) if names[i] == AS_WRITTEN => h.written[i].as_str(),
-            Named::Hole(i) => h.short_name(names[i]),
-            Named::Var(v) => js_short_names()[js[v]].as_str(),
-        };
-        let before = |who: Named| -> &str { text(who, parent.0, parent.1) };
-        let after = |who: Named| -> &str { text(who, &child.names, &child.js_names) };
+        let before = |who: Named| text_in(child, who, parent);
+        let after = |who: Named| text_in(child, who, (&child.names, &child.js_names));
         for i in (0..self.uses.from.len() - 1).filter(|&i| changed(i)) {
             let me = if i < self.holes { Named::Hole(i) } else { Named::Var(i - self.holes) };
             let (was, is) = (before(me), after(me));
@@ -451,24 +547,28 @@ impl Ties {
                 }
             }
         }
-        (out != [0; 3]).then(|| out.iter().sum())
+        (out != [0; 3]).then(|| f64::from(out.iter().sum::<i32>()) / 16.0)
     }
 }
 
 std::thread_local! {
-    /// the ties of the last page and coding this thread made a rename for
-    static TIES: RefCell<Option<Arc<Ties>>> = const { RefCell::new(None) };
+    /// the guess of the last page this thread made a rename for
+    static GUESS: RefCell<Option<(Costed, Rc<dyn Guess>)>> = const { RefCell::new(None) };
 }
 
-/// The ties of the state's page and coding.
-pub fn ties(cost: &PageCost, state: &SearchState) -> Option<Arc<Ties>> {
-    let coded = state.coded.as_ref()?;
-    TIES.with_borrow_mut(|last| {
-        // (the coding held here is no other's)
-        if last.as_ref().is_none_or(|t| !Arc::ptr_eq(&t.coded, coded)) {
-            *last = Ties::new(cost, state, crate::search::coded::literal_costs(coded)).map(Arc::new);
+/// The guess for the page the state was last costed as.
+pub fn guess(cost: &PageCost, state: &SearchState) -> Option<Rc<dyn Guess>> {
+    GUESS.with_borrow_mut(|last| {
+        // (the page held here is no other's)
+        if last.as_ref().is_none_or(|t| !t.0.is(state)) {
+            let page = Costed::of(state)?;
+            let guess: Rc<dyn Guess> = match &page {
+                Costed::Coded(c) => Rc::new(Ties::new(cost, state, crate::search::coded::literal_costs(c))?),
+                Costed::Packed(_) => Rc::new(Follows::new(cost, state)?),
+            };
+            *last = Some((page, guess));
         }
-        last.clone()
+        last.as_ref().map(|l| l.1.clone())
     })
 }
 
@@ -481,14 +581,14 @@ const CHANCE: f64 = 2.0;
 const UNKNOWN: f64 = 4.0;
 
 /// One of a few random renames, by their guesses most likely one of the cheapest, made: its kind.
-pub fn screened(state: &mut SearchState, ties: &Ties, rand: &mut Rng) -> Option<MoveKind> {
+pub fn screened(state: &mut SearchState, by: &dyn Guess, rand: &mut Rng) -> Option<MoveKind> {
     let was = (state.names.clone(), state.js_names.clone());
     let parent = (&was.0[..], &was.1[..]);
     let mut best: Option<(f64, MoveKind, Vec<u32>, Vec<usize>)> = None;
     for _ in 0..DRAWS {
-        let kind = state.a_rename(&ties.spots, rand);
+        let kind = state.a_rename(by.spots(), rand);
         if state.names != was.0 || state.js_names != was.1 {
-            let guess = ties.guess(parent, state).map_or(UNKNOWN, |g| f64::from(g) / 16.0);
+            let guess = by.guess(parent, state).unwrap_or(UNKNOWN);
             let cost = guess + CHANCE * (-rand.f64().max(1e-300).ln()).max(1e-300).ln();
             if best.as_ref().is_none_or(|b| cost < b.0) {
                 best = Some((cost, kind, state.names.clone(), state.js_names.clone()));
@@ -533,10 +633,10 @@ impl SearchState {
 
 /// Of the copies' ends, those at a name: (copies, their ends and starts at two words that differ, those
 /// of these the search can make one word).
-pub fn at_names(coded: &Coded, spots: &Spots) -> (usize, usize, usize) {
+pub fn at_names(page: &Costed, spots: &Spots) -> (usize, usize, usize) {
     let mut rand = Rng::new(0);
-    let data = &coded.data[..];
-    let copies: Vec<_> = coded.coding.copies.iter().filter(|c| c.distance != 0).collect();
+    let data = page.data();
+    let copies: Vec<_> = page.copies().iter().filter(|c| c.distance != 0).collect();
     let mut out = (copies.len(), 0, 0);
     for c in &copies {
         for start in [false, true] {
@@ -593,7 +693,7 @@ mod tests {
                 assert!(
                     spots.at.iter().all(|&(at, len, who)| coded.data[at as usize..(at + len) as usize] == *state.text_of(who).as_bytes())
                 );
-                let (copies, ends, renames) = at_names(&coded, &spots);
+                let (copies, ends, renames) = at_names(&Costed::of(&state).unwrap(), &spots);
                 assert!(renames <= ends && ends <= 2 * copies);
                 let mut child = state.clone();
                 if !past_a_copy(&mut child, &spots, &mut rand) {
@@ -619,11 +719,11 @@ mod tests {
         for example in ["kornell_box", "fluid_dynamics_101", "highway_4k"] {
             let (page, state) = start(example);
             let cost = CodedCost { page: page.clone() };
-            let ties = ties(&page, &state).unwrap();
+            let by = guess(&page, &state).unwrap();
             let was = (&state.names[..], &state.js_names[..]);
             let now = cost.cost(&mut state.clone()) as isize;
             let mut rand = Rng::new(5);
-            let mut tried: Vec<(i32, isize)> = Vec::new();
+            let mut tried: Vec<(f64, isize)> = Vec::new();
             // (on a small page many letters cost the same, and most renames nothing)
             for step in 0..1_500 {
                 if tried.len() == 240 {
@@ -631,20 +731,20 @@ mod tests {
                 }
                 let mut child = state.clone();
                 if step % 10 == 0 {
-                    assert!(screened(&mut child, &ties, &mut rand).is_some());
+                    assert!(screened(&mut child, by.as_ref(), &mut rand).is_some());
                     child.verify().unwrap_or_else(|e| panic!("{example}: step {step}: {e}"));
                     crate::js::check_names(child.script.as_ref().unwrap(), &child.js_names)
                         .unwrap_or_else(|e| panic!("{example}: step {step}: {e}"));
                     continue;
                 }
                 child.apply_move([MoveKind::ModuleNames, MoveKind::LocalNames, MoveKind::JsNames][rand.below(3)], &mut rand);
-                if let Some(guess) = ties.guess(was, &child) {
+                if let Some(guess) = by.guess(was, &child) {
                     tried.push((guess, cost.cost(&mut child) as isize - now));
                 }
             }
-            tried.sort_unstable();
+            tried.sort_by(|a, b| a.0.total_cmp(&b.0));
             let quarter = tried.len() / 4;
-            let sum = |t: &[(i32, isize)]| t.iter().map(|t| t.1).sum::<isize>();
+            let sum = |t: &[(f64, isize)]| t.iter().map(|t| t.1).sum::<isize>();
             let (low, high) = (sum(&tried[..quarter]), sum(&tried[tried.len() - quarter..]));
             assert!(quarter > 20 && 2 * low < high, "{example}: {low} bits and {high} of {quarter} renames each");
         }
@@ -732,17 +832,61 @@ mod tests {
     fn clusters_are_renamed_together() {
         let (page, state) = start("highway_4k");
         let spots = spots(&page, &state).unwrap();
-        let coded = state.coded.clone().unwrap();
+        let costed = Costed::of(&state).unwrap();
         let mut rand = Rng::new(5);
         for _ in 0..100 {
             let who = spots.at[rand.below(spots.at.len())].2;
-            let all = cluster(&coded, &spots, who, 6);
+            let all = cluster(&costed, &spots, who, 6);
             assert!(all[0] == who && (1..all.len()).all(|k| !all[..k].contains(&all[k])));
             let mut child = state.clone();
             if a_cluster(&mut child, &spots, &mut rand) {
                 child.verify().unwrap();
                 crate::js::check_names(child.script.as_ref().unwrap(), &child.js_names).unwrap();
             }
+        }
+    }
+
+    /// With PPMd's cost the walks' renames are valid, clusters and what is alike in the page included, and what a
+    /// rename is guessed to cost goes with what it does.
+    #[test]
+    fn packed_pages_are_renamed() {
+        for example in ["kornell_box", "highway_4k"] {
+            let (page, mut state) = start(example);
+            state.coded = None;
+            page.tune_order(&state);
+            let now = page.cost(&mut state) as f64;
+            assert!(state.packed.as_ref().unwrap().copies().iter().all(|c| {
+                let (data, at) = (state.packed.as_ref().unwrap().data(), c.at as usize);
+                let from = at - c.distance as usize;
+                data[at..c.end() as usize] == data[from..from + c.len as usize]
+            }));
+            let mut rand = Rng::new(5);
+            let mut kinds = Vec::new();
+            for step in 0..300 {
+                let mut child = state.clone();
+                let Some(kind) = page.propose(&mut child, &mut rand) else { continue };
+                kinds.push(kind);
+                child.verify().unwrap_or_else(|e| panic!("{example}: step {step}: {e}"));
+                crate::js::check_names(child.script.as_ref().unwrap(), &child.js_names)
+                    .unwrap_or_else(|e| panic!("{example}: step {step}: {e}"));
+            }
+            // (few names of a small page are linked)
+            let clusters = example == "kornell_box" || kinds.contains(&MoveKind::Clusters);
+            assert!(kinds.contains(&MoveKind::Copies) && clusters, "{example}: {kinds:?}");
+            let by = guess(&page, &state).unwrap();
+            let mut tried: Vec<(f64, f64)> = Vec::new();
+            for _ in 0..400 {
+                let mut child = state.clone();
+                child.a_rename(by.spots(), &mut rand);
+                if let Some(guess) = by.guess((&state.names, &state.js_names), &child) {
+                    tried.push((guess, page.cost(&mut child) as f64 - now));
+                }
+            }
+            tried.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let quarter = tried.len() / 4;
+            let sum = |t: &[(f64, f64)]| t.iter().map(|t| t.1).sum::<f64>();
+            let (low, high) = (sum(&tried[..quarter]), sum(&tried[tried.len() - quarter..]));
+            assert!(quarter > 20 && 4.0 * low < high, "{example}: {low} bits and {high} of {quarter} renames each");
         }
     }
 }

@@ -35,10 +35,10 @@ pub struct Follower {
 }
 
 /// A stretch both pages have: (its start in the old one, in the new one, bytes).
-type Same = (u32, u32, u32);
+pub(crate) type Same = (u32, u32, u32);
 
 /// The stretches the pages share, in order in both.
-fn shared(old: &[u8], new: &[u8]) -> Vec<Same> {
+pub(crate) fn shared(old: &[u8], new: &[u8]) -> Vec<Same> {
     let mut out: Vec<Same> = Vec::new();
     let front = alike(old, new, old.len().min(new.len()));
     let back = alike_back(&old[front..], &new[front..]);

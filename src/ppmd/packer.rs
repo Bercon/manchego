@@ -2,6 +2,7 @@
 
 use super::coder::Bits;
 use super::model::{Model, Number};
+use crate::recode::Copy;
 
 /// A page's size, kept for the sizes of the pages made from it (Packer).
 #[derive(Debug)]
@@ -11,6 +12,42 @@ pub struct Packed {
     pub bits: f64,
     /// the bits up to every STEP-th byte, counted from the page's end
     to_end: Vec<f64>,
+    copies: std::sync::OnceLock<Vec<Copy>>,
+}
+
+/// The least bytes alike that `Packed::copies` finds.
+const ALIKE: usize = 4;
+
+impl Packed {
+    pub fn data(&self) -> &[u8] {
+        &self.data
+    }
+
+    /// The page's stretches that are as ones before them, each from the last place that starts alike:
+    /// PPMd codes no copies, but guesses well inside them and badly where they end.
+    pub fn copies(&self) -> &[Copy] {
+        self.copies.get_or_init(|| {
+            const BITS: u32 = 13;
+            let d = &self.data;
+            let hash = |i: usize| (u32::from_le_bytes(*d[i..].first_chunk().unwrap()).wrapping_mul(0x9e37_79b1) >> (32 - BITS)) as usize;
+            // (a place + 1; 0: none)
+            let mut last = vec![0u32; 1 << BITS];
+            let mut out = Vec::new();
+            let mut end = 0;
+            for i in 0..(d.len() + 1).saturating_sub(ALIKE) {
+                let from = std::mem::replace(&mut last[hash(i)], i as u32 + 1) as usize;
+                if i < end || from == 0 {
+                    continue;
+                }
+                let len = d[i..].iter().zip(&d[from - 1..]).take_while(|(x, y)| x == y).count();
+                if len >= ALIKE {
+                    out.push(Copy { at: i as u32, len: len as u32, distance: (i + 1 - from) as u32, ..Copy::default() });
+                    end = i + len;
+                }
+            }
+            out
+        })
+    }
 }
 
 const STEP: usize = 32;
@@ -58,7 +95,7 @@ impl Packer {
     pub fn pack(&mut self, data: Vec<u8>, order: usize, parent: Option<&std::sync::Arc<Packed>>, limit: f64) -> Result<Packed, f64> {
         let sized = self.narrow.pack(&data, order, parent, limit);
         let sized = sized.unwrap_or_else(|| self.wide.pack(&data, order, parent, limit).expect("a page under 16 MB"));
-        sized.map(|(bits, to_end)| Packed { data, order, bits, to_end })
+        sized.map(|(bits, to_end)| Packed { data, order, bits, to_end, copies: Default::default() })
     }
 }
 

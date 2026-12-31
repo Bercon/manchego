@@ -28,9 +28,10 @@ mod state_tests;
 use crate::compress;
 use crate::js::{ScriptNames, js_short_names};
 use crate::page::PageTemplate;
+use crate::rng::Rng;
 use optimizer::CostFn;
 use profile::{Step, time};
-use state::SearchState;
+use state::{MoveKind, SearchState};
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -253,6 +254,14 @@ impl PageCost {
     fn packed_cost(state: &mut SearchState, data: Vec<u8>, order: usize, bound: f64) -> usize {
         std::thread_local!(static PACKER: std::cell::RefCell<crate::ppmd::Packer> = std::cell::RefCell::default());
         let parent = state.packed.take();
+        // (most candidates are too big by far, which a guess tells in a tenth of the time)
+        if bound.is_finite()
+            && let Some(p) = &parent
+            && crate::ppmd::guess_page(p, &data).is_some_and(|more| p.bits + more > bound - crate::zip::FIXED)
+        {
+            state.stop_estimate = None;
+            return STOPPED;
+        }
         match PACKER.with_borrow_mut(|p| p.pack(data, order, parent.as_ref(), bound - crate::zip::FIXED)) {
             Ok(packed) => {
                 let cost = crate::zip::cost_of_bits(packed.bits);
@@ -302,6 +311,14 @@ impl CostFn for PageCost {
         let data = self.page(state);
         let key = time(Step::Key, || page_key(&data));
         self.cost_of(state, data, key)
+    }
+    /// A ZIP .cmd's page says as much as a coding does.
+    fn propose(&self, state: &mut SearchState, rand: &mut Rng) -> Option<MoveKind> {
+        state.packed.as_ref()?;
+        coded::propose(self, state, rand)
+    }
+    fn hopeless(&self, parent: &SearchState, child: &SearchState) -> bool {
+        parent.packed.is_some() && coded::hopeless(self, parent, child)
     }
     fn stop_margin(&self) -> usize {
         self.early_stop
