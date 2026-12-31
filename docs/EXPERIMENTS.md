@@ -658,14 +658,66 @@ and leaves out candidates that are too big. Fresh builds of the nine examples, p
 - **Leaving out by it** is where the time comes from: 18–63% of random moves are guessed past the limit, and up to 5% of those a walk would take are among them. On the two
   WebGPU pages −1.3 ±5.9 with it and −4.3 ±5.0 without at 1.3 times the time.
 - **A quarter of the steps as picked renames, not half as with Brotli:** level over all pages by the search's cost (−8.2 and −7.4), but on the two WebGPU pages −9.7 ±6.1 against −1.3 ±5.9, and faster.
-- **The freer names alone,** in short searches before the guess, made feenikslintu and incendium 10–32 bytes bigger. That wasn't measured again with the guess.
-- **Moves by their odds** (`search::odds`), as Brotli's walks draw them, lost: on the WebGPU pages +9.0 ±2.7 with them, −1.3 ±5.9 without (6 builds each). **Clusters** stay: without them 5 bytes more there with the odds, 3 without.
+- **The freer names alone,** in short searches before the guess, made feenikslintu and incendium 10–32 bytes bigger. That was with their project files' [settings of the time](#what-was-left-after-the-guess-31-december-2026).
+- **Moves by their odds** (`search::odds`), as Brotli's walks draw them, lost: on the WebGPU pages +9.0 ±2.7 with them, −1.3 ±5.9 without (6 builds each). With those pages' names set free [it won](#what-was-left-after-the-guess-31-december-2026). **Clusters** stay: without them 5 bytes more there with the odds, 3 without.
 - **The best of 3 or 4 moves of any kind, by the guess of their printed pages:** on seed 0 −2.6 ±7.0 and −3.2 ±6.4 at 1.39× and 1.74×, where the same without was −6.7 ±5.0 at 1.11×.
-- The shares were chosen mostly on the two WebGPU pages at 20k steps. Not tried: 100 draws on all pages, other limits in the polish, and searches of 900k steps and more.
+- The shares were chosen mostly on the two WebGPU pages at 20k steps. More draws, other limits in the polish and 900k steps were [measured after](#what-was-left-after-the-guess-31-december-2026).
 - **Found on the way and fixed:** in 3 of about 400 builds, with and without the guess, the file was about 250 bytes bigger than the search's cost (core_critical each time). The best PPMd orders' files
   had a line break pair or an ending that the short header can't take, and `zip::cmd` then took any order that fits: order 3 in the one looked at. Now it takes the smallest file over both headers, and the
   search looks for another page near it when its own file is bigger than its cost. The build of seed 1200 at 30k steps went from 3767 to 3536 bytes. On seed 1000 at 5k steps three of the nine pages are 1 byte
   smaller and none bigger, as the last pages are now compared by their files. The row of 30k steps with the guess is from before, so its bytes are the search's.
+
+### What was left after the guess (31 December 2026)
+
+Fresh builds, paired by seed: chosen on seeds 0, 100 and 200, confirmed on 1000, 1100 and 1200; 20k steps where nothing else is said.
+
+**The WebGPU examples' names set free (kept).** Their project files had `keep_short_names`, `short_name_release: 0.01`, `group_local_names` and `skip_moves: [fields, aliases]`, which had
+[paid on an older search](#freer-names-on-incendium-december-2026). Bytes a page of feenikslintu and incendium against those settings:
+
+| Without | ZIP | Brotli | Builds each |
+|---|---:|---:|---:|
+| `keep_short_names` | −73.0 ±3.9 | −9.2 ±5.7 | 6 |
+| and `group_local_names` | −72.5 ±3.2 | −12.8 ±5.5 | 6 |
+| `keep_short_names`, `skip_moves: fields` | −74.0 ±4.0 | −8.8 ±4.6 | 6 |
+| **all of them** | −73.5 ±4.0 | −15.2 ±4.7 | 6 |
+| **all of them, the confirming seeds** | **−78.8 ±3.0** | **−6.3 ±2.3** | 6 |
+| all of them, 100k steps, seeds 1000 and 1100 | −47.3 ±4.0 | +0.5 ±4.6 | 4 |
+
+- **The author's names no longer help.** The walks that give names one by one find better ones, with Brotli as good ones at 100k steps. Processor time 1.00–1.04×.
+- **The ZIP's walks started from the rankings' names too (lost).** With the old settings, half the walks of the first two rounds kept to the rankings: −30.3 ±2.8 on the two pages (12 of 12 smaller), −31.2 ±4.4 on the confirming seeds. But the
+  WebGL pages were level at 20k steps and +2.1 ±0.6 at 100k (none of 10 smaller), Brotli's +3.4 ±1.6 (9 builds of 3 pages), and with the names set free it gives +2.5 ±1.8. All walks from the rankings and the names
+  given from the second, third or fourth round on: −4.7 ±3.0, −2.5 ±3.1 and −0.3 ±3.3 over the nine pages, the WebGL ones bigger. Names never given: −3.2 ±2.4 on the two.
+
+**Moves by what they cost, in the ZIP's walks too (kept).** `search::odds` had lost on the two WebGPU pages with their old settings. With their names set free, bytes a page over the nine examples:
+
+| | Seeds | Builds | Bytes a page | Smaller / same / bigger | Processor time |
+|---|---|---:|---:|---|---:|
+| **By their cost** | choosing | 27 | **−2.7 ±0.9** | 16 / 5 / 6 | 1.15× |
+| and half the steps renames picked by the guess, not a quarter | choosing | 27 | −3.0 ±0.8 | 19 / 4 / 4 | 1.38× |
+| those renames alone | choosing | 27 | −0.7 ±0.8 | 13 / 3 / 11 | 1.27× |
+| **By their cost** | confirming | 27 | **−2.0 ±0.7** | 15 / 5 / 7 | 1.15× |
+| 24k steps without, the bar | confirming | 27 | −0.6 ±0.5 | 14 / 6 / 7 | 1.17× |
+| **By their cost, 100k steps,** the seven 4 KB intros | 1000, 1100 | 14 | **−2.4 ±0.7** | 11 / 1 / 2 | 1.12× |
+- **By page,** over all six seeds: virgo_1302 −7, knits_n_sips −6, core_critical and highway_4k −5, feenikslintu +3, and the others within 2 bytes.
+
+**The settings of PPMd's guess, and orders picked by it (lost).** The nine examples, 27 builds each, with the old settings of the two WebGPU pages:
+
+| | Bytes a page | Smaller / same / bigger | Processor time |
+|---|---:|---|---:|
+| 24k steps, the bar | −1.9 ±0.8 | 15 / 4 / 8 | 1.17× |
+| 64 renames drawn, not 32 | +0.5 ±0.8 | 11 / 3 / 13 | 1.12× |
+| 100 renames drawn | −0.4 ±0.8 | 9 / 11 / 7 | 1.25× |
+| The polish's limit at 16 or 64 bits, not 32 | 0 | 0 / 27 / 0 | 1.00× |
+| Each move of declarations or statements the best of 8 by the guess | +0.4 ±0.8 | 11 / 2 / 14 | 1.18× |
+| the best of 16 | +0.1 ±0.8 | 13 / 5 / 9 | 1.30× |
+
+- The orders' guess was of the printed page. Without printing it they would take less time, but they aren't smaller at the same steps either, so that wasn't built.
+
+**PPMd's guess at 900k steps (still pays).** Five 4 KB WebGL intros on seed 1000 (highway_4k, core_critical, newton_protocol, virgo_1302, knits_n_sips), with the guess and without: −8.0 ±2.0 bytes a page, all 5 smaller, in 0.72× the
+processor time. The build without it was from before the ZIP header's last fix, so the walks' own cost is the fairer figure: −6.7 bytes a page, also 5 of 5.
+
+**A shorter `http` header (nothing found).** `$h|%% S*t` starts the listener in one character less than `$h.Start()`, but the next header down needs two, and cmd prints an error there. Among the types of the assemblies PowerShell 5.1 loads
+by itself, only HttpListener and TcpListener are network listeners by their names.
 
 ## Search algorithms
 
@@ -1042,8 +1094,10 @@ hand-minified script 4.5. `group_local_names` was worth about 44 bytes there, an
 
 ### Freer names on INCENDIUM (December 2026)
 
-INCENDIUM's project file holds the search back: `keep_short_names` with `short_name_release: 0.01`
-keeps its 53 one-letter names, `skip_moves: [fields, aliases]` its struct fields, and
+Measured on an older search. On the one that gives names one by one [it is the other way round](#what-was-left-after-the-guess-31-december-2026).
+
+INCENDIUM's project file held the search back: `keep_short_names` with `short_name_release: 0.01`
+kept its 53 one-letter names, `skip_moves: [fields, aliases]` its struct fields, and
 `group_local_names` ties locals of one source name. Whole `.cmd` files of long searches on 32 threads,
 several numbers are seeds 0, 100 and 200, all but the settings named as in the project file (`aliases` has no
 effect on WebGPU):

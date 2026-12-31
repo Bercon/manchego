@@ -224,10 +224,8 @@ pub fn search(start: SearchState, page: Arc<PageCost>, o: &Options, polish_only:
             rounds: Some((found.steps, o.steps)),
             ..o.clone()
         };
-        if !zip {
-            let odds = Odds::of(&starts, cost.as_ref(), o.threads);
-            starts.iter_mut().zip(odds).for_each(|(s, odds)| s.odds = Some(odds));
-        }
+        let odds = Odds::of(&starts, cost.as_ref(), o.threads);
+        starts.iter_mut().zip(odds).for_each(|(s, odds)| s.odds = Some(odds));
         // (all of them share in the last round)
         if strict.is_some() && (endless || round + 1 < ROUNDS) {
             starts = starts.iter().flat_map(|s| [s.clone(), with_script(s, &strict)]).collect();

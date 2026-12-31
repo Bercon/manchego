@@ -484,6 +484,7 @@ The header is [2 + 2 × byte1 + 1 bytes](#choosing-the-commands-first-letter). T
   - **`'%~0'` instead of `'%~f0'`**, 1 character: nothing is served when the file is started from a prompt without its extension.
   - **`saps($u='...')` before the address is added**, 1 character: it opens the browser before PowerShell listens there.
   - **`%~sf0`**, the 8.3 short path, without quotes: it needs 8.3 names on the volume (`fsutil 8dot3name`) whenever the path has spaces or characters PowerShell parses.
+  - **PowerShell 7 (`pwsh`)**, 6 characters less than `powershell`: a stock Windows doesn't have it. Its `gc` reads bytes with `-AsByteStream`, not `-En 3`.
 - **Don't work:**
   - `$h.Stop()` after the page, rather than `KeepAlive=0`: the connection is reset all the same;
   - `ii $u`: Invoke-Item takes its argument as a path and fails on a URL;
@@ -491,6 +492,7 @@ The header is [2 + 2 × byte1 + 1 bytes](#choosing-the-commands-first-letter). T
   - 13, the number of `Content-Encoding` in .NET's header enums, as an index or in `Add` and `Set`: PowerShell takes it for the header name `13`;
   - `$h.Start()` or the call that adds the address as a second argument of `saps`, as the TCP header does with `SendFile`: `saps` refuses a null there.
 - **Not shorter:**
+  - `$h|%% S*t` rather than `$h.Start()`: 1 character less, where the next header down needs 2;
   - reusing `$h.Prefixes` as the URL, rather than `$u`;
   - the URL without its `/` (HttpListener refuses it);
   - `BeginGetContext` with `$h.Start()` and `(saps $u)` as its two arguments, and `EndGetContext`;
@@ -499,10 +501,7 @@ The header is [2 + 2 × byte1 + 1 bytes](#choosing-the-commands-first-letter). T
   - `powershell,` and `powershell=` (PowerShell errors).
 - **The stream side.** The compressed page starts byte-aligned after the metadata block, and that costs up to 7 bits compared with the bare stream. The cmd line has to come first, so this can't be avoided while the header is a metadata block. The TCP layout has no metadata block and saves those bits.
 
-Ideas not yet tried:
-
-- **PowerShell 7 (`pwsh`)** is 6 characters shorter than `powershell`. It isn't on a stock Windows, so a compo machine may not have it. It also has no `-En Byte` (`-AsByteStream` instead), which eats into the saving.
-- **Another server object or a shorter call chain.** Any API that listens on loopback without admin rights, and sets a response header in fewer characters than HttpListener, saves 2 bytes per 2 characters.
+No other server object is known to be shorter: among the types of the assemblies PowerShell 5.1 loads by itself, only HttpListener and TcpListener are network listeners by their names.
 
 ## History
 

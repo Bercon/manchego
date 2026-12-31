@@ -24,8 +24,4 @@ opt:
         minify: true
     html:
         minify: true
-    group_local_names: true
-    keep_short_names: true
-    short_name_release: 0.01
-    skip_moves: [fields, aliases]
 budget: 4096

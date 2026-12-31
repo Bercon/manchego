@@ -25,12 +25,12 @@ it](EXPERIMENTS.md#twenty-experiments-on-the-coded-pages-december-2026) say abou
   the same builds: several ideas looked better than steps until they were compared so.
 - **Fixed starts promise too much.** Walks from one start, and the final stage from the encoder's stream, showed three times and more what whole builds gave.
 - **Another guess, crossover, a better final stage and freer sharing of names** gave nothing over steps in [the last round](EXPERIMENTS.md#what-was-left-on-the-list-29-december-2026). Its write-ups say what each left untried.
+- **A setting is chosen on the search of its day.** The author's names, and drawing moves by their cost in the ZIP's walks, [measured the other way round](EXPERIMENTS.md#what-was-left-after-the-guess-31-december-2026) once the search
+  had changed. Measure again what lost to something that is gone.
 
 ## What is left
 
-- **The names of the ZIP's WebGPU pages.** Build feenikslintu and incendium with the freer names and without, now that
-  [the guess for PPMd](EXPERIMENTS.md#the-guess-for-ppmd-31-december-2026) picks renames. If the freer names still lose, let the walks keep to the
-  author's names there, or start some of them from those.
-- **Orders of statements and declarations picked by PPMd's guess** without printing the page. Picked by the printed page they cost more than they gave.
-- **The settings of PPMd's guess:** 100 renames drawn instead of 32 on all pages, other limits than 32 bits in the polish, and searches of 900k steps and more.
-- **A shorter `http` header:** the ideas are in [BOOTSTRAP.md](BOOTSTRAP.md#the-httplistener-header).
+- **The ZIP walks' own settings.** The temperature, the share of the polish's moves and how sharply a move's cost lowers its odds (`HEAT` and `POLISH_MOVES` in `src/search/coded.rs`, `TEMPER` in `src/search/odds.rs`) were chosen
+  with Brotli's cost. Try others with PPMd's.
+- **Several starts for small ZIP pages.** Brotli's search starts a page under 2 KB from eight; the ZIP's always from one. kornell_box and fluid_dynamics_101 would show it.
+- **WGSL locals without a type as choices of the search.** Merged always, they made pages bigger. Let the search merge each pair or not.

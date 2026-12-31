@@ -368,13 +368,13 @@ Default `false`. Names that are one letter long as written keep their letter:
 
 `short_name_release` makes this a soft rule.
 
-Use it when the source already uses one-letter names chosen with care, typically a hand-minified or previously packed shader. It shrinks the name space, so a short search finds good names sooner. Longer searches don't make up for good names lost: the author's are a start the search doesn't find by itself.
+Use it to keep names for their own sake. It seldom makes the file smaller: the search finds better names than the author's, also for hand-minified shaders. On the two WebGPU examples, whose sources have 4 KB intros' one-letter names, it costs about 75 bytes with `output.server: zip` and about 10 with Brotli at 20k steps.
 
 ### `opt.short_name_release`
 
 Default `0`. With `keep_short_names`: the share of the search's moves (0 up to, not including, 1) that release one of the kept one-letter names to the search, or give a released one its letter back. A released shader name is ranked like any other. A released script variable can be swapped like any other, and gets its letter back only where the letter is free in its scopes. At `0.01` one move in a hundred is such a move: the search starts from the author's names and drops one only when the acceptance rule takes the change.
 
-Use it when the hand-picked names are good but probably not all of them are best. Values from `0.01` to `0.1` are worth trying. It's an error without `keep_short_names`.
+Use it when most of the hand-picked names should stay. Values from `0.01` to `0.1` are worth trying. It's an error without `keep_short_names`.
 
 ### `opt.group_local_names`
 

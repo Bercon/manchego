@@ -23,9 +23,5 @@ opt:
         minify: true
     html:
         minify: true
-    group_local_names: true
-    keep_short_names: true
-    short_name_release: 0.01
-    skip_moves: [fields, aliases]
 budget: 4096
 export: {type: executable_graphics, duration: 20}  # 721 frames, then one PNG
