@@ -4,6 +4,7 @@
 use crate::compress::{CMD_BUFFER, line_break_pair};
 use crate::glsl::parse::Result;
 use crate::ppmd;
+use crate::search::optimizer::par_map;
 
 /// The header with the page's name, up to the packed page: cmd's line ends in the CRC, whose first
 /// byte is an LF (`short`).
@@ -65,26 +66,31 @@ fn any(page: &[u8], order: usize) -> Vec<u8> {
 /// The `.cmd` for the page, the smallest over the orders and both headers, and how many of its bytes
 /// are the header. The orders that fit the short header may all pack the page badly.
 pub fn cmd(page: &[u8]) -> Result<(Vec<u8>, usize)> {
-    let shorts = ppmd::ORDERS.filter_map(|o| short(page, o)).map(|f| (f, HEADER));
-    let anys = ppmd::ORDERS.map(|o| (any(page, o), HEADER_ANY));
+    // (at one order the short header's file is always the smaller)
+    let file = |o| short(page, o).map_or_else(|| (any(page, o), HEADER_ANY), |f| (f, HEADER));
     // (the short header's on a tie)
-    shorts.chain(anys).min_by_key(|(f, _)| f.len()).ok_or_else(|| "zip: no order".into())
+    ppmd::ORDERS.map(file).min_by_key(|(f, header)| (f.len(), *header)).ok_or_else(|| "zip: no order".into())
 }
 
 /// The page with the smallest `.cmd`, if that is under `size` bytes: its index and the `.cmd`'s size.
 /// `pages` are with their costs, the cheapest first: past a cost of the smallest size so far, the
-/// rest is left out.
-pub fn smallest<'a>(pages: impl IntoIterator<Item = (usize, &'a [u8])>, mut size: usize) -> Option<(usize, usize)> {
+/// rest is left out. The same on any number of threads.
+pub fn smallest(pages: &[(usize, &[u8])], mut size: usize, threads: usize) -> Option<(usize, usize)> {
     let mut found = None;
-    for (i, (cost, page)) in pages.into_iter().enumerate() {
-        if cost.div_ceil(8) >= size {
+    let batch = threads.max(1);
+    for (k, some) in pages.chunks(batch).enumerate() {
+        if some[0].0.div_ceil(8) >= size {
             break;
         }
-        if let Ok((file, _)) = cmd(page)
-            && file.len() < size
-        {
-            size = file.len();
-            found = Some((i, size));
+        let sizes = par_map(some, threads, |(_, page)| cmd(page).map_or(usize::MAX, |c| c.0.len()));
+        for (i, (&(cost, _), now)) in some.iter().zip(sizes).enumerate() {
+            if cost.div_ceil(8) >= size {
+                return found;
+            }
+            if now < size {
+                size = now;
+                found = Some((k * batch + i, size));
+            }
         }
     }
     found
@@ -169,8 +175,12 @@ mod tests {
         pages.sort();
         let sizes: Vec<usize> = pages.iter().map(|p| cmd(&p.1).unwrap().0.len()).collect();
         let least = *sizes.iter().min().unwrap();
-        let (i, size) = smallest(pages.iter().map(|p| (p.0, &p.1[..])), usize::MAX).unwrap();
+        let pages: Vec<(usize, &[u8])> = pages.iter().map(|p| (p.0, &p.1[..])).collect();
+        let (i, size) = smallest(&pages, usize::MAX, 1).unwrap();
         assert_eq!((sizes[i], size), (least, least));
-        assert_eq!(smallest(pages.iter().map(|p| (p.0, &p.1[..])), least), None);
+        assert_eq!(smallest(&pages, least, 1), None);
+        for threads in [2, 3, 16] {
+            assert_eq!(smallest(&pages, usize::MAX, threads), Some((i, size)));
+        }
     }
 }

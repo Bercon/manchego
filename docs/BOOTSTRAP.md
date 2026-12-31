@@ -497,12 +497,12 @@ The header is [2 + 2 × byte1 + 1 bytes](#choosing-the-commands-first-letter). T
   - `-ov r` rather than `($r=...)`: 1 longer;
   - another window size: its control byte needs a line of its own, 4 + S bytes;
   - `powershell,` and `powershell=` (PowerShell errors).
+- **The stream side.** The compressed page starts byte-aligned after the metadata block, and that costs up to 7 bits compared with the bare stream. The cmd line has to come first, so this can't be avoided while the header is a metadata block. The TCP layout has no metadata block and saves those bits.
 
 Ideas not yet tried:
 
 - **PowerShell 7 (`pwsh`)** is 6 characters shorter than `powershell`. It isn't on a stock Windows, so a compo machine may not have it. It also has no `-En Byte` (`-AsByteStream` instead), which eats into the saving.
 - **Another server object or a shorter call chain.** Any API that listens on loopback without admin rights, and sets a response header in fewer characters than HttpListener, saves 2 bytes per 2 characters.
-- **The stream side.** The compressed page starts byte-aligned after the metadata block, and that costs up to 7 bits compared with the bare stream. The cmd line has to come first, so this can't be avoided while the header is a metadata block. The TCP layout has no metadata block and saves those bits.
 
 ## History
 

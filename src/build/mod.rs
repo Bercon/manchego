@@ -246,7 +246,8 @@ fn end_line(p: &mut Prepared, o: &Options) -> Result<()> {
     });
     let mut tried: Vec<_> = tried.into_iter().flatten().collect();
     tried.sort_by_key(|t| t.0);
-    if let Some((i, less)) = crate::zip::smallest(tried.iter().map(|t| (t.0, &t.2[..])), size) {
+    let pages: Vec<(usize, &[u8])> = tried.iter().map(|t| (t.0, &t.2[..])).collect();
+    if let Some((i, less)) = crate::zip::smallest(&pages, size, o.search.threads) {
         crate::note!("ZIP: a page near it takes {less} bytes instead of {size}");
         (p.state, p.aliases) = (tried.swap_remove(i).1, Some(aliases));
     }

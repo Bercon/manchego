@@ -658,6 +658,7 @@ and leaves out candidates that are too big. Fresh builds of the nine examples, p
 - **Leaving out by it** is where the time comes from: 18–63% of random moves are guessed past the limit, and up to 5% of those a walk would take are among them. On the two
   WebGPU pages −1.3 ±5.9 with it and −4.3 ±5.0 without at 1.3 times the time.
 - **A quarter of the steps as picked renames, not half as with Brotli:** level over all pages by the search's cost (−8.2 and −7.4), but on the two WebGPU pages −9.7 ±6.1 against −1.3 ±5.9, and faster.
+- **The freer names alone,** in short searches before the guess, made feenikslintu and incendium 10–32 bytes bigger. That wasn't measured again with the guess.
 - **Moves by their odds** (`search::odds`), as Brotli's walks draw them, lost: on the WebGPU pages +9.0 ±2.7 with them, −1.3 ±5.9 without (6 builds each). **Clusters** stay: without them 5 bytes more there with the odds, 3 without.
 - **The best of 3 or 4 moves of any kind, by the guess of their printed pages:** on seed 0 −2.6 ±7.0 and −3.2 ±6.4 at 1.39× and 1.74×, where the same without was −6.7 ±5.0 at 1.11×.
 - The shares were chosen mostly on the two WebGPU pages at 20k steps. Not tried: 100 draws on all pages, other limits in the polish, and searches of 900k steps and more.
@@ -665,7 +666,6 @@ and leaves out candidates that are too big. Fresh builds of the nine examples, p
   had a line break pair or an ending that the short header can't take, and `zip::cmd` then took any order that fits: order 3 in the one looked at. Now it takes the smallest file over both headers, and the
   search looks for another page near it when its own file is bigger than its cost. The build of seed 1200 at 30k steps went from 3767 to 3536 bytes. On seed 1000 at 5k steps three of the nine pages are 1 byte
   smaller and none bigger, as the last pages are now compared by their files. The row of 30k steps with the guess is from before, so its bytes are the search's.
-
 
 ## Search algorithms
 

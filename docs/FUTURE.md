@@ -28,6 +28,9 @@ it](EXPERIMENTS.md#twenty-experiments-on-the-coded-pages-december-2026) say abou
 
 ## What is left
 
-- **The ZIP's WebGPU pages.** In short searches the freer names made feenikslintu and incendium 10–32 bytes bigger, and
-  [the guess for PPMd](EXPERIMENTS.md#the-guess-for-ppmd-31-december-2026), which helps the WebGL intros most, leaves incendium where it was.
+- **The names of the ZIP's WebGPU pages.** Build feenikslintu and incendium with the freer names and without, now that
+  [the guess for PPMd](EXPERIMENTS.md#the-guess-for-ppmd-31-december-2026) picks renames. If the freer names still lose, let the walks keep to the
+  author's names there, or start some of them from those.
 - **Orders of statements and declarations picked by PPMd's guess** without printing the page. Picked by the printed page they cost more than they gave.
+- **The settings of PPMd's guess:** 100 renames drawn instead of 32 on all pages, other limits than 32 bits in the polish, and searches of 900k steps and more.
+- **A shorter `http` header:** the ideas are in [BOOTSTRAP.md](BOOTSTRAP.md#the-httplistener-header).

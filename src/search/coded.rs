@@ -337,7 +337,8 @@ fn end_line(state: SearchState, cost: usize, page: &PageCost, o: &Options) -> (S
     let mut tried: Vec<(usize, SearchState, Vec<u8>)> = tried.into_iter().flatten().collect();
     tried.sort_by_key(|t| t.0);
     let n = tried.len();
-    let found = crate::zip::smallest(tried.iter().map(|t| (t.0, &t.2[..])), size).map(|(i, _)| tried.swap_remove(i));
+    let pages: Vec<(usize, &[u8])> = tried.iter().map(|t| (t.0, &t.2[..])).collect();
+    let found = crate::zip::smallest(&pages, size, o.threads).map(|(i, _)| tried.swap_remove(i));
     crate::note!(
         "ZIP: {n} pages near the best end cmd's line, {}",
         found.as_ref().map_or("none fit".into(), |f| format!("the smallest {:+} bits", f.0 as isize - cost as isize))
