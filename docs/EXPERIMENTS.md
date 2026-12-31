@@ -753,6 +753,32 @@ printed as `a=e;` instead of `var a=e;`. A walk through the function in its prin
   next to nothing, and the walks seem to end elsewhere because of it. Why feenikslintu gets bigger with Brotli, where nothing is shared, wasn't looked into.
 - The seven WebGL pages can't change. None won on the choosing seeds, so nothing went on to confirming ones.
 
+**The walks' own settings (a hotter start kept).** They were chosen with Brotli's cost. The nine examples as ZIP, bytes a page against a first round from 8 to 0.5 bits (each later round at half the one before):
+
+| | Seeds | Builds | Bytes a page | Smaller / same / bigger | Processor time |
+|---|---|---:|---:|---|---:|
+| 24k steps, the bar | choosing | 27 | −0.3 ±0.5 | 14 / 6 / 7 | 1.16× |
+| from 16 bits | choosing | 27 | −1.5 ±0.7 | 18 / 3 / 6 | 1.12× |
+| from 4 bits | choosing | 27 | +3.0 ±0.7 | 4 / 5 / 18 | 0.92× |
+| to 1 bit | choosing | 27 | −0.5 ±0.5 | 10 / 8 / 9 | 1.05× |
+| to 0.25 bits | choosing | 27 | +0.7 ±0.6 | 5 / 6 / 16 | 0.97× |
+| from 16 to 1 bit | choosing | 27 | −0.8 ±0.6 | 12 / 8 / 7 | 1.18× |
+| from 4 to 0.25 bits | choosing | 27 | +3.7 ±0.8 | 4 / 3 / 20 | 0.90× |
+| 24k steps, the bar | 1000 to 1500 | 54 | −0.7 ±0.4 | 28 / 9 / 17 | 1.16× |
+| **from 12 bits** | 1000 to 1500 | 54 | **−1.6 ±0.4** | 33 / 9 / 12 | 1.07× |
+| from 16 bits | 1000 to 1500 | 54 | −1.3 ±0.4 | 31 / 9 / 14 | 1.12× |
+| from 32 bits | 1000 to 1500 | 54 | +0.5 ±0.4 | 22 / 6 / 26 | 1.27× |
+| 24k steps, the bar | 2000 to 2300 | 36 | −0.7 ±0.4 | 17 / 9 / 10 | 1.16× |
+| **from 12 bits** | 2000 to 2300 | 36 | **−1.1 ±0.5** | 24 / 3 / 9 | 1.07× |
+| 120k steps, the bar at 100k | 1000 to 1200 | 27 | +0.1 ±0.5 | 8 / 6 / 13 | 1.19× |
+| **from 12 bits, 100k steps** | 1000 to 1200 | 27 | **−0.8 ±0.5** | 14 / 3 / 10 | 1.07× |
+| from 16 bits, 100k steps | 1000 to 1200 | 27 | 0.0 ±0.7 | 12 / 5 / 10 | 1.13× |
+
+- 12 bits was first tried on the seeds 1000 to 1500, so 2000 to 2300 are its confirming ones. At 100k steps the gain is within the noise.
+- **The rest are level or lose,** each on the 27 choosing builds: the polish's single changes as 30% of the moves instead of 15% +1.0 ±0.5, its wide moves as 30% +0.2 ±0.6 and as none +0.6 ±0.6, both at 5% +0.4 ±0.6 and none of
+  either +0.6 ±0.6; a move's odds falling twice as sharply with its cost (`TEMPER` 4) +0.1 ±0.6 and half as sharply (16) +0.2 ±0.6; `HIDDEN` at 8 instead of 16 +0.6 ±0.6; three quarters of the other moves drawn by
+  their cost instead of half +0.1 ±0.6, and all of them +0.5 ±0.5.
+
 ## Search algorithms
 
 Measured on the search at Brotli's cost (`search.cost: brotli`).

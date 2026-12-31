@@ -51,6 +51,7 @@ several hundred. It is used three times:
 
 Another 15% of the steps rename together the names that stand at the same place in stretches alike in the page. Half of the rest
 are drawn by what they cost PPMd at the start of the round, as Brotli's walks draw theirs ([INTERNALS.md](INTERNALS.md#the-walks-moves)).
+The walks also start hotter than Brotli's, at 12 bits instead of 8.
 
 ## In the report
 

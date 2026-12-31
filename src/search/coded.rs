@@ -45,6 +45,8 @@ const ENDLESS_STEPS: usize = 5_000;
 /// The temperature in bits at the start and the end of the first round's walks; each round's is
 /// half the one's before.
 const HEAT: (f64, f64) = (8.0, 0.5);
+/// The same with PPMd's cost.
+const HEAT_ZIP: (f64, f64) = (12.0, 0.5);
 /// The share of the walks' moves drawn from the polish's: its single changes, its wide moves.
 const POLISH_MOVES: (f64, f64) = (0.15, 0.15);
 /// The share of the walks' moves that are the best of a few renames by a guess (links::screened), where the
@@ -212,10 +214,11 @@ pub fn search(start: SearchState, page: Arc<PageCost>, o: &Options, polish_only:
             page.tune_order(&starts[0]);
         }
         let cooler = 0.5f64.powi((round % ROUNDS) as i32);
+        let (hot, cold) = if zip { HEAT_ZIP } else { HEAT };
         let so = Options {
             steps: per_round,
             seed: o.seed.wrapping_add((round as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)),
-            heat: Some((HEAT.0 * cooler, HEAT.1 * cooler)),
+            heat: Some((hot * cooler, cold * cooler)),
             // a page left as it was is a change of the coding
             remutate: if zip { o.remutate } else { 0 },
             early_stop: 0,

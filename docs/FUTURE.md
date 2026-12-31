@@ -30,5 +30,4 @@ it](EXPERIMENTS.md#twenty-experiments-on-the-coded-pages-december-2026) say abou
 
 ## What is left
 
-- **The ZIP walks' own settings.** The temperature, the share of the polish's moves and how sharply a move's cost lowers its odds (`HEAT` and `POLISH_MOVES` in `src/search/coded.rs`, `TEMPER` in `src/search/odds.rs`) were chosen
-  with Brotli's cost. Try others with PPMd's.
+- **Polished starts for small ZIP pages.** Eight unlike starts didn't beat one, but only the first of them got the greedy polish before the walks. Polish each of them, and measure on pages of up to 1.2 KB, at equal time.
