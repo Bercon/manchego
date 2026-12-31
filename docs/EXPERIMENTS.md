@@ -719,6 +719,26 @@ processor time. The build without it was from before the ZIP header's last fix, 
 **A shorter `http` header (nothing found).** `$h|%% S*t` starts the listener in one character less than `$h.Start()`, but the next header down needs two, and cmd prints an error there. Among the types of the assemblies PowerShell 5.1 loads
 by itself, only HttpListener and TcpListener are network listeners by their names.
 
+### The ZIP walks' starts, settings and shared locals (31 December 2026)
+
+Fresh builds, paired by seed, at 20k steps; chosen on seeds 0, 100 and 200, confirmed on 1000 and up.
+
+**Several starts for small ZIP pages (lost).** Brotli's search starts a page under 2 KB from eight unlike starts, the ZIP's from one. The same starts in the ZIP's search, on the two 1 KB examples and the ten intros made for
+[the limit of the eight starts](#what-was-left-on-the-list-29-december-2026), 0.75 to 2.6 KB as a ZIP. Bytes a page against one start:
+
+| | Pages | Builds | Bytes a page | Smaller / same / bigger | Processor time |
+|---|---|---:|---:|---|---:|
+| 24k steps, the bar | 12 | 36 | −0.7 ±0.2 | 18 / 12 / 6 | 1.17× |
+| 4 starts | 12 | 36 | +0.4 ±0.3 | 12 / 11 / 13 | 1.02× |
+| 8 starts | 12 | 36 | +0.2 ±0.4 | 11 / 14 / 11 | 1.02× |
+| 16 starts | 12 | 36 | +0.7 ±0.5 | 15 / 6 / 15 | 1.03× |
+| 32 starts | 12 | 36 | +0.7 ±0.5 | 14 / 7 / 15 | 1.05× |
+| 8 starts, the confirming seeds | 5 of up to 1.2 KB | 30 | −0.4 ±0.2 | 12 / 12 / 6 | 1.00× |
+| 16 starts, the confirming seeds | 5 of up to 1.2 KB | 30 | −0.4 ±0.3 | 12 / 11 / 7 | 1.00× |
+
+- Only fluid_dynamics_101 gains, −1.5 ±0.6 with eight on six confirming seeds. kornell_box, which gains most with Brotli, gets +0.2 ±0.3. The two of 2.6 KB got 5 and 6 bytes bigger with 16.
+- Not tried: seven unlike starts given the greedy polish that the first one gets.
+
 ## Search algorithms
 
 Measured on the search at Brotli's cost (`search.cost: brotli`).

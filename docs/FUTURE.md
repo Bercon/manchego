@@ -32,5 +32,4 @@ it](EXPERIMENTS.md#twenty-experiments-on-the-coded-pages-december-2026) say abou
 
 - **The ZIP walks' own settings.** The temperature, the share of the polish's moves and how sharply a move's cost lowers its odds (`HEAT` and `POLISH_MOVES` in `src/search/coded.rs`, `TEMPER` in `src/search/odds.rs`) were chosen
   with Brotli's cost. Try others with PPMd's.
-- **Several starts for small ZIP pages.** Brotli's search starts a page under 2 KB from eight; the ZIP's always from one. kornell_box and fluid_dynamics_101 would show it.
 - **WGSL locals without a type as choices of the search.** Merged always, they made pages bigger. Let the search merge each pair or not.
