@@ -62,11 +62,31 @@ as few deep ones.
 - **The search fits the page to the encoder that costs it.** A stronger encoder run only on the
   final file gains 0–1 byte on a searched page ([BROTLI.md](BROTLI.md)).
 
+### At the final coding
+
+The written file is a coding of our own, and the search costs its candidates by it
+([BROTLI.md](BROTLI.md#the-written-files-own-coding)). What the experiments on it, from [the first
+twenty](#twenty-experiments-on-the-coded-pages-december-2026) on, say about what pays:
+
+- **Choices the state can't express** hide the largest gains: letting the names reach every legal naming gave more than
+  all else together.
+- **Moves that ask the page pay.** Its coding says where a copy ends and what a literal costs. A guess from that,
+  made 32 times for each candidate costed, beats drawing at random.
+- **One good end and a long final stage** beat several ends and several turns, at 20k steps.
+- **Gains don't add up.** What helps by 1–3 bytes alone is often worth nothing beside the rest. Measure on the merged code.
+- **Steps are the bar.** 36k steps take 1.66 times the time of 20k and save about 7 bytes on a 4 KB page. What costs time has to beat that, in
+  the same builds: several ideas looked better than steps until they were compared so.
+- **Fixed starts promise too much.** Walks from one start, and the final stage from the encoder's stream, showed three times and more what whole builds gave.
+- **Another guess, crossover, a better final stage and freer sharing of names** gave [nothing over steps](#what-was-left-on-the-list-29-december-2026).
+- **A setting is chosen on the search of its day.** The author's names, and drawing moves by their cost in the ZIP's walks, [measured the other way round](#what-was-left-after-the-guess-31-december-2026) once the search
+  had changed. Measure again what lost to something that is gone.
+
 ## Comparing builds
 
 The seed noise is larger than most of what is left to gain, so every comparison is paired: the
 arms build the same examples on the same seeds (or resume the same checkpoints), one after
-another, with `tools/arms_bench.py`. It reports per arm the final pages' total, the best walk's
+another, with `tools/arms_bench.py`. `tools/checkpoint_builds.sh` writes fresh checkpoints, and `--resume`
+starts from them ([SETTINGS.md](SETTINGS.md#--checkpoints-dir---checkpoint-every-n---resume-file)). It reports per arm the final pages' total, the best walk's
 and the mean walk's (before the polish), and against a baseline the paired difference and the
 sign split of the builds with its p-value.
 
@@ -553,7 +573,7 @@ gave its place to a later one of the same type, which saves its `var`. It finds 
 - On those two: −1.2 ±4.5 bytes a page on the seeds to choose on (3 smaller, 3 bigger), **+6.2 ±2.4** on the confirming ones (1 smaller, 5 bigger). Over all six seeds feenikslintu −1.8 ±4.1, incendium +6.8 ±2.6, at 1.01× the processor time.
 - Without a search +1 and −4 bytes, so the size before the search doesn't tell. Why it loses wasn't measured; probably `var` is cheap, repeated so often, and one name ties what the search could name apart.
 - The values computed in Chrome are the same with and without it. A small shader of nothing but such locals got 19 bytes smaller (778 to 759), unsearched, so it may pay on a page with many.
-- Not tried: each pair as a choice of the search.
+- Each pair as a choice of the search [lost too](#the-zip-walks-starts-settings-and-shared-locals-31-december-2026).
 
 - **Styles a script assigns whole** (`c.style='position:fixed;left:0;top:0'`), written otherwise as the last step writes the markup: the order, case and spaces of the declarations and the `;` at the end.
   Only for an element that the markup has by its id and the script never sets, only where nothing uses the assignment's value, and only if the script does nothing else with a style than to set or read one property of it.
